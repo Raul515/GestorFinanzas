@@ -605,4 +605,30 @@ def test_extraordinary_income_liquidity_cap_and_wants_excess():
     assert extra_items[0].wants_excess_amount == 150.0
 
 
+def test_wants_reserve_subcategory_classification_and_factory_catalog():
+    """Valida la clasificación SSOT de Huchas/Fondos de Deseos y la presencia de 'Hucha de Ocio' de fábrica."""
+    from backend.domain.constants import (
+        DEFAULT_PERSONAL_SUBCATEGORIES,
+        PERSONAL_CATEGORY_CATALOG,
+        is_wants_reserve_subcategory,
+    )
+
+    assert "Hucha de Ocio" in DEFAULT_PERSONAL_SUBCATEGORIES
+    wants_entry = next(c for c in PERSONAL_CATEGORY_CATALOG if "Deseos" in c["name"])
+    assert "Hucha de Ocio" in wants_entry["subcategories"]
+    assert "Fondo para Viajes y Vacaciones" in wants_entry["subcategories"]
+
+    # Positivos (fondos, huchas, reservas, provisiones, viajes/vacaciones)
+    assert is_wants_reserve_subcategory("Fondo para Viajes y Vacaciones") is True
+    assert is_wants_reserve_subcategory("Hucha de Ocio") is True
+    assert is_wants_reserve_subcategory({"nombre": "Provisión Tecnológica"}) is True
+    assert is_wants_reserve_subcategory({"name": "Reserva Caprichos"}) is True
+
+    # Negativos (consumo inmediato efímero)
+    assert is_wants_reserve_subcategory("Entretenimiento (Tomar algo...)") is False
+    assert is_wants_reserve_subcategory("Salir a comer fuera") is False
+    assert is_wants_reserve_subcategory("Ropa y Complementos") is False
+    assert is_wants_reserve_subcategory("Otros Caprichos") is False
+
+
 

@@ -16,6 +16,7 @@ from backend.domain.constants import (
     CategoryBlock,
     classify_category_block,
     is_emergency_fund_subcategory,
+    is_wants_reserve_subcategory,
 )
 from backend.domain.models import (
     budgets as pres_models,
@@ -418,6 +419,28 @@ def get_monthly_guidelines_report(
 
 def apply_guideline_strategy(db: Session, request: StrategyApplyRequest) -> StrategyApplyResponse:
     """Ejecuta atómicamente una estrategia de asignación de capital y sincroniza el Fondo de Emergencia."""
+    positive_wants = [item for item in request.wants_allocations if item.amount > 0]
+    if positive_wants:
+        want_ids = {item.subcategory_id for item in positive_wants}
+        want_subs = (
+            db.query(cat_models.Subcategory)
+            .filter(cat_models.Subcategory.id.in_(want_ids))
+            .all()
+        )
+        want_subs_map = {s.id: s for s in want_subs}
+        for item in positive_wants:
+            sub = want_subs_map.get(item.subcategory_id)
+            is_valid_block = sub is not None and (
+                sub.category is None or classify_category_block(sub.category) == CategoryBlock.WANTS
+            )
+            if not sub or not is_valid_block or not is_wants_reserve_subcategory(sub):
+                sub_label = sub.name if sub else f"#{item.subcategory_id}"
+                raise ValueError(
+                    f"La subcategoría '{sub_label}' no es una Hucha o Fondo de Deseos. "
+                    "Los excedentes solo pueden destinarse a Ahorro o a Fondos/Huchas de Deseos "
+                    "(p. ej. 'Fondo para Viajes y Vacaciones' o 'Hucha de Ocio')."
+                )
+
     tx_date = resolve_tx_date(request.month_key)
     created_txs = 0
     ef_updated = False

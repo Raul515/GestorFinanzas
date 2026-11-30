@@ -232,4 +232,35 @@ Este plan técnico desglosa la implementación de la **Especificación 008** en 
   .\venv\Scripts\python -m compileall src tests
   ```
 
+---
+
+### Fase 9: Backend — Regla SSOT de Huchas de Deseos (`is_wants_reserve_subcategory`), Catálogo y Validación HTTP 400 [COMPLETADA]
+
+- **Objetivo**: Restringir en backend (SSOT) el destino de Deseos de las estrategias positivas (`80/20` y `Bonus 80/20`) exclusivamente a subcategorías de tipo hucha/fondo de provisión futura (`Real` en mes `M`) y añadir `"Hucha de Ocio"` al catálogo base oficial.
+- **Archivos a modificar**:
+  - `src/backend/domain/constants.py` [MODIFICADO: Añadir `"Hucha de Ocio"` en `PERSONAL_CATEGORY_CATALOG` y helper `is_wants_reserve_subcategory()`]
+  - `src/backend/services/guidelines_application_service.py` [MODIFICADO: Validar `wants_allocations` en `apply_guideline_strategy()` con `ValueError` si no es hucha/fondo de Deseos]
+  - `src/backend/api/routers/guidelines.py` [MODIFICADO: Capturar `ValueError -> HTTP 400` en `apply_guideline_strategy_endpoint`]
+  - `tests/conftest.py`, `tests/unit/test_guidelines_service.py` y `tests/integration/test_guidelines_api.py` [MODIFICADO: Añadir `"Hucha de Ocio"` en `seed_data`, tests de dominio y validación HTTP 400]
+- **Puerta de Verificación**:
+  ```powershell
+  .\venv\Scripts\pytest -v tests/unit/test_guidelines_service.py tests/integration/test_guidelines_api.py
+  .\venv\Scripts\python -m compileall src/backend src/frontend tests
+  ```
+
+---
+
+### Fase 10: Frontend — Selector Filtrado a Huchas de Deseos y Corrección HTML en Barrido [PENDIENTE]
+
+- **Objetivo**: Filtrar los selectores de Deseos en `80/20` y `Bonus 80/20` únicamente a subcategorías de provisión (`is_wants_reserve_subcategory`), bloquear con aviso si no hay huchas o deshabilitar particiones si hay `< 2`, y corregir los asteriscos `**` literales en el HTML de Barrido Ejecutado (`<strong>`).
+- **Archivos a modificar**:
+  - `src/frontend/services/guidelines_view.py` [MODIFICADO: Filtrado `reserve_wants_subcats`, bloqueo sin huchas, límite de división si `< 2` y `<strong>` en tarjeta verde del barrido]
+  - `tests/unit/test_guidelines_view.py` [MODIFICADO: Pruebas unitarias de filtrado de huchas, bloqueo sin huchas y render limpio sin `**` en HTML]
+  - `MEMORY.md` [MODIFICADO: Registrar cierre de Fases 9 y 10 de Spec 008]
+- **Puerta de Verificación**:
+  ```powershell
+  .\venv\Scripts\pytest -v tests/unit/test_guidelines_service.py tests/unit/test_guidelines_view.py tests/integration/test_guidelines_api.py
+  .\venv\Scripts\python -m compileall src/backend src/frontend tests
+  ```
+
 

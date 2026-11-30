@@ -106,12 +106,16 @@ def seed_data(db_session: Session) -> dict[str, int]:
         name="Ocio y Salidas",
         category_id=created_cats["Deseos"]
     )
+    sub_hucha_ocio = cat_models.Subcategory(
+        name="Hucha de Ocio",
+        category_id=created_cats["Deseos"]
+    )
     sub_salario = cat_models.Subcategory(
         name="Nómina",
         category_id=created_cats["Ingresos Netos"]
     )
 
-    db_session.add_all([sub_emergencia, sub_alquiler, sub_ocio, sub_salario])
+    db_session.add_all([sub_emergencia, sub_alquiler, sub_ocio, sub_hucha_ocio, sub_salario])
     db_session.commit()
 
 
@@ -123,5 +127,6 @@ def seed_data(db_session: Session) -> dict[str, int]:
         "sub_emergencia_id": sub_emergencia.id,
         "sub_alquiler_id": sub_alquiler.id,
         "sub_ocio_id": sub_ocio.id,
+        "sub_hucha_ocio_id": sub_hucha_ocio.id,
         "sub_salario_id": sub_salario.id,
     }

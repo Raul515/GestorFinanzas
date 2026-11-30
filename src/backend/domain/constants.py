@@ -5,7 +5,8 @@ y claves compartidas de caché.
 """
 
 from enum import Enum
-from typing import Any, Dict, List, Optional
+import unicodedata
+from typing import Any, Dict, List, Optional, Tuple
 
 
 class CategoryBlock(str, Enum):
@@ -68,6 +69,7 @@ PERSONAL_CATEGORY_CATALOG: List[Dict[str, Any]] = [
             "Ropa y Complementos",
             "Tecnología y Dispositivos",
             "Fondo para Viajes y Vacaciones",
+            "Hucha de Ocio",
             "Cuidado Personal (Peluquería, estética, masajes)",
             "Suscripciones plataformas (Netflix, Spotiffly…)",
             "Otros Caprichos",
@@ -147,6 +149,36 @@ def is_emergency_fund_subcategory(subcategory_or_name: Any) -> bool:
     else:
         name = str(getattr(subcategory_or_name, "name", "") or "")
     return "emergencia" in name.strip().lower()
+
+
+_WANTS_RESERVE_KEYWORDS: Tuple[str, ...] = (
+    "fondo",
+    "hucha",
+    "reserva",
+    "provisi",
+    "vacaciones",
+    "viaje",
+)
+
+
+def _normalize_text_for_match(raw_text: str) -> str:
+    """Normaliza un texto en minúsculas y sin tildes para comparaciones de dominio."""
+    decomposed = unicodedata.normalize("NFKD", raw_text.strip().lower())
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
+def is_wants_reserve_subcategory(subcategory_or_name: Any) -> bool:
+    """Determina si una subcategoría de Deseos representa una hucha o fondo de provisión futura."""
+    if isinstance(subcategory_or_name, str):
+        name = subcategory_or_name
+    elif isinstance(subcategory_or_name, dict):
+        name = str(subcategory_or_name.get("nombre") or subcategory_or_name.get("name") or "")
+    else:
+        name = str(getattr(subcategory_or_name, "name", "") or "")
+    norm = _normalize_text_for_match(name)
+    if not norm:
+        return False
+    return any(keyword in norm for keyword in _WANTS_RESERVE_KEYWORDS)
 
 
 def is_default_personal_subcategory(name: str) -> bool:

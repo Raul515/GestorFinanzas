@@ -132,7 +132,7 @@ def test_api_apply_strategy_80_20(client: TestClient, db_session, seed_data):
             {"subcategory_id": seed_data["sub_emergencia_id"], "amount": 400.0}
         ],
         "wants_allocations": [
-            {"subcategory_id": seed_data["sub_ocio_id"], "amount": 100.0}
+            {"subcategory_id": seed_data["sub_hucha_ocio_id"], "amount": 100.0}
         ],
     }
 
@@ -317,7 +317,7 @@ def test_api_revert_strategy(client: TestClient, db_session, seed_data):
         "strategy_type": "HYBRID_80_20",
         "is_partial": False,
         "savings_allocations": [{"subcategory_id": seed_data["sub_emergencia_id"], "amount": 400.0}],
-        "wants_allocations": [{"subcategory_id": seed_data["sub_ocio_id"], "amount": 100.0}],
+        "wants_allocations": [{"subcategory_id": seed_data["sub_hucha_ocio_id"], "amount": 100.0}],
     }
     res_apply = client.post("/guidelines/apply-strategy", json=payload_apply)
     assert res_apply.status_code == 200
@@ -359,7 +359,7 @@ def test_cascade_revert_on_single_transaction_deletion(client: TestClient, db_se
         "strategy_type": "HYBRID_80_20",
         "is_partial": False,
         "savings_allocations": [{"subcategory_id": seed_data["sub_emergencia_id"], "amount": 400.0}],
-        "wants_allocations": [{"subcategory_id": seed_data["sub_ocio_id"], "amount": 100.0}],
+        "wants_allocations": [{"subcategory_id": seed_data["sub_hucha_ocio_id"], "amount": 100.0}],
     }
     res_apply = client.post("/guidelines/apply-strategy", json=payload_apply)
     assert res_apply.status_code == 200
@@ -368,7 +368,7 @@ def test_cascade_revert_on_single_transaction_deletion(client: TestClient, db_se
     # Localizar la transacción de Deseos
     wants_tx = (
         db_session.query(tx_models.Transaction)
-        .filter(tx_models.Transaction.subcategory_id == seed_data["sub_ocio_id"])
+        .filter(tx_models.Transaction.subcategory_id == seed_data["sub_hucha_ocio_id"])
         .first()
     )
     assert wants_tx is not None
@@ -398,7 +398,7 @@ def test_api_sweep_month_surplus_inherit_strategy(client: TestClient, db_session
         "strategy_type": "HYBRID_80_20",
         "is_partial": True,
         "savings_allocations": [{"subcategory_id": seed_data["sub_emergencia_id"], "amount": 200.0}],
-        "wants_allocations": [{"subcategory_id": seed_data["sub_ocio_id"], "amount": 50.0}],
+        "wants_allocations": [{"subcategory_id": seed_data["sub_hucha_ocio_id"], "amount": 50.0}],
     }
     res_apply = client.post("/guidelines/apply-strategy", json=payload_apply)
     assert res_apply.status_code == 200
@@ -442,7 +442,7 @@ def test_api_apply_and_revert_extraordinary_income_strategy(client: TestClient, 
         "strategy_type": "EXTRAORDINARY_INCOME",
         "is_partial": False,
         "savings_allocations": [{"subcategory_id": seed_data["sub_emergencia_id"], "amount": 400.0}],
-        "wants_allocations": [{"subcategory_id": seed_data["sub_ocio_id"], "amount": 100.0}],
+        "wants_allocations": [{"subcategory_id": seed_data["sub_hucha_ocio_id"], "amount": 100.0}],
     }
     res_apply = client.post("/guidelines/apply-strategy", json=payload_apply)
     assert res_apply.status_code == 200
@@ -530,7 +530,7 @@ def test_cascade_revert_on_bonus_transaction_deletion(client: TestClient, db_ses
         "strategy_type": "EXTRAORDINARY_INCOME",
         "is_partial": False,
         "savings_allocations": [{"subcategory_id": seed_data["sub_emergencia_id"], "amount": 300.0}],
-        "wants_allocations": [{"subcategory_id": seed_data["sub_ocio_id"], "amount": 100.0}],
+        "wants_allocations": [{"subcategory_id": seed_data["sub_hucha_ocio_id"], "amount": 100.0}],
     }
     res = client.post("/guidelines/apply-strategy", json=payload_apply)
     assert res.status_code == 200
@@ -545,7 +545,7 @@ def test_cascade_revert_on_bonus_transaction_deletion(client: TestClient, db_ses
     assert strat is not None
     tx_wants = (
         db_session.query(tx_models.Transaction)
-        .filter_by(applied_strategy_id=strat.id, subcategory_id=seed_data["sub_ocio_id"])
+        .filter_by(applied_strategy_id=strat.id, subcategory_id=seed_data["sub_hucha_ocio_id"])
         .first()
     )
     assert tx_wants is not None
@@ -655,7 +655,7 @@ def test_api_sweep_inherit_cushion_and_revert_preserves_initial_strategy(client:
             "strategy_type": "HYBRID_80_20",
             "is_partial": True,
             "savings_allocations": [{"subcategory_id": seed_data["sub_emergencia_id"], "amount": 200.0}],
-            "wants_allocations": [{"subcategory_id": seed_data["sub_ocio_id"], "amount": 50.0}],
+            "wants_allocations": [{"subcategory_id": seed_data["sub_hucha_ocio_id"], "amount": 50.0}],
         },
     )
     assert res_apply.status_code == 200
@@ -858,6 +858,33 @@ def test_api_sweep_does_not_hijack_extraordinary_income_and_legacy_revert(client
     assert res_rev_legacy.json()["emergency_fund_reverted"] == 80.0
     db_session.refresh(fund)
     assert fund.current_balance == 1050.0
+
+
+def test_api_apply_strategy_rejects_ephemeral_wants_consumables(client: TestClient, db_session, seed_data):
+    """Verifica que /guidelines/apply-strategy rechace con HTTP 400 destinos de Deseos efímeros no hucha."""
+    from backend.domain.models import emergency_fund as ef_models, guidelines as guideline_models, transactions as tx_models
+
+    fund = ef_models.EmergencyFund(current_balance=500.0, target_months=3, target_amount=1500.0, is_completed=False)
+    db_session.add(fund)
+    db_session.commit()
+
+    res = client.post(
+        "/guidelines/apply-strategy",
+        json={
+            "month_key": "2026-11",
+            "strategy_type": "HYBRID_80_20",
+            "is_partial": False,
+            "savings_allocations": [{"subcategory_id": seed_data["sub_emergencia_id"], "amount": 200.0}],
+            "wants_allocations": [{"subcategory_id": seed_data["sub_ocio_id"], "amount": 50.0}],
+        },
+    )
+    assert res.status_code == 400
+    assert "Hucha" in res.json()["detail"]
+
+    db_session.refresh(fund)
+    assert fund.current_balance == 500.0
+    assert db_session.query(tx_models.Transaction).count() == 0
+    assert db_session.query(guideline_models.AppliedGuidelineStrategy).count() == 0
 
 
 

@@ -104,13 +104,14 @@ El **objetivo** de esta especificación es incorporar un **sistema determinista 
   - Si `0 < available_allocation_amount < surplus` porque parte del excedente ya fue absorbido por sobregastos (sin duplicar transacciones ficticias en el libro mayor), las estrategias operarán únicamente sobre el remanente libre disponible mostrando el desglose entre excedente generado y cantidad ya absorbida.
   - MIENTRAS exista simultáneamente un exceso en Deseos (`real_wants > target_wants`), EL SISTEMA DEBE advertir explícitamente en las estrategias con componente de disfrute (Regla 80/20 / Bonus 80/20) que no es recomendable destinar ese 20% a Deseos, recomendando priorizar **Acelerador FIRE** o **Sinking Fund**.
 
-### RF-7: Reparto Flexible del 20% a Deseos y Blindaje del Fondo de Emergencia
+### RF-7: Reparto Flexible del 20% a Huchas de Deseos y Blindaje del Fondo de Emergencia
 - **Criterio EARS (State-driven)**: MIENTRAS el Fondo de Emergencia esté incompleto (`coverage_months < target_months`):
   - En la Estrategia 1 (Acelerador FIRE), el 100% del excedente se canaliza forzosamente al Fondo de Emergencia sin selector alternativo.
   - En la Estrategia 3 (Regla 80/20), el 80% se canaliza forzosamente al Fondo de Emergencia; el 20% restante continúa asignándose a Deseos como premio a la disciplina personal (mostrando advertencia adicional si ya existe sobregasto en Deseos).
-- **Criterio EARS (Event-driven)**: CUANDO el Fondo de Emergencia esté completo y se asigne el 20% a Deseos, EL SISTEMA DEBE permitir:
-  1. **Modo Único (Por Defecto)**: Asignar el 20% íntegro al presupuesto de una subcategoría de Deseos elegida por el usuario.
-  2. **Modo Dividido (Hasta 4 Particiones)**: Repartir el 20% entre 2 y 4 subcategorías de Deseos bajo las reglas:
+- **Criterio EARS (Ubiquitous — Restricción a Huchas/Fondos de Deseos)**: Cuando una estrategia positiva (`NEEDS_SURPLUS` 80/20 o `EXTRAORDINARY_INCOME` Bonus 80/20) destine parte del excedente a Deseos, dicho importe (contabilizado como `Transaction` real en el mes `M`) **únicamente podrá dirigirse a subcategorías de provisión o hucha de Deseos** (`is_wants_reserve_subcategory()`, p. ej. `"Fondo para Viajes y Vacaciones"` o `"Hucha de Ocio"`), rechazándose con `HTTP 400` cualquier destino de consumo efímero inmediato. Si no existiera ninguna subcategoría elegible, la estrategia permanecerá deshabilitada en UI con aviso claro.
+- **Criterio EARS (Event-driven)**: CUANDO el Fondo de Emergencia esté completo y se asigne el 20% a Huchas/Fondos de Deseos, EL SISTEMA DEBE permitir:
+  1. **Modo Único (Por Defecto)**: Asignar el 20% íntegro a una subcategoría de Fondo/Hucha de Deseos elegida por el usuario.
+  2. **Modo Dividido (Hasta 4 Particiones)**: Cuando existan al menos 2 subcategorías de Fondo/Hucha de Deseos, repartir el 20% entre 2 y 4 subcategorías bajo las reglas:
      - Cada partición debe ser mayor o igual al 5% (paso del 5%).
      - La suma exacta debe ser 20% (el botón permanece inhabilitado si la suma difiere).
      - Ningún porcentaje puede ser negativo.

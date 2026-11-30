@@ -96,6 +96,9 @@ def apply_guideline_strategy_endpoint(
     """Ejecuta de forma atómica la estrategia de asignación de capital."""
     try:
         return apply_guideline_strategy(db, request)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         db.rollback()
         logger.error("Error aplicando estrategia %s en mes %s: %s", request.strategy_type, request.month_key, exc, exc_info=True)
