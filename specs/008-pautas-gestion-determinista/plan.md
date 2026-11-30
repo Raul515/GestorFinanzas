@@ -199,5 +199,37 @@ Este plan técnico desglosa la implementación de la **Especificación 008** en 
         - Asegurar soporte de coexistencia multi-estrategia (`applied_strategies_map`) para meses con excedente en necesidades y bonus extraordinario concurrente.
         - Cobertura 100% probada con tests unitarios e integrados de aplicación, reporte informativo sin formularios redundantes, reversión atómica vía API y reversión en cascada al borrar una transacción vinculada desde el historial.
 
+---
+
+### Fase 7: Backend — Entidad `MONTH_END_SWEEP`, Reversión Independiente y Guardia de Liquidez [COMPLETADA]
+
+- **Objetivo**: Dotar al Barrido de Fin de Mes de persistencia propia consolidada (`scenario_type="MONTH_END_SWEEP"`) con reversión atómica independiente (preservando la estrategia previa y restaurando su colchón si procede), y calcular en backend (SSOT) el importe operable real acotado a `unassigned_amount` y la alerta de exceso en Deseos.
+- **Archivos a modificar**:
+  - `src/backend/domain/models/guidelines.py` [MODIFICADO: Documentar `MONTH_END_SWEEP` en `AppliedGuidelineStrategy`]
+  - `src/backend/domain/schemas/guidelines.py` [MODIFICADO: Campos `available_allocation_amount`, `absorbed_amount`, `wants_excess_amount` en `MonthlyGuidelineItem`; documentación de `StrategyRevertRequest`]
+  - `src/backend/services/guidelines_service.py` [MODIFICADO: Cálculo determinista SSOT de `available_allocation_amount = min(delta, unassigned_amount)`, `absorbed_amount` y `wants_excess_amount` en `evaluate_monthly_guidelines`]
+  - `src/backend/services/guidelines_application_service.py` [MODIFICADO: Persistencia consolidada `MONTH_END_SWEEP`, referencia de colchón origen en `split_config`, helper compartido `restore_sweep_cushion_if_needed`, reversión independiente en `revert_guideline_strategy` (incluyendo fallback legacy `[Pauta] Barrido`), y protección en huérfanas/fallback `[Pauta %`]
+  - `src/backend/database/componentes/personal_repo.py` [MODIFICADO: Invocar `restore_sweep_cushion_if_needed` al eliminar en cascada una transacción de barrido desde Historial]
+  - `tests/unit/test_guidelines_service.py` y `tests/integration/test_guidelines_api.py` [MODIFICADO: Cobertura unitaria e integral completa]
+- **Puerta de Verificación**:
+  ```powershell
+  .\venv\Scripts\pytest -v tests/unit/test_guidelines_service.py tests/integration/test_guidelines_api.py
+  .\venv\Scripts\python -m compileall src tests
+  ```
+
+---
+
+### Fase 8: Frontend — Convivencia a Fin de Mes, Aviso de Deseos Excedidos, Default 100% y Botón Deshacer Barrido [PENDIENTE]
+
+- **Objetivo**: Permitir operar `NEEDS_SURPLUS` (FIRE, Sinking Fund, 80/20) y `EXTRAORDINARY_INCOME` durante el cierre de mes junto al Barrido, ajustar la modalidad por defecto al 100% en cierre, aplicar el tope/aviso de liquidez libre y de Deseos excedidos, y renderizar la tarjeta de Barrido Ejecutado con botón **`↩️ Deshacer Barrido`**.
+- **Archivos a modificar**:
+  - `src/frontend/services/guidelines_view.py` [MODIFICADO: No suprimir `NEEDS_SURPLUS` ni `EXTRAORDINARY_INCOME` en `is_sweep_active`, `index=0` por defecto en cierre de mes, uso de `available_allocation_amount` y deshabilitación segura si `<= 5 €`, advertencia en 80/20 y Bonus cuando `wants_excess_amount > 0`, bloque de Barrido Ejecutado + popover `↩️ Deshacer Barrido`]
+  - `tests/unit/test_guidelines_view.py` [MODIFICADO: Adaptar `test_render_suppressed_recommendations_when_sweep_active` a la convivencia sin supresión y añadir tests para bloqueo sin liquidez, aviso de exceso en Deseos, default 100% y botón `↩️ Deshacer Barrido`]
+  - `MEMORY.md` [MODIFICADO: Registrar cierre de Fases 7 y 8 de Spec 008]
+- **Puerta de Verificación**:
+  ```powershell
+  .\venv\Scripts\pytest -v tests/unit/test_guidelines_service.py tests/unit/test_guidelines_view.py tests/integration/test_guidelines_api.py
+  .\venv\Scripts\python -m compileall src tests
+  ```
 
 

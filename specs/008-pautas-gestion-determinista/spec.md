@@ -96,14 +96,18 @@ El **objetivo** de esta especificación es incorporar un **sistema determinista 
 
 ### RF-6: Ejecución Atómica de Estrategias y Colchón Prudencial de Necesidades
 - **Criterio EARS (Event-driven)**: CUANDO el usuario aplique una estrategia sobre un excedente en Necesidades, EL SISTEMA DEBE ofrecer dos modos de ejecución:
-  1. **Traspaso Total (100%)**: Traspasa la totalidad del excedente calculado a las partidas correspondientes.
-  2. **Traspaso Prudencial (50% con Colchón Interno)**: Traspasa el 50% a Ahorro/Inversión y reserva el 50% restante internamente en Necesidades Básicas (sin crear subcategorías artificiales) como margen protector para imprevistos del mes.
+  1. **Traspaso Total (100%)**: Traspasa la totalidad del excedente calculado a las partidas correspondientes. Preseleccionado por defecto cuando se está en ventana de fin de mes (día 26 o posterior, o mes pasado).
+  2. **Traspaso Prudencial (50% con Colchón Interno)**: Traspasa el 50% a Ahorro/Inversión y reserva el 50% restante internamente en Necesidades Básicas (sin crear subcategorías artificiales) como margen protector para imprevistos del mes. Preseleccionado por defecto entre los días 1 y 25 del mes en curso.
 - **Criterio EARS (State-driven)**: MIENTRAS exista una estrategia con colchón activo, EL SISTEMA DEBE reflejar el estado como informativo azul (*Colchón Activo de X €*), evitando alarmas de déficit si el gasto intra-mes no supera dicho colchón. Si el excedente se asigna en su totalidad, el estado transiciona a verde (*Excedente Optimizado*).
+- **Criterio EARS (State-driven — Salvaguarda de Liquidez Real y Compensación de Deseos)**: MIENTRAS exista un excedente en Necesidades (`NEEDS_SURPLUS`) o ingreso extraordinario (`EXTRAORDINARY_INCOME`), EL SISTEMA DEBE calcular en backend (`guidelines_service.py`) el importe operable real acotado a la liquidez libre sin asignar (`min(excedente_teorico, unassigned_amount)`):
+  - Si `unassigned_amount <= 5.0 €` (por ejemplo, tras un barrido completo o consumo total del sobrante en otros bloques), las estrategias positivas permanecerán bloqueadas con aviso claro para evitar dobles asignaciones (indicando deshacer el barrido si procede).
+  - Si `0 < available_allocation_amount < surplus` porque parte del excedente ya fue absorbido por sobregastos (sin duplicar transacciones ficticias en el libro mayor), las estrategias operarán únicamente sobre el remanente libre disponible mostrando el desglose entre excedente generado y cantidad ya absorbida.
+  - MIENTRAS exista simultáneamente un exceso en Deseos (`real_wants > target_wants`), EL SISTEMA DEBE advertir explícitamente en las estrategias con componente de disfrute (Regla 80/20 / Bonus 80/20) que no es recomendable destinar ese 20% a Deseos, recomendando priorizar **Acelerador FIRE** o **Sinking Fund**.
 
 ### RF-7: Reparto Flexible del 20% a Deseos y Blindaje del Fondo de Emergencia
 - **Criterio EARS (State-driven)**: MIENTRAS el Fondo de Emergencia esté incompleto (`coverage_months < target_months`):
   - En la Estrategia 1 (Acelerador FIRE), el 100% del excedente se canaliza forzosamente al Fondo de Emergencia sin selector alternativo.
-  - En la Estrategia 3 (Regla 80/20), el 80% se canaliza forzosamente al Fondo de Emergencia; el 20% restante continúa asignándose a Deseos como premio a la disciplina personal.
+  - En la Estrategia 3 (Regla 80/20), el 80% se canaliza forzosamente al Fondo de Emergencia; el 20% restante continúa asignándose a Deseos como premio a la disciplina personal (mostrando advertencia adicional si ya existe sobregasto en Deseos).
 - **Criterio EARS (Event-driven)**: CUANDO el Fondo de Emergencia esté completo y se asigne el 20% a Deseos, EL SISTEMA DEBE permitir:
   1. **Modo Único (Por Defecto)**: Asignar el 20% íntegro al presupuesto de una subcategoría de Deseos elegida por el usuario.
   2. **Modo Dividido (Hasta 4 Particiones)**: Repartir el 20% entre 2 y 4 subcategorías de Deseos bajo las reglas:
@@ -111,10 +115,13 @@ El **objetivo** de esta especificación es incorporar un **sistema determinista 
      - La suma exacta debe ser 20% (el botón permanece inhabilitado si la suma difiere).
      - Ningún porcentaje puede ser negativo.
 
-### RF-8: Barrido de Fin de Mes (Cierre Contable Natural)
-- **Criterio EARS (State-driven)**: MIENTRAS la fecha actual corresponda al final de mes natural (día 26 o posterior, o visualización de un mes cerrado anterior) y exista remanente no consumido del colchón o liquidez sin asignar:
-  - EL SISTEMA DEBE activar el componente de acción destacada: **"🧹 Barrido de Fin de Mes (Cierre Contable)"**.
-  - Permite liquidar el remanente en un solo clic transfiriéndolo al Fondo de Emergencia (si falta) o a la subcategoría de inversión principal.
+### RF-8: Barrido de Fin de Mes (Cierre Contable Natural) y Reversión Independiente
+- **Criterio EARS (State-driven)**: MIENTRAS la fecha actual corresponda al final de mes natural (día 26 o posterior, o visualización de un mes cerrado anterior) y exista remanente no consumido del colchón o liquidez sin asignar (`> 5.0 €`):
+  - EL SISTEMA DEBE activar el componente de acción destacada: **"🧹 Barrido de Fin de Mes (Cierre Contable)"** en convivencia con las pautas de asignación positiva no aplicadas (`NEEDS_SURPLUS` y `EXTRAORDINARY_INCOME`), ocultando únicamente los avisos redundantes de `HIGH_UNASSIGNED` y `OPTIMAL`.
+  - Permite liquidar el remanente en un solo clic transfiriéndolo al Fondo de Emergencia (si falta) o a la subcategoría de inversión/ahorro seleccionada (o proporcionalmente si hereda una estrategia con colchón).
+- **Criterio EARS (Ubiquitous / Event-driven — Persistencia y Deshacer Barrido)**: EL SISTEMA DEBE persistir el barrido de fin de mes como una entidad independiente `AppliedGuidelineStrategy` con `scenario_type="MONTH_END_SWEEP"` consolidada por mes, vinculando sus transacciones mediante `applied_strategy_id` sin mezclarlas con la estrategia previa de Necesidades o Bonus.
+  - MIENTRAS exista un barrido registrado en el mes (`MONTH_END_SWEEP`), aunque `unassigned_amount <= 5.0 €`, la vista DEBE mostrar una tarjeta de estado confirmado con el detalle transferido y el botón **`↩️ Deshacer Barrido`** (con confirmación en `st.popover`).
+  - CUANDO el usuario ejecute **`↩️ Deshacer Barrido`** (o elimine una transacción del barrido desde el Historial), EL SISTEMA DEBE revertir atómicamente todas las transacciones del barrido, deducir cualquier importe aportado al Fondo de Emergencia (`sync_fund_state`) y restaurar el `cushion_amount` (y `is_partial`) de la estrategia `NEEDS_SURPLUS` origen si dicho barrido hubiera liquidado un colchón prudencial, sin eliminar la estrategia original.
 
 ### RF-9: Compensación Intermensual por Exceso en Deseos (`WANTS_DEFICIT`)
 - **Criterio EARS (Event-driven)**: CUANDO el usuario detecte un sobregasto en Deseos (>30%), EL SISTEMA DEBE ofrecer la acción interactiva: **"⚡ Programar Ajuste Compensatorio al Próximo Mes"**.

@@ -24,6 +24,7 @@ from backend.domain.schemas import (
     categories as cat_schema,
     transactions as trans_schema,
 )
+from backend.services.guidelines_application_service import restore_sweep_cushion_if_needed
 from backend.services.safety_guard import get_effective_monthly_budgets
 
 logger = logging.getLogger(__name__)
@@ -245,6 +246,7 @@ class PersonalFinanceMixin:
                     self.db.delete(sib)
 
                 if applied_entry:
+                    restore_sweep_cushion_if_needed(self.db, applied_entry)
                     self.db.delete(applied_entry)
                 self.db.commit()
                 logger.info(

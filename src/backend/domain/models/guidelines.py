@@ -14,8 +14,8 @@ class AppliedGuidelineStrategy(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     month: Mapped[str] = mapped_column(String, index=True)  # Formato YYYY-MM
-    scenario_type: Mapped[str] = mapped_column(String, index=True)  # NEEDS_SURPLUS, EXTRAORDINARY_INCOME
-    strategy_type: Mapped[str] = mapped_column(String)  # FIRE, SINKING_FUND, HYBRID_80_20, etc.
+    scenario_type: Mapped[str] = mapped_column(String, index=True)  # NEEDS_SURPLUS, EXTRAORDINARY_INCOME, MONTH_END_SWEEP
+    strategy_type: Mapped[str] = mapped_column(String)  # FIRE, SINKING_FUND, HYBRID_80_20, DEFAULT_SAVINGS, INHERIT_STRATEGY, etc.
     is_partial: Mapped[bool] = mapped_column(Boolean, default=False)
     allocated_amount: Mapped[float] = mapped_column(Float, default=0.0)
     cushion_amount: Mapped[float] = mapped_column(Float, default=0.0)

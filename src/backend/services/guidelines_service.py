@@ -43,6 +43,7 @@ def evaluate_monthly_guidelines(
     total_spent = real_needs + real_wants + real_savings
     unassigned_amount = max(0.0, real_income - total_spent)
     savings_rate = (real_savings / real_income * 100.0) if real_income > 0 else 0.0
+    wants_excess = round(max(0.0, real_wants - target_wants), 2) if real_income > 0 else 0.0
 
     cov_months = float(safety_status.get("coverage_months", 0.0)) if safety_status else 0.0
     tgt_months = float(safety_status.get("target_months", 3.0)) if safety_status else 3.0
@@ -221,6 +222,9 @@ def evaluate_monthly_guidelines(
                     synoptic_row=syn_row1,
                     emergency_fund_rule="NO se retira. Si el fondo no cubre la meta, el excedente debe emplearse prioritariamente en completarlo.",
                     key_recommendation="Aplica el Acelerador FIRE: canaliza el 100% del sobrante a blindar el Fondo de Emergencia o a inversión indexada.",
+                    available_allocation_amount=round(min(surplus, unassigned_amount), 2),
+                    absorbed_amount=round(max(0.0, surplus - min(surplus, unassigned_amount)), 2),
+                    wants_excess_amount=wants_excess,
                 )
             )
             synoptic_table.append(syn_row1)
@@ -462,6 +466,9 @@ def evaluate_monthly_guidelines(
                     synoptic_row=syn_row5,
                     emergency_fund_rule="Se inyecta capital al fondo si la meta de cobertura no está completada.",
                     key_recommendation="Si tu Fondo de Emergencia no está lleno, aporta el 100% del extra. Si ya está completo, aplica la regla 80/20 a inversión y disfrute.",
+                    available_allocation_amount=round(min(extra, unassigned_amount), 2),
+                    absorbed_amount=round(max(0.0, extra - min(extra, unassigned_amount)), 2),
+                    wants_excess_amount=wants_excess,
                 )
             )
             synoptic_table.append(syn_row5)

@@ -70,6 +70,21 @@ class MonthlyGuidelineItem(BaseModel):
     synoptic_row: Optional[SynopticTableRow] = None
     emergency_fund_rule: str
     key_recommendation: str
+    available_allocation_amount: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        description="Importe realmente operable acotado a la liquidez libre sin asignar del mes",
+    )
+    absorbed_amount: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="Parte del excedente ya absorbida por sobregastos en otros bloques o asignaciones previas",
+    )
+    wants_excess_amount: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="Importe en que el bloque de Deseos ya excede su cota del 30%",
+    )
 
 
 class MonthlyGuidelineReport(BaseModel):
@@ -206,7 +221,10 @@ class CompensateDeficitResponse(BaseModel):
 
 class StrategyRevertRequest(BaseModel):
     month_key: str = Field(..., description="Identificador del mes en formato YYYY-MM")
-    scenario_type: str = Field(default="NEEDS_SURPLUS", description="Escenario de pauta a revertir")
+    scenario_type: str = Field(
+        default="NEEDS_SURPLUS",
+        description="Escenario de pauta a revertir ('NEEDS_SURPLUS', 'EXTRAORDINARY_INCOME' o 'MONTH_END_SWEEP')",
+    )
 
 
 class StrategyRevertResponse(BaseModel):

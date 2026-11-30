@@ -78,6 +78,33 @@ def _month_date_bounds(month_key: str) -> Optional[Tuple[datetime.date, datetime
         return None
 
 
+def _enrich_split_names(db: Session, cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Completa el nombre de cada subcategoría en un diccionario de reparto guardado."""
+    all_ids = {
+        int(item["subcategory_id"])
+        for key in ("savings", "wants")
+        for item in cfg.get(key, [])
+        if isinstance(item, dict) and item.get("subcategory_id") is not None
+    }
+    name_map: Dict[int, str] = {}
+    if all_ids:
+        subs = db.query(cat_models.Subcategory).filter(cat_models.Subcategory.id.in_(all_ids)).all()
+        name_map = {s.id: s.name for s in subs}
+
+    for key in ("savings", "wants"):
+        enriched_list = []
+        for item in cfg.get(key, []):
+            if not isinstance(item, dict):
+                continue
+            item_copy = dict(item)
+            sub_id = item_copy.get("subcategory_id")
+            if sub_id is not None and not item_copy.get("name"):
+                item_copy["name"] = name_map.get(int(sub_id), f"Subcat {sub_id}")
+            enriched_list.append(item_copy)
+        cfg[key] = enriched_list
+    return cfg
+
+
 def _extract_split_config(
     db: Session,
     applied_record: guideline_models.AppliedGuidelineStrategy,
@@ -87,7 +114,10 @@ def _extract_split_config(
     raw_cfg = getattr(applied_record, "split_config", None)
     if raw_cfg:
         try:
-            return json.loads(raw_cfg)
+            parsed = json.loads(raw_cfg)
+            if isinstance(parsed, dict) and include_names:
+                return _enrich_split_names(db, parsed)
+            return parsed
         except Exception as err:
             logger.warning("Error deserializando split_config: %s", err)
 
@@ -113,6 +143,81 @@ def _extract_split_config(
         else:
             w_items.append(item_data)
     return {"savings": s_items, "wants": w_items}
+
+
+def _merge_allocation_items(
+    existing_items: Any,
+    new_items: list[Tuple[int, float]],
+) -> list[Dict[str, Any]]:
+    """Agrupa y acumula asignaciones por subcategoría manteniendo el orden."""
+    merged: list[Dict[str, Any]] = []
+    if isinstance(existing_items, list):
+        for item in existing_items:
+            if isinstance(item, dict) and item.get("subcategory_id") is not None:
+                merged.append(
+                    {
+                        "subcategory_id": int(item["subcategory_id"]),
+                        "amount": round(float(item.get("amount", 0.0)), 2),
+                    }
+                )
+    index_by_sub = {item["subcategory_id"]: idx for idx, item in enumerate(merged)}
+    for sub_id, amt in new_items:
+        if amt <= 0:
+            continue
+        if sub_id in index_by_sub:
+            idx = index_by_sub[sub_id]
+            merged[idx]["amount"] = round(merged[idx]["amount"] + amt, 2)
+        else:
+            index_by_sub[sub_id] = len(merged)
+            merged.append({"subcategory_id": sub_id, "amount": round(float(amt), 2)})
+    return merged
+
+
+def restore_sweep_cushion_if_needed(
+    db: Session,
+    applied_entry: Optional[guideline_models.AppliedGuidelineStrategy],
+) -> int:
+    """Restaura el colchón prudencial en la estrategia origen al revertir o eliminar un barrido."""
+    if (
+        not applied_entry
+        or applied_entry.scenario_type != "MONTH_END_SWEEP"
+        or not applied_entry.split_config
+    ):
+        return 0
+
+    try:
+        cfg = json.loads(applied_entry.split_config)
+    except Exception as err:
+        logger.warning("Error deserializando split_config del barrido %s: %s", applied_entry.id, err)
+        return 0
+
+    adjustments = cfg.get("origin_adjustments", []) if isinstance(cfg, dict) else []
+    restored_count = 0
+    for adj in reversed(adjustments):
+        if not isinstance(adj, dict):
+            continue
+        origin_id = adj.get("origin_strategy_id")
+        reduced = round(float(adj.get("cushion_reduced", 0.0) or 0.0), 2)
+        if not origin_id or reduced <= 0:
+            continue
+        origin = (
+            db.query(guideline_models.AppliedGuidelineStrategy)
+            .filter(guideline_models.AppliedGuidelineStrategy.id == origin_id)
+            .first()
+        )
+        if origin:
+            origin.cushion_amount = round(float(origin.cushion_amount or 0.0) + reduced, 2)
+            origin.allocated_amount = round(max(0.0, float(origin.allocated_amount or 0.0) - reduced), 2)
+            if origin.cushion_amount > 0:
+                origin.is_partial = bool(adj.get("prev_is_partial", True))
+            restored_count += 1
+            logger.info(
+                "Colchón prudencial restaurado (+%.2f €) en estrategia %s al revertir barrido %s.",
+                reduced,
+                origin_id,
+                applied_entry.id,
+            )
+    return restored_count
 
 
 def _apply_emergency_fund_delta(db: Session, delta: float) -> Tuple[bool, Optional[float]]:
@@ -187,14 +292,16 @@ def get_monthly_guidelines_report(
             .filter(tx_models.Transaction.applied_strategy_id == applied_record.id)
             .all()
         )
-        pauta_q = db.query(tx_models.Transaction).filter(
-            tx_models.Transaction.description.like(f"[Pauta {applied_record.strategy_type}%")
-        )
-        if bounds:
-            pauta_q = pauta_q.filter(tx_models.Transaction.date.between(bounds[0], bounds[1]))
-        else:
-            pauta_q = pauta_q.filter(tx_models.Transaction.date.like(f"{month_key}%"))
-        pauta_txs = pauta_q.all()
+        pauta_txs = []
+        if not linked_txs and applied_record.scenario_type != "MONTH_END_SWEEP":
+            pauta_q = db.query(tx_models.Transaction).filter(
+                tx_models.Transaction.description.like(f"[Pauta {applied_record.strategy_type}%")
+            )
+            if bounds:
+                pauta_q = pauta_q.filter(tx_models.Transaction.date.between(bounds[0], bounds[1]))
+            else:
+                pauta_q = pauta_q.filter(tx_models.Transaction.date.like(f"{month_key}%"))
+            pauta_txs = pauta_q.all()
 
         if not linked_txs and not pauta_txs:
             logger.info(
@@ -207,6 +314,7 @@ def get_monthly_guidelines_report(
         else:
             split_cfg = _extract_split_config(db, applied_record, include_names=True)
             applied_strategies_map[applied_record.scenario_type] = {
+                "id": applied_record.id,
                 "month": applied_record.month,
                 "scenario_type": applied_record.scenario_type,
                 "strategy_type": applied_record.strategy_type,
@@ -216,9 +324,10 @@ def get_monthly_guidelines_report(
                 "split_config": split_cfg,
             }
 
-    if not applied_strategies_map:
+    if not any(k in applied_strategies_map for k in ("NEEDS_SURPLUS", "EXTRAORDINARY_INCOME")):
         fallback_q = db.query(tx_models.Transaction).filter(
-            tx_models.Transaction.description.like("[Pauta %")
+            tx_models.Transaction.description.like("[Pauta %"),
+            ~tx_models.Transaction.description.ilike("%Barrido%"),
         )
         if bounds:
             fallback_q = fallback_q.filter(tx_models.Transaction.date.between(bounds[0], bounds[1]))
@@ -249,8 +358,45 @@ def get_monthly_guidelines_report(
                 "cushion_amount": 0.0,
             }
 
-    applied_strategy_dict = applied_strategies_map.get("NEEDS_SURPLUS") or (
-        next(iter(applied_strategies_map.values())) if applied_strategies_map else None
+    # Compatibilidad con barridos históricos previos a Spec 008 Fase 7 sin applied_strategy_id
+    if "MONTH_END_SWEEP" not in applied_strategies_map:
+        legacy_sweep_q = db.query(tx_models.Transaction).filter(
+            tx_models.Transaction.applied_strategy_id.is_(None),
+            tx_models.Transaction.description.like("[Pauta] Barrido%"),
+        )
+        if bounds:
+            legacy_sweep_q = legacy_sweep_q.filter(tx_models.Transaction.date.between(bounds[0], bounds[1]))
+        else:
+            legacy_sweep_q = legacy_sweep_q.filter(tx_models.Transaction.date.like(f"{month_key}%"))
+        legacy_sweeps = legacy_sweep_q.all()
+        if legacy_sweeps:
+            legacy_savings = []
+            for tx in legacy_sweeps:
+                sub = (
+                    db.query(cat_models.Subcategory)
+                    .filter(cat_models.Subcategory.id == tx.subcategory_id)
+                    .first()
+                )
+                legacy_savings.append(
+                    {
+                        "subcategory_id": tx.subcategory_id,
+                        "amount": round(float(tx.amount), 2),
+                        "name": sub.name if sub else f"Subcat {tx.subcategory_id}",
+                    }
+                )
+            applied_strategies_map["MONTH_END_SWEEP"] = {
+                "month": month_key,
+                "scenario_type": "MONTH_END_SWEEP",
+                "strategy_type": "DEFAULT_SAVINGS",
+                "is_partial": False,
+                "allocated_amount": round(sum(float(t.amount) for t in legacy_sweeps), 2),
+                "cushion_amount": 0.0,
+                "split_config": {"savings": legacy_savings, "wants": [], "legacy": True},
+            }
+
+    applied_strategy_dict = applied_strategies_map.get("NEEDS_SURPLUS") or next(
+        (v for k, v in applied_strategies_map.items() if k != "MONTH_END_SWEEP"),
+        None,
     )
 
     report = evaluate_monthly_guidelines(
@@ -380,8 +526,36 @@ def apply_guideline_strategy(db: Session, request: StrategyApplyRequest) -> Stra
     )
 
 
+def _delete_linked_transactions_and_revert_ef(
+    db: Session,
+    month_key: str,
+    txs: list[tx_models.Transaction],
+) -> Tuple[int, float]:
+    """Elimina un lote de transacciones de pauta y revierte su efecto en el Fondo de Emergencia."""
+    ef_reverted = 0.0
+    fund = db.query(ef_models.EmergencyFund).first()
+    sub_ids = {tx.subcategory_id for tx in txs}
+    subs_by_id: Dict[int, cat_models.Subcategory] = {}
+    if sub_ids:
+        subs = db.query(cat_models.Subcategory).filter(cat_models.Subcategory.id.in_(sub_ids)).all()
+        subs_by_id = {s.id: s for s in subs}
+
+    for tx in txs:
+        sub = subs_by_id.get(tx.subcategory_id)
+        if fund and sub and is_emergency_fund_subcategory(sub):
+            fund.current_balance = round(max(0.0, float(fund.current_balance) - float(tx.amount)), 2)
+            ef_reverted = round(ef_reverted + float(tx.amount), 2)
+        db.delete(tx)
+
+    reverted_count = len(txs)
+    if fund and ef_reverted > 0:
+        monthly_needs = resolve_monthly_needs(db, month_key)
+        sync_fund_state(fund, monthly_needs)
+    return reverted_count, ef_reverted
+
+
 def revert_guideline_strategy(db: Session, request: StrategyRevertRequest) -> StrategyRevertResponse:
-    """Revierte atómicamente una estrategia aplicada, sus transacciones y su efecto en el Fondo de Emergencia."""
+    """Revierte atómicamente una estrategia o barrido aplicado, sus transacciones y su efecto en el Fondo."""
     applied_entry = (
         db.query(guideline_models.AppliedGuidelineStrategy)
         .filter(
@@ -391,6 +565,37 @@ def revert_guideline_strategy(db: Session, request: StrategyRevertRequest) -> St
         .first()
     )
     if not applied_entry:
+        # Fallback para barridos previos sin applied_strategy_id
+        if request.scenario_type == "MONTH_END_SWEEP":
+            bounds = _month_date_bounds(request.month_key)
+            legacy_q = db.query(tx_models.Transaction).filter(
+                tx_models.Transaction.applied_strategy_id.is_(None),
+                tx_models.Transaction.description.like("[Pauta] Barrido%"),
+            )
+            if bounds:
+                legacy_q = legacy_q.filter(tx_models.Transaction.date.between(bounds[0], bounds[1]))
+            else:
+                legacy_q = legacy_q.filter(tx_models.Transaction.date.like(f"{request.month_key}%"))
+            legacy_txs = legacy_q.all()
+            if legacy_txs:
+                reverted_count, ef_reverted = _delete_linked_transactions_and_revert_ef(
+                    db, request.month_key, legacy_txs
+                )
+                db.commit()
+                logger.info(
+                    "Barrido histórico en mes %s revertido: %d transacciones eliminadas, %.2f € descontados del fondo.",
+                    request.month_key,
+                    reverted_count,
+                    ef_reverted,
+                )
+                return StrategyRevertResponse(
+                    success=True,
+                    message="Barrido revertido exitosamente. El capital vuelve a estar disponible.",
+                    month_key=request.month_key,
+                    transactions_reverted=reverted_count,
+                    emergency_fund_reverted=ef_reverted,
+                )
+
         return StrategyRevertResponse(
             success=False,
             message=f"No existe ninguna estrategia {request.scenario_type} aplicada en el mes {request.month_key}.",
@@ -399,45 +604,33 @@ def revert_guideline_strategy(db: Session, request: StrategyRevertRequest) -> St
             emergency_fund_reverted=0.0,
         )
 
+    restore_sweep_cushion_if_needed(db, applied_entry)
     linked_txs = (
         db.query(tx_models.Transaction)
         .filter(tx_models.Transaction.applied_strategy_id == applied_entry.id)
         .all()
     )
-
-    ef_reverted = 0.0
-    fund = db.query(ef_models.EmergencyFund).first()
-    sub_ef = (
-        db.query(cat_models.Subcategory)
-        .filter(cat_models.Subcategory.name.ilike("%fondo de emergencia%"))
-        .first()
+    reverted_count, ef_reverted = _delete_linked_transactions_and_revert_ef(
+        db, request.month_key, linked_txs
     )
-    ef_sub_id = sub_ef.id if sub_ef else None
-
-    for tx in linked_txs:
-        if fund and ef_sub_id and tx.subcategory_id == ef_sub_id:
-            fund.current_balance = round(max(0.0, float(fund.current_balance) - float(tx.amount)), 2)
-            ef_reverted = round(ef_reverted + float(tx.amount), 2)
-        db.delete(tx)
-
-    reverted_count = len(linked_txs)
     db.delete(applied_entry)
     db.commit()
 
-    if fund and ef_reverted > 0:
-        monthly_needs = resolve_monthly_needs(db, request.month_key)
-        sync_fund_state(fund, monthly_needs)
-        db.commit()
-
     logger.info(
-        "Estrategia en mes %s revertida exitosamente: %d transacciones eliminadas, %.2f € descontados del fondo de emergencia.",
+        "Estrategia %s en mes %s revertida exitosamente: %d transacciones eliminadas, %.2f € descontados del fondo de emergencia.",
+        request.scenario_type,
         request.month_key,
         reverted_count,
         ef_reverted,
     )
+    msg = (
+        "Barrido de fin de mes revertido exitosamente. El saldo vuelve a Sin Asignar."
+        if request.scenario_type == "MONTH_END_SWEEP"
+        else "Estrategia revertida exitosamente. El excedente vuelve a estar disponible."
+    )
     return StrategyRevertResponse(
         success=True,
-        message="Estrategia revertida exitosamente. El excedente vuelve a estar disponible.",
+        message=msg,
         month_key=request.month_key,
         transactions_reverted=reverted_count,
         emergency_fund_reverted=ef_reverted,
@@ -445,29 +638,57 @@ def revert_guideline_strategy(db: Session, request: StrategyRevertRequest) -> St
 
 
 def sweep_month_surplus(db: Session, request: SweepRequest) -> SweepResponse:
-    """Ejecuta el barrido de fin de mes (INHERIT_STRATEGY o DEFAULT_SAVINGS)."""
+    """Ejecuta el barrido de fin de mes como entidad consolidada reversible (MONTH_END_SWEEP)."""
     tx_date = resolve_tx_date(request.month_key)
     ef_updated = False
     new_ef_balance = None
     created_txs = 0
 
-    applied_entry = (
+    cushion_entry = (
         db.query(guideline_models.AppliedGuidelineStrategy)
         .filter(
             guideline_models.AppliedGuidelineStrategy.month == request.month_key,
             guideline_models.AppliedGuidelineStrategy.cushion_amount > 0,
+            guideline_models.AppliedGuidelineStrategy.scenario_type != "MONTH_END_SWEEP",
         )
         .first()
-    ) or (
+    )
+    inherit_source = cushion_entry or (
         db.query(guideline_models.AppliedGuidelineStrategy)
-        .filter(guideline_models.AppliedGuidelineStrategy.month == request.month_key)
+        .filter(
+            guideline_models.AppliedGuidelineStrategy.month == request.month_key,
+            guideline_models.AppliedGuidelineStrategy.scenario_type != "MONTH_END_SWEEP",
+        )
         .first()
     )
 
-    mode_applied = request.mode
+    sweep_entry = (
+        db.query(guideline_models.AppliedGuidelineStrategy)
+        .filter(
+            guideline_models.AppliedGuidelineStrategy.month == request.month_key,
+            guideline_models.AppliedGuidelineStrategy.scenario_type == "MONTH_END_SWEEP",
+        )
+        .first()
+    )
+    if not sweep_entry:
+        sweep_entry = guideline_models.AppliedGuidelineStrategy(
+            month=request.month_key,
+            scenario_type="MONTH_END_SWEEP",
+            strategy_type=request.mode,
+            is_partial=False,
+            allocated_amount=0.0,
+            cushion_amount=0.0,
+            split_config=None,
+        )
+        db.add(sweep_entry)
+        db.flush()
 
-    if mode_applied == "INHERIT_STRATEGY" and applied_entry:
-        split_cfg = _extract_split_config(db, applied_entry, include_names=False)
+    mode_applied = request.mode
+    new_savings_items: list[Tuple[int, float]] = []
+    new_wants_items: list[Tuple[int, float]] = []
+
+    if mode_applied == "INHERIT_STRATEGY" and inherit_source:
+        split_cfg = _extract_split_config(db, inherit_source, include_names=False)
         if split_cfg:
             orig_savings = split_cfg.get("savings", [])
             orig_wants = split_cfg.get("wants", [])
@@ -495,16 +716,20 @@ def sweep_month_surplus(db: Session, request: SweepRequest) -> SweepResponse:
                             ef_updated = True
                             new_ef_balance = bal
 
-                    strat_code = applied_entry.strategy_type or "Estrategia"
+                    strat_code = inherit_source.strategy_type or "Estrategia"
                     db.add(
                         tx_models.Transaction(
                             date=tx_date,
                             subcategory_id=sub_id,
                             amount=amt,
                             description=f"[Pauta] Barrido Fin de Mes ({strat_code})",
-                            applied_strategy_id=applied_entry.id,
+                            applied_strategy_id=sweep_entry.id,
                         )
                     )
+                    if kind == "savings":
+                        new_savings_items.append((sub_id, amt))
+                    else:
+                        new_wants_items.append((sub_id, amt))
                     created_txs += 1
             else:
                 mode_applied = "DEFAULT_SAVINGS"
@@ -545,22 +770,59 @@ def sweep_month_surplus(db: Session, request: SweepRequest) -> SweepResponse:
                 subcategory_id=target_sub_id,
                 amount=request.amount,
                 description="[Pauta] Barrido Cierre de Mes",
-                applied_strategy_id=applied_entry.id if applied_entry else None,
+                applied_strategy_id=sweep_entry.id,
             )
         )
+        new_savings_items.append((target_sub_id, round(float(request.amount), 2)))
         created_txs += 1
 
-    if applied_entry:
-        applied_entry.allocated_amount += request.amount
-        applied_entry.cushion_amount = max(0.0, applied_entry.cushion_amount - request.amount)
-        if applied_entry.cushion_amount <= 0:
-            applied_entry.is_partial = False
+    existing_cfg: Dict[str, Any] = {}
+    if sweep_entry.split_config:
+        try:
+            parsed_cfg = json.loads(sweep_entry.split_config)
+            if isinstance(parsed_cfg, dict):
+                existing_cfg = parsed_cfg
+        except Exception:
+            existing_cfg = {}
+
+    origin_adjustments = list(existing_cfg.get("origin_adjustments", []))
+    if cushion_entry and cushion_entry.cushion_amount > 0:
+        cushion_consumed = round(min(float(cushion_entry.cushion_amount), float(request.amount)), 2)
+        prev_is_partial = cushion_entry.is_partial
+        cushion_entry.allocated_amount = round(float(cushion_entry.allocated_amount or 0.0) + cushion_consumed, 2)
+        cushion_entry.cushion_amount = round(max(0.0, float(cushion_entry.cushion_amount) - float(request.amount)), 2)
+        if cushion_entry.cushion_amount <= 0:
+            cushion_entry.is_partial = False
+        if cushion_consumed > 0:
+            origin_adjustments.append(
+                {
+                    "origin_strategy_id": cushion_entry.id,
+                    "cushion_reduced": cushion_consumed,
+                    "prev_is_partial": prev_is_partial,
+                }
+            )
+
+    modes_history = list(existing_cfg.get("modes", []))
+    if mode_applied not in modes_history:
+        modes_history.append(mode_applied)
+
+    sweep_entry.strategy_type = mode_applied
+    sweep_entry.allocated_amount = round(float(sweep_entry.allocated_amount or 0.0) + float(request.amount), 2)
+    sweep_entry.split_config = json.dumps(
+        {
+            "savings": _merge_allocation_items(existing_cfg.get("savings", []), new_savings_items),
+            "wants": _merge_allocation_items(existing_cfg.get("wants", []), new_wants_items),
+            "modes": modes_history,
+            "origin_adjustments": origin_adjustments,
+        }
+    )
 
     db.commit()
     logger.info(
-        "Barrido de fin de mes ejecutado en %s (Modo: %s): %.2f € transferidos en %d transacciones.",
+        "Barrido de fin de mes ejecutado en %s (Modo: %s, ID barrido: %s): %.2f € transferidos en %d transacciones.",
         request.month_key,
         mode_applied,
+        sweep_entry.id,
         request.amount,
         created_txs,
     )

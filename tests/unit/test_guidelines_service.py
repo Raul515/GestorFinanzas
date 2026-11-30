@@ -532,4 +532,77 @@ def test_extraordinary_income_applied_strategy():
     assert g.synoptic_row.scenario_name == "Ingreso Extraordinario (Optimizado)"
 
 
+def test_needs_surplus_limited_by_unassigned_cash_and_wants_excess():
+    """Valida el cálculo SSOT de liquidez operable acotada y detección de exceso simultáneo en Deseos."""
+    # Excedente Necesidades: 300 € (1000 - 700), pero Deseos excede en 200 € (800 vs 600)
+    # y Ahorro es 400 € -> Sin Asignar real = 100 €
+    report = evaluate_monthly_guidelines(
+        month_key="2026-11",
+        month_name="Noviembre",
+        real_income=2000.0,
+        budget_income=2000.0,
+        real_needs=700.0,
+        real_wants=800.0,
+        real_savings=400.0,
+        safety_status={"coverage_months": 4.0, "is_completed": True},
+    )
+
+    surplus_items = [g for g in report.guidelines if g.scenario_type == MonthlyScenarioType.NEEDS_SURPLUS]
+    assert len(surplus_items) == 1
+    g = surplus_items[0]
+
+    assert g.delta_amount == 300.0
+    assert g.available_allocation_amount == 100.0
+    assert g.absorbed_amount == 200.0
+    assert g.wants_excess_amount == 200.0
+
+
+def test_needs_surplus_zero_available_after_full_sweep():
+    """Valida que tras un barrido completo el disponible operable de NEEDS_SURPLUS pase a 0 €."""
+    applied_sweep = {
+        "scenario_type": "MONTH_END_SWEEP",
+        "strategy_type": "DEFAULT_SAVINGS",
+        "allocated_amount": 500.0,
+    }
+    report = evaluate_monthly_guidelines(
+        month_key="2026-11",
+        month_name="Noviembre",
+        real_income=2000.0,
+        budget_income=2000.0,
+        real_needs=700.0,
+        real_wants=400.0,
+        real_savings=900.0,  # 400 base + 500 barrido -> unassigned = 0
+        applied_strategies={"MONTH_END_SWEEP": applied_sweep},
+    )
+
+    surplus_items = [g for g in report.guidelines if g.scenario_type == MonthlyScenarioType.NEEDS_SURPLUS]
+    assert len(surplus_items) == 1
+    assert surplus_items[0].delta_amount == 300.0
+    assert surplus_items[0].available_allocation_amount == 0.0
+    assert surplus_items[0].absorbed_amount == 300.0
+    assert report.applied_strategies is not None
+    assert "MONTH_END_SWEEP" in report.applied_strategies
+
+
+def test_extraordinary_income_liquidity_cap_and_wants_excess():
+    """Valida el cálculo de available_allocation_amount y wants_excess_amount en ingreso extraordinario."""
+    report = evaluate_monthly_guidelines(
+        month_key="2026-12",
+        month_name="Diciembre",
+        real_income=2500.0,
+        budget_income=2000.0,  # +500 extra
+        real_needs=1000.0,
+        real_wants=900.0,  # Meta 30% = 750 -> exceso +150
+        real_savings=400.0,  # Sin asignar = 200
+        safety_status={"coverage_months": 4.0, "is_completed": True},
+    )
+
+    extra_items = [g for g in report.guidelines if g.scenario_type == MonthlyScenarioType.EXTRAORDINARY_INCOME]
+    assert len(extra_items) == 1
+    assert extra_items[0].delta_amount == 500.0
+    assert extra_items[0].available_allocation_amount == 200.0
+    assert extra_items[0].absorbed_amount == 300.0
+    assert extra_items[0].wants_excess_amount == 150.0
+
+
 
