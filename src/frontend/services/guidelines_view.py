@@ -10,6 +10,8 @@ from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple, Union
 import streamlit as st
 
+from backend.domain.constants import is_wants_reserve_subcategory
+
 
 class GuidelineSeverity(str, Enum):
     INFO = "info"
@@ -145,6 +147,10 @@ def render_monthly_guidelines_expander(
                     emergency_subcat_id = s.get("id")
             elif "deseos" in cat_name or (cat_type == "gasto" and "deseos" in cat_name):
                 wants_subcats.append(s)
+
+    reserve_wants_subcats: List[Dict[str, Any]] = [
+        s for s in wants_subcats if is_wants_reserve_subcategory(s)
+    ]
 
     with st.expander(expander_title, expanded=expanded):
         # 1. Resumen ejecutivo de cabecera
@@ -493,76 +499,87 @@ def render_monthly_guidelines_expander(
                                     key=f"sub_80_{m_key}_{g_idx}",
                                 )
 
-                            # Destino Deseos (20%)
-                            sub_opts_wants = {s["id"]: s["nombre"] for s in wants_subcats}
-                            split_wants = st.checkbox(
-                                f"Dividir el 20% ({amt_20:,.2f} €) en varios deseos",
-                                value=False,
-                                key=f"chk_split_{m_key}_{g_idx}",
-                            )
-
+                            # Destino Deseos (20%) — Solo Huchas / Fondos de provisión futura
+                            has_reserve_wants = bool(reserve_wants_subcats)
                             wants_allocations: List[Dict[str, Any]] = []
                             is_split_valid = True
 
-                            if not split_wants:
-                                sub_20_id = st.selectbox(
-                                    f"Subcategoría de Deseos (+{amt_20:,.2f} € asignación real):",
-                                    options=list(sub_opts_wants.keys()),
-                                    format_func=lambda x: sub_opts_wants.get(x, f"Subcat {x}"),
-                                    key=f"wants_single_{m_key}_{g_idx}",
+                            if not has_reserve_wants:
+                                st.warning(
+                                    "🔒 No hay subcategorías de **Hucha / Fondo en Deseos** "
+                                    "(p. ej. *Hucha de Ocio* o *Fondo para Viajes y Vacaciones*). "
+                                    "Crea una en Ajustes o utiliza **Acelerador FIRE** / **Sinking Fund**."
                                 )
-                                wants_allocations.append({"subcategory_id": sub_20_id, "amount": amt_20, "percentage": 20.0})
                             else:
-                                num_splits = st.selectbox(
-                                    "Número de divisiones (máximo 4):",
-                                    options=[2, 3, 4],
-                                    index=0,
-                                    key=f"num_splits_{m_key}_{g_idx}",
-                                )
-                                sum_pct = 0.0
-                                for sp_i in range(num_splits):
-                                    sp_col1, sp_col2 = st.columns([1.5, 1])
-                                    with sp_col1:
-                                        sp_sub_id = st.selectbox(
-                                            f"Deseo {sp_i+1}:",
-                                            options=list(sub_opts_wants.keys()),
-                                            index=min(sp_i, max(0, len(sub_opts_wants)-1)),
-                                            format_func=lambda x: sub_opts_wants.get(x, f"Subcat {x}"),
-                                            key=f"split_sub_{num_splits}_{sp_i}_{m_key}_{g_idx}",
-                                        )
-                                    with sp_col2:
-                                        if num_splits == 2:
-                                            default_pct = 10.0
-                                        elif num_splits == 3:
-                                            default_pct = 10.0 if sp_i == 0 else 5.0
-                                        else:
-                                            default_pct = 5.0
+                                sub_opts_wants = {s["id"]: s["nombre"] for s in reserve_wants_subcats}
+                                split_wants = False
+                                if len(reserve_wants_subcats) >= 2:
+                                    split_wants = st.checkbox(
+                                        f"Dividir el 20% ({amt_20:,.2f} €) entre varias huchas de deseos",
+                                        value=False,
+                                        key=f"chk_split_{m_key}_{g_idx}",
+                                    )
 
-                                        sp_pct = st.number_input(
-                                            f"% Partición {sp_i+1}:",
-                                            min_value=5.0,
-                                            max_value=20.0,
-                                            step=5.0,
-                                            value=default_pct,
-                                            key=f"split_pct_{num_splits}_{sp_i}_{m_key}_{g_idx}",
-                                        )
-                                    sum_pct += sp_pct
-                                    part_amt = eff_amount * (sp_pct / 100.0)
-                                    wants_allocations.append({"subcategory_id": sp_sub_id, "amount": part_amt, "percentage": sp_pct})
-
-                                if abs(sum_pct - 20.0) < 0.01:
-                                    st.success("✅ Reparto completado: 20.0%")
-                                    is_split_valid = True
+                                if not split_wants:
+                                    sub_20_id = st.selectbox(
+                                        f"Hucha / Fondo de Deseos (+{amt_20:,.2f} € provisión):",
+                                        options=list(sub_opts_wants.keys()),
+                                        format_func=lambda x: sub_opts_wants.get(x, f"Subcat {x}"),
+                                        key=f"wants_single_{m_key}_{g_idx}",
+                                    )
+                                    wants_allocations.append({"subcategory_id": sub_20_id, "amount": amt_20, "percentage": 20.0})
                                 else:
-                                    st.warning(f"⚠️ La suma debe ser 20.0% (actual: {sum_pct:.1f}%)")
-                                    is_split_valid = False
+                                    max_splits = min(4, len(reserve_wants_subcats))
+                                    num_splits = st.selectbox(
+                                        "Número de divisiones (máximo 4):",
+                                        options=list(range(2, max_splits + 1)),
+                                        index=0,
+                                        key=f"num_splits_{m_key}_{g_idx}",
+                                    )
+                                    sum_pct = 0.0
+                                    for sp_i in range(num_splits):
+                                        sp_col1, sp_col2 = st.columns([1.5, 1])
+                                        with sp_col1:
+                                            sp_sub_id = st.selectbox(
+                                                f"Hucha Deseos {sp_i+1}:",
+                                                options=list(sub_opts_wants.keys()),
+                                                index=min(sp_i, max(0, len(sub_opts_wants)-1)),
+                                                format_func=lambda x: sub_opts_wants.get(x, f"Subcat {x}"),
+                                                key=f"split_sub_{num_splits}_{sp_i}_{m_key}_{g_idx}",
+                                            )
+                                        with sp_col2:
+                                            if num_splits == 2:
+                                                default_pct = 10.0
+                                            elif num_splits == 3:
+                                                default_pct = 10.0 if sp_i == 0 else 5.0
+                                            else:
+                                                default_pct = 5.0
+
+                                            sp_pct = st.number_input(
+                                                f"% Partición {sp_i+1}:",
+                                                min_value=5.0,
+                                                max_value=20.0,
+                                                step=5.0,
+                                                value=default_pct,
+                                                key=f"split_pct_{num_splits}_{sp_i}_{m_key}_{g_idx}",
+                                            )
+                                        sum_pct += sp_pct
+                                        part_amt = eff_amount * (sp_pct / 100.0)
+                                        wants_allocations.append({"subcategory_id": sp_sub_id, "amount": part_amt, "percentage": sp_pct})
+
+                                    if abs(sum_pct - 20.0) < 0.01:
+                                        st.success("✅ Reparto completado: 20.0%")
+                                        is_split_valid = True
+                                    else:
+                                        st.warning(f"⚠️ La suma debe ser 20.0% (actual: {sum_pct:.1f}%)")
+                                        is_split_valid = False
 
                             if wants_excess_amt > 0.01:
                                 st.caption("⚠️ Deseos ya excedidos este mes: evita añadir más saldo a Deseos.")
 
                             if st.button(
                                 f"⚡ Aplicar 80/20 ({eff_amount:,.2f} €)",
-                                disabled=(not is_split_valid) or is_liquidity_blocked,
+                                disabled=(not is_split_valid) or is_liquidity_blocked or (not has_reserve_wants),
                                 key=f"btn_8020_{m_key}_{g_idx}",
                             ):
                                 if api_client:
@@ -625,15 +642,25 @@ def render_monthly_guidelines_expander(
                                             st.toast("¡Fondo de Emergencia reforzado con éxito!", icon="🛡️")
                                             st.rerun()
 
-                        # Estrategia 1: Regla de Bonus (80% Inversión / 20% Disfrute)
+                        # Estrategia 1: Regla de Bonus (80% Inversión / 20% Hucha de Deseos)
                         elif scen_type == "EXTRAORDINARY_INCOME" and s_idx == 1:
                             sub_opts_sav = {s["id"]: s["nombre"] for s in savings_subcats}
-                            sub_opts_wants = {s["id"]: s["nombre"] for s in wants_subcats}
+                            sub_opts_wants = {s["id"]: s["nombre"] for s in reserve_wants_subcats}
 
                             if not is_ef_completed:
                                 st.caption("🔒 **Bloqueado por Salvaguarda Patrimonial**: No se puede destinar capital extraordinario a ocio/disfrute mientras el Fondo de Emergencia no cubra los 3 meses mínimos obligatorios.")
+                            elif not reserve_wants_subcats:
+                                st.warning(
+                                    "🔒 No hay subcategorías de **Hucha / Fondo en Deseos** "
+                                    "(p. ej. *Hucha de Ocio* o *Fondo para Viajes y Vacaciones*)."
+                                )
+                                st.button(
+                                    f"⚡ Aplicar Distribución de Bonus ({eff_amount:,.2f} €)",
+                                    disabled=True,
+                                    key=f"btn_bonus_split_{m_key}_{g_idx}_{s_idx}",
+                                )
                             else:
-                                st.caption("🎉 **Regla de Bonus (80/20)**: 80% a inversión y 20% a ocio para celebrarlo.")
+                                st.caption("🎉 **Regla de Bonus (80/20)**: 80% a inversión y 20% a Hucha de Deseos (provisión futura).")
                                 target_inv_id = st.selectbox(
                                     f"Inversión (80% = {eff_amount * 0.8:,.2f} €):",
                                     options=list(sub_opts_sav.keys()),
@@ -641,7 +668,7 @@ def render_monthly_guidelines_expander(
                                     key=f"bonus_inv_{m_key}_{g_idx}_{s_idx}",
                                 )
                                 target_wants_id = st.selectbox(
-                                    f"Presupuesto Deseos (20% = {eff_amount * 0.2:,.2f} €):",
+                                    f"Hucha / Fondo de Deseos (20% = {eff_amount * 0.2:,.2f} €):",
                                     options=list(sub_opts_wants.keys()),
                                     format_func=lambda x: sub_opts_wants.get(x, f"Subcat {x}"),
                                     key=f"bonus_wants_{m_key}_{g_idx}_{s_idx}",
@@ -897,11 +924,11 @@ def render_monthly_guidelines_expander(
                 for item in sweep_cfg.get("savings", []) or []:
                     s_id = item.get("subcategory_id")
                     nm = item.get("name") or sub_name_lookup.get(s_id, f"Subcat {s_id}")
-                    dest_parts.append(f"🔒 {nm}: **{float(item.get('amount', 0.0)):,.2f} €**")
+                    dest_parts.append(f"🔒 {nm}: <strong>{float(item.get('amount', 0.0)):,.2f} €</strong>")
                 for item in sweep_cfg.get("wants", []) or []:
                     s_id = item.get("subcategory_id")
                     nm = item.get("name") or sub_name_lookup.get(s_id, f"Subcat {s_id}")
-                    dest_parts.append(f"🎯 {nm}: **{float(item.get('amount', 0.0)):,.2f} €**")
+                    dest_parts.append(f"🎯 {nm}: <strong>{float(item.get('amount', 0.0)):,.2f} €</strong>")
 
             dest_html = f"<p style='margin: 6px 0 0 0; font-size: 12.5px; opacity: 0.9;'>Destino: {' · '.join(dest_parts)}</p>" if dest_parts else ""
             st.markdown(

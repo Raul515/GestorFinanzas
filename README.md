@@ -88,12 +88,12 @@ Orquestación colegiada mediante un grafo de estados (`StateGraph`) con cinco ag
   - *Déficit en Necesidades Básicas*: Jerarquía de compensación presupuestaria en tres líneas de defensa y amortiguación directa desde Deseos sin tocar el Fondo de Emergencia.
   - *Exceso en Deseos*: Veto estricto al Fondo de Emergencia y programación interactiva de ajustes compensatorios para el mes siguiente.
   - *Caída de Ingresos Netos*: Protocolo de contención patrimonial y congelación de partidas de estilo de vida a 0.00 €.
-  - *Ingreso Extraordinario (Bonus / Paga Extra)*: Inyección prioritaria a completar los 3 meses de fondo o asignación equilibrada 80% inversión / 20% disfrute.
+  - *Ingreso Extraordinario (Bonus / Paga Extra)*: Inyección prioritaria a completar los 3 meses de fondo o asignación equilibrada 80% inversión / 20% a Hucha de Deseos (provisión futura, ej. `"Hucha de Ocio"` o `"Fondo para Viajes y Vacaciones"`).
   - *Dinero Sin Asignar Elevado*: Canalización de liquidez ociosa acumulada en cuenta corriente.
   - *Diagnóstico Anual*: Evaluación consolidada de rigidez de costes fijos, lifestyle creep y tasa de ahorro global.
-- **Colchón Prudencial y Asignación Atómica**: Selección flexible de despliegue al 100% o 50% con colchón preventivo dentro de Necesidades. Registro en `AppliedGuidelineStrategy` e inserción en el historial como transacciones reales.
-- **Barrido Inteligente de Cierre de Mes (Día >= 26)**: Liquidación del remanente heredando las proporciones de la estrategia activa (`INHERIT_STRATEGY`) o canalización tradicional hacia el ahorro (`DEFAULT_SAVINGS`).
-- **Botón `↩️ Deshacer Estrategia` con Popover de Confirmación**: Permite anular atómicamente la estrategia ejecutada, eliminando transacciones vinculadas y restaurando saldos.
+- **Colchón Prudencial, Liquidez Operable y Asignación Atómica**: Selección flexible de despliegue al 100% (preseleccionado por defecto en cierre de mes) o 50% con colchón preventivo dentro de Necesidades. Acotamiento dinámico a la liquidez libre disponible (`Sin Asignar`), advertencia ante Deseos ya excedidos y restricción del 20% de Deseos exclusivamente a Huchas/Fondos de provisión (`HTTP 400` en backend frente a consumo efímero).
+- **Barrido Inteligente de Cierre de Mes (Día >= 26)**: Convivencia con las estrategias de excedente (FIRE, Sinking Fund, 80/20 y Bonus) sin suprimirlas, con persistencia consolidada independiente (`MONTH_END_SWEEP`) heredando proporciones (`INHERIT_STRATEGY`) o canalizando al ahorro (`DEFAULT_SAVINGS`).
+- **Reversión Independiente (`↩️ Deshacer Estrategia` y `↩️ Deshacer Barrido`)**: Permite anular atómicamente tanto estrategias aplicadas como el barrido de fin de mes de forma independiente (restaurando colchón prudencial previo, transacciones y Fondo de Emergencia).
 - **Detección Elegante de Meses y Años Vacíos**: Presentación limpia con estado *"Mes/Año sin Información Financiera"* en períodos sin transacciones ni presupuestos, evitando falsas felicitaciones o tablas engañosas.
 
 ### 11. 👥 Finanzas Compartidas y Cuenta Conjunta Multi-Perfil (Spec 010)

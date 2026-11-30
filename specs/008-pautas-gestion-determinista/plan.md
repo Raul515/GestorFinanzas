@@ -250,7 +250,7 @@ Este plan técnico desglosa la implementación de la **Especificación 008** en 
 
 ---
 
-### Fase 10: Frontend — Selector Filtrado a Huchas de Deseos y Corrección HTML en Barrido [PENDIENTE]
+### Fase 10: Frontend — Selector Filtrado a Huchas de Deseos y Corrección HTML en Barrido [COMPLETADA]
 
 - **Objetivo**: Filtrar los selectores de Deseos en `80/20` y `Bonus 80/20` únicamente a subcategorías de provisión (`is_wants_reserve_subcategory`), bloquear con aviso si no hay huchas o deshabilitar particiones si hay `< 2`, y corregir los asteriscos `**` literales en el HTML de Barrido Ejecutado (`<strong>`).
 - **Archivos a modificar**:

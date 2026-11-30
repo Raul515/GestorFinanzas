@@ -45,7 +45,7 @@ El **objetivo** de esta especificación es incorporar un **sistema determinista 
      - Genera 3 estrategias con importes reales:
        - **Estrategia FIRE**: Si el Fondo de Emergencia no está lleno (`coverage_months < target_months`), derivar el excedente a completar el fondo; si ya está lleno, 100% a inversión indexada a largo plazo.
        - **Estrategia Sinking Fund**: Provisión a medio plazo (depósito/cuenta remunerada) para metas a 3-5 años.
-       - **Estrategia Híbrida 80/20**: 80% a Ahorro/Inversión y 20% a Deseos conscientes.
+       - **Estrategia Híbrida 80/20**: 80% a Ahorro/Inversión y 20% a Huchas/Fondos de provisión de Deseos (`"Hucha de Ocio"`, `"Fondo para Viajes y Vacaciones"`, etc.).
   2. **Needs Deficit (`NEEDS_DEFICIT`)**: Cuando `real_needs > 0.50 * real_income`.
      - Calcula el exceso exacto: `excess = real_needs - (0.50 * real_income)`.
      - Establece la regla: Fondo de Emergencia = **NO** (salvo catástrofe/fuerza mayor).
@@ -92,7 +92,7 @@ El **objetivo** de esta especificación es incorporar un **sistema determinista 
 - **Criterio EARS (Ubiquitous)**: EL SISTEMA DEBE proporcionar contratos HTTP REST fuertemente tipados:
   - `POST /guidelines/monthly`: Evaluación determinista de un mes devolviendo `MonthlyGuidelineReport`.
   - `POST /guidelines/annual`: Evaluación anual devolviendo `AnnualGuidelineReport`.
-  - `POST /guidelines/apply-strategy`: Ejecución atómica de la estrategia de reasignación seleccionada (creación de transacciones en Ahorro, ajuste de presupuestos en Deseos y sincronización de Safety Guard).
+  - `POST /guidelines/apply-strategy`: Ejecución atómica de la estrategia de reasignación seleccionada (creación de transacciones reales en Ahorro y en Huchas/Fondos de Deseos validados con `HTTP 400` y sincronización de Safety Guard).
 
 ### RF-6: Ejecución Atómica de Estrategias y Colchón Prudencial de Necesidades
 - **Criterio EARS (Event-driven)**: CUANDO el usuario aplique una estrategia sobre un excedente en Necesidades, EL SISTEMA DEBE ofrecer dos modos de ejecución:
@@ -107,7 +107,7 @@ El **objetivo** de esta especificación es incorporar un **sistema determinista 
 ### RF-7: Reparto Flexible del 20% a Huchas de Deseos y Blindaje del Fondo de Emergencia
 - **Criterio EARS (State-driven)**: MIENTRAS el Fondo de Emergencia esté incompleto (`coverage_months < target_months`):
   - En la Estrategia 1 (Acelerador FIRE), el 100% del excedente se canaliza forzosamente al Fondo de Emergencia sin selector alternativo.
-  - En la Estrategia 3 (Regla 80/20), el 80% se canaliza forzosamente al Fondo de Emergencia; el 20% restante continúa asignándose a Deseos como premio a la disciplina personal (mostrando advertencia adicional si ya existe sobregasto en Deseos).
+  - En la Estrategia 3 (Regla 80/20), el 80% se canaliza forzosamente al Fondo de Emergencia; el 20% restante continúa asignándose a Huchas/Fondos de provisión de Deseos como premio a la disciplina personal (mostrando advertencia adicional si ya existe sobregasto en Deseos).
 - **Criterio EARS (Ubiquitous — Restricción a Huchas/Fondos de Deseos)**: Cuando una estrategia positiva (`NEEDS_SURPLUS` 80/20 o `EXTRAORDINARY_INCOME` Bonus 80/20) destine parte del excedente a Deseos, dicho importe (contabilizado como `Transaction` real en el mes `M`) **únicamente podrá dirigirse a subcategorías de provisión o hucha de Deseos** (`is_wants_reserve_subcategory()`, p. ej. `"Fondo para Viajes y Vacaciones"` o `"Hucha de Ocio"`), rechazándose con `HTTP 400` cualquier destino de consumo efímero inmediato. Si no existiera ninguna subcategoría elegible, la estrategia permanecerá deshabilitada en UI con aviso claro.
 - **Criterio EARS (Event-driven)**: CUANDO el Fondo de Emergencia esté completo y se asigne el 20% a Huchas/Fondos de Deseos, EL SISTEMA DEBE permitir:
   1. **Modo Único (Por Defecto)**: Asignar el 20% íntegro a una subcategoría de Fondo/Hucha de Deseos elegida por el usuario.

@@ -864,6 +864,8 @@ def test_render_executed_sweep_undo_and_disable_double_allocation(
 
     assert "Barrido de Fin de Mes Ejecutado (500.00 € transferidos)" in combined_html
     assert "Fondo de emergencia" in combined_html
+    assert "<strong>500.00 €</strong>" in combined_html
+    assert "**500.00 €**" not in combined_html
     assert "↩️ Deshacer Barrido" in popover_labels
     assert "Liquidez ya liquidada por el Barrido de Fin de Mes" in info_texts
     assert len(fire_calls) == 1
@@ -949,6 +951,94 @@ def test_render_extraordinary_income_ef_incomplete_keys_are_unique(
     combined_captions = " ".join(caption_calls)
     assert "Inyección a Fondo de Emergencia" in combined_captions
     assert "Bloqueado por Salvaguarda Patrimonial" in combined_captions
+
+
+@patch("streamlit.expander")
+@patch("streamlit.markdown")
+@patch("streamlit.columns")
+@patch("streamlit.warning")
+@patch("streamlit.checkbox")
+@patch("streamlit.radio")
+@patch("streamlit.selectbox")
+@patch("streamlit.button")
+def test_render_80_20_filters_only_wants_reserve_subcategories(
+    mock_button,
+    mock_selectbox,
+    mock_radio,
+    mock_checkbox,
+    mock_warning,
+    mock_cols,
+    mock_markdown,
+    mock_expander,
+):
+    """Verifica que 80/20 muestre solo Huchas/Fondos de Deseos y bloquee si no existe ninguno."""
+    mock_expander.return_value.__enter__.return_value = MagicMock()
+    mock_radio.return_value = "Traspaso Total (100%)"
+    mock_checkbox.return_value = False
+
+    def _mock_cols(spec):
+        n = spec if isinstance(spec, int) else len(spec)
+        res = []
+        for _ in range(n):
+            c = MagicMock()
+            c.__enter__.return_value = c
+            res.append(c)
+        return res
+
+    mock_cols.side_effect = _mock_cols
+
+    cats = [
+        {"id": 2, "nombre": "Deseos", "tipo": "gasto"},
+        {"id": 3, "nombre": "Ahorro e Inversión", "tipo": "ahorro"},
+    ]
+    subcats_with_one_reserve = [
+        {"id": 20, "nombre": "Entretenimiento (Tomar algo...)", "categoria_id": 2},
+        {"id": 21, "nombre": "Salir a comer fuera", "categoria_id": 2},
+        {"id": 22, "nombre": "Hucha de Ocio", "categoria_id": 2},
+        {"id": 30, "nombre": "Fondo de emergencia", "categoria_id": 3},
+    ]
+
+    report = evaluate_monthly_guidelines(
+        month_key="2026-01",
+        month_name="Enero",
+        real_income=2000.0,
+        budget_income=2000.0,
+        real_needs=700.0,
+        real_wants=400.0,
+        real_savings=400.0,
+        safety_status={"is_completed": True, "coverage_months": 3.0, "target_months": 3.0},
+    )
+
+    render_monthly_guidelines_expander(
+        report,
+        expanded=True,
+        subcategories=subcats_with_one_reserve,
+        categories=cats,
+    )
+
+    wants_sb_call = next(
+        c for c in mock_selectbox.call_args_list if c[1].get("key") == "wants_single_2026-01_0"
+    )
+    assert wants_sb_call[1]["options"] == [22]  # Solo Hucha de Ocio; excluye Tomar algo y Comer fuera
+    assert mock_checkbox.called is False  # Con < 2 huchas no ofrece dividir
+
+    # Sin ninguna Hucha/Fondo en Deseos -> deshabilita 80/20 con aviso
+    mock_button.reset_mock()
+    mock_warning.reset_mock()
+    subcats_without_reserve = [
+        {"id": 20, "nombre": "Entretenimiento (Tomar algo...)", "categoria_id": 2},
+        {"id": 30, "nombre": "Fondo de emergencia", "categoria_id": 3},
+    ]
+    render_monthly_guidelines_expander(
+        report,
+        expanded=True,
+        subcategories=subcats_without_reserve,
+        categories=cats,
+    )
+    warn_texts = " ".join(str(c[0][0]) for c in mock_warning.call_args_list if c[0])
+    btn_8020 = next(c for c in mock_button.call_args_list if c[1].get("key") == "btn_8020_2026-01_0")
+    assert "Hucha / Fondo en Deseos" in warn_texts
+    assert btn_8020[1].get("disabled") is True
 
 
 
