@@ -102,6 +102,7 @@ def render_monthly_guidelines_expander(
             and float(report.real_savings or 0.0) == 0.0
             and not (report.guidelines and any("Optimizado" in (g.title or "") or "Colchón" in (g.title or "") for g in report.guidelines))
             and not getattr(report, "applied_strategy", None)
+            and not getattr(report, "applied_strategies", None)
         )
     )
 
@@ -200,12 +201,9 @@ def render_monthly_guidelines_expander(
                 scen_type = scen_type.split(".")[-1]
 
             if is_sweep_active:
-                # A fin de mes, suprimir recomendaciones de excedente no aplicado y avisos de dinero sin asignar / óptimo
+                # A fin de mes, suprimir únicamente avisos redundantes de dinero sin asignar / óptimo,
+                # manteniendo visibles las estrategias de asignación positiva (FIRE, Sinking, 80/20 y Bonus).
                 if scen_type in ("HIGH_UNASSIGNED", "OPTIMAL"):
-                    continue
-                if scen_type == "NEEDS_SURPLUS" and not ("Optimizado" in (g.title or "") or "Colchón Prudencial" in (g.title or "")):
-                    continue
-                if scen_type == "EXTRAORDINARY_INCOME" and not ("Asignado" in (g.title or "")):
                     continue
 
             visible_guidelines.append(g)
@@ -319,23 +317,60 @@ def render_monthly_guidelines_expander(
             if strategies:
                 st.markdown("**Estrategias de Asignación con Cifras Reales:**")
 
+                applied_strategies_map = getattr(report, "applied_strategies", None)
+                has_applied_sweep = bool(applied_strategies_map and applied_strategies_map.get("MONTH_END_SWEEP"))
+                raw_avail = getattr(g, "available_allocation_amount", None)
+                avail_alloc: Optional[float] = float(raw_avail) if raw_avail is not None else None
+                absorbed_amt = float(getattr(g, "absorbed_amount", 0.0) or 0.0)
+                wants_excess_amt = float(getattr(g, "wants_excess_amount", 0.0) or 0.0)
+                is_liquidity_blocked = avail_alloc is not None and avail_alloc <= 5.0
+
+                if avail_alloc is not None:
+                    if is_liquidity_blocked:
+                        if has_applied_sweep:
+                            st.info(
+                                f"🔒 **Liquidez ya liquidada por el Barrido de Fin de Mes** "
+                                f"(sin asignar restante: **{avail_alloc:,.2f} €**). "
+                                "Para aplicar otra estrategia sobre el excedente, pulsa primero **↩️ Deshacer Barrido** más abajo."
+                            )
+                        else:
+                            st.info(
+                                f"🔒 **Sin liquidez libre suficiente en cuenta corriente** "
+                                f"(sin asignar actual: **{avail_alloc:,.2f} €**). "
+                                "Los botones de asignación quedan deshabilitados para evitar dobles asignaciones."
+                            )
+                    elif absorbed_amt > 0.01:
+                        st.info(
+                            f"ℹ️ **Ajuste por liquidez libre real**: Excedente teórico **{float(g.delta_amount or 0.0):,.2f} €** · "
+                            f"Ya absorbido por otros bloques/asignaciones **{absorbed_amt:,.2f} €** · "
+                            f"**Disponible operable: {avail_alloc:,.2f} €**."
+                        )
+
+                if wants_excess_amt > 0.01:
+                    st.warning(
+                        f"⚠️ **Deseos excedidos (+{wants_excess_amt:,.2f} € sobre el 30%)**: "
+                        "No es recomendable desviar el 20% adicional hacia Deseos este mes; prioriza **Acelerador FIRE** o **Sinking Fund**."
+                    )
+
                 # Selector de modalidad para Excedente en Necesidades
                 is_partial = False
                 factor = 1.0
                 if scen_type == "NEEDS_SURPLUS":
+                    default_mode_idx = 0 if is_month_end_window else 1
                     mode_col1, mode_col2 = st.columns([1.8, 1])
                     with mode_col1:
                         mode_sel = st.radio(
                             "Modalidad de Traspaso del Excedente:",
                             ["Traspaso Total (100%)", "Traspaso con Colchón Prudencial (50% en Necesidades)"],
-                            index=1,
+                            index=default_mode_idx,
                             horizontal=True,
                             key=f"mode_surplus_{m_key}_{g_idx}",
                         )
                         is_partial = "50%" in mode_sel
                         factor = 0.5 if is_partial else 1.0
                     with mode_col2:
-                        surplus_val = float(g.delta_amount or 0.0)
+                        base_surplus_val = float(g.delta_amount or 0.0)
+                        surplus_val = min(base_surplus_val, avail_alloc) if avail_alloc is not None else base_surplus_val
                         if is_partial:
                             st.info(f"💡 Traspasas {surplus_val * 0.5:,.2f} € y reservas {surplus_val * 0.5:,.2f} € internamente en Necesidades.")
                         else:
@@ -357,7 +392,8 @@ def render_monthly_guidelines_expander(
                         )
 
                         # Controles interactivos y botón "⚡ Aplicar" (Fase 3)
-                        surplus_base = float(strat.allocation_amount or g.delta_amount or 0.0)
+                        raw_strat_base = float(strat.allocation_amount or g.delta_amount or 0.0)
+                        surplus_base = min(raw_strat_base, avail_alloc) if avail_alloc is not None else raw_strat_base
                         eff_amount = surplus_base * factor
 
                         # --- ESTRATEGIA 1: FIRE (100% Ahorro) ---
@@ -374,7 +410,12 @@ def render_monthly_guidelines_expander(
                                     key=f"fire_sub_{m_key}_{g_idx}",
                                 )
 
-                            if st.button(f"⚡ Aplicar FIRE ({eff_amount:,.2f} €)", key=f"btn_fire_{m_key}_{g_idx}", type="primary"):
+                            if st.button(
+                                f"⚡ Aplicar FIRE ({eff_amount:,.2f} €)",
+                                disabled=is_liquidity_blocked,
+                                key=f"btn_fire_{m_key}_{g_idx}",
+                                type="primary",
+                            ):
                                 if api_client:
                                     payload = {
                                         "month_key": m_key,
@@ -411,7 +452,11 @@ def render_monthly_guidelines_expander(
                                 key=f"sinking_long_{m_key}_{g_idx}",
                             )
 
-                            if st.button(f"⚡ Aplicar Sinking Fund ({eff_amount:,.2f} €)", key=f"btn_sinking_{m_key}_{g_idx}"):
+                            if st.button(
+                                f"⚡ Aplicar Sinking Fund ({eff_amount:,.2f} €)",
+                                disabled=is_liquidity_blocked,
+                                key=f"btn_sinking_{m_key}_{g_idx}",
+                            ):
                                 if api_client:
                                     payload = {
                                         "month_key": m_key,
@@ -512,9 +557,12 @@ def render_monthly_guidelines_expander(
                                     st.warning(f"⚠️ La suma debe ser 20.0% (actual: {sum_pct:.1f}%)")
                                     is_split_valid = False
 
+                            if wants_excess_amt > 0.01:
+                                st.caption("⚠️ Deseos ya excedidos este mes: evita añadir más saldo a Deseos.")
+
                             if st.button(
                                 f"⚡ Aplicar 80/20 ({eff_amount:,.2f} €)",
-                                disabled=not is_split_valid,
+                                disabled=(not is_split_valid) or is_liquidity_blocked,
                                 key=f"btn_8020_{m_key}_{g_idx}",
                             ):
                                 if api_client:
@@ -538,7 +586,12 @@ def render_monthly_guidelines_expander(
                             if not is_ef_completed:
                                 st.caption("🔒 **Inyección a Fondo de Emergencia**: El extra se canaliza forzosamente al fondo hasta completar los 3 meses.")
                                 target_bonus_sub = emergency_subcat_id or (savings_subcats[0]["id"] if savings_subcats else 1)
-                                if st.button(f"⚡ Inyectar al Fondo ({eff_amount:,.2f} €)", key=f"btn_bonus_ef_{m_key}_{g_idx}_{s_idx}", type="primary"):
+                                if st.button(
+                                    f"⚡ Inyectar al Fondo ({eff_amount:,.2f} €)",
+                                    disabled=is_liquidity_blocked,
+                                    key=f"btn_bonus_ef_{m_key}_{g_idx}_{s_idx}",
+                                    type="primary",
+                                ):
                                     if api_client:
                                         payload = {
                                             "month_key": m_key,
@@ -554,7 +607,11 @@ def render_monthly_guidelines_expander(
                             else:
                                 st.caption("✅ **Fondo Completo**: Ya cubres la meta de 3 meses. Recomendamos la opción 2 (Regla 80/20), pero puedes reforzarlo si lo deseas.")
                                 target_bonus_sub = emergency_subcat_id or (savings_subcats[0]["id"] if savings_subcats else 1)
-                                if st.button(f"⚡ Reforzar Fondo ({eff_amount:,.2f} €)", key=f"btn_bonus_ef_{m_key}_{g_idx}_{s_idx}"):
+                                if st.button(
+                                    f"⚡ Reforzar Fondo ({eff_amount:,.2f} €)",
+                                    disabled=is_liquidity_blocked,
+                                    key=f"btn_bonus_ef_{m_key}_{g_idx}_{s_idx}",
+                                ):
                                     if api_client:
                                         payload = {
                                             "month_key": m_key,
@@ -589,7 +646,13 @@ def render_monthly_guidelines_expander(
                                     format_func=lambda x: sub_opts_wants.get(x, f"Subcat {x}"),
                                     key=f"bonus_wants_{m_key}_{g_idx}_{s_idx}",
                                 )
-                                if st.button(f"⚡ Aplicar Distribución de Bonus ({eff_amount:,.2f} €)", key=f"btn_bonus_split_{m_key}_{g_idx}_{s_idx}"):
+                                if wants_excess_amt > 0.01:
+                                    st.caption("⚠️ Deseos ya excedidos este mes: evita añadir más saldo a Deseos.")
+                                if st.button(
+                                    f"⚡ Aplicar Distribución de Bonus ({eff_amount:,.2f} €)",
+                                    disabled=is_liquidity_blocked,
+                                    key=f"btn_bonus_split_{m_key}_{g_idx}_{s_idx}",
+                                ):
                                     if api_client:
                                         payload = {
                                             "month_key": m_key,
@@ -817,6 +880,62 @@ def render_monthly_guidelines_expander(
                                 st.rerun()
                             else:
                                 st.error("No se pudo ejecutar el barrido en el backend.")
+
+        # 5. Estado de Barrido de Fin de Mes Ejecutado y Opción Atómica de Deshacer
+        applied_strategies_map = getattr(report, "applied_strategies", None)
+        sweep_data = applied_strategies_map.get("MONTH_END_SWEEP") if applied_strategies_map else None
+        if sweep_data:
+            if visible_guidelines or is_sweep_active:
+                st.markdown("---")
+            swept_amt = float(sweep_data.get("allocated_amount", 0.0) or 0.0)
+            sweep_mode = str(sweep_data.get("strategy_type", "DEFAULT_SAVINGS"))
+            mode_label = "Continuidad de Estrategia" if sweep_mode == "INHERIT_STRATEGY" else "100% a Ahorro"
+            sweep_cfg = sweep_data.get("split_config")
+            dest_parts: List[str] = []
+            if sweep_cfg:
+                sub_name_lookup = {s["id"]: s["nombre"] for s in (savings_subcats + (wants_subcats or []))}
+                for item in sweep_cfg.get("savings", []) or []:
+                    s_id = item.get("subcategory_id")
+                    nm = item.get("name") or sub_name_lookup.get(s_id, f"Subcat {s_id}")
+                    dest_parts.append(f"🔒 {nm}: **{float(item.get('amount', 0.0)):,.2f} €**")
+                for item in sweep_cfg.get("wants", []) or []:
+                    s_id = item.get("subcategory_id")
+                    nm = item.get("name") or sub_name_lookup.get(s_id, f"Subcat {s_id}")
+                    dest_parts.append(f"🎯 {nm}: **{float(item.get('amount', 0.0)):,.2f} €**")
+
+            dest_html = f"<p style='margin: 6px 0 0 0; font-size: 12.5px; opacity: 0.9;'>Destino: {' · '.join(dest_parts)}</p>" if dest_parts else ""
+            st.markdown(
+                f"""<div style="background: rgba(46, 125, 50, 0.08); border: 1px solid #2e7d32; border-left: 6px solid #2e7d32; border-radius: 8px; padding: 12px 16px; margin-bottom: 10px;">
+<h5 style="margin: 0 0 4px 0; color: inherit; font-size: 15px; font-weight: 700;">✅ Barrido de Fin de Mes Ejecutado ({swept_amt:,.2f} € transferidos)</h5>
+<p style="margin: 0; font-size: 13px; opacity: 0.95;">Modalidad aplicada: <strong>{mode_label}</strong>. Si te has equivocado o prefieres aplicar otra estrategia sobre el excedente, puedes revertir este barrido por completo.</p>{dest_html}
+</div>""",
+                unsafe_allow_html=True,
+            )
+            _, sw_rev_center, _ = st.columns([1.2, 1.6, 1.2])
+            with sw_rev_center:
+                with st.popover(
+                    "↩️ Deshacer Barrido",
+                    help="Revierte únicamente las transacciones del barrido, restaura el Fondo de Emergencia y el colchón previo si aplica",
+                    width="stretch",
+                ):
+                    st.markdown("##### ⚠️ ¿Deshacer Barrido?")
+                    st.warning(
+                        "¿Estás seguro de que deseas deshacer el barrido de fin de mes? "
+                        "El saldo volverá a estar disponible en Sin Asignar sin eliminar otras estrategias previas."
+                    )
+                    if st.button(
+                        "Sí, deshacer barrido",
+                        key=f"btn_revert_sweep_confirm_{m_key}",
+                        type="primary",
+                        width="stretch",
+                    ):
+                        if api_client:
+                            res = api_client.revert_guideline_strategy(month_key=m_key, scenario_type="MONTH_END_SWEEP")
+                            if res and res.get("success"):
+                                st.toast("Barrido deshecho exitosamente. El capital vuelve a estar sin asignar.", icon="↩️")
+                                st.rerun()
+                            else:
+                                st.error("No se pudo deshacer el barrido en el backend.")
 
 
 def render_annual_guidelines_expander(

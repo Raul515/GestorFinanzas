@@ -219,7 +219,7 @@ Este plan técnico desglosa la implementación de la **Especificación 008** en 
 
 ---
 
-### Fase 8: Frontend — Convivencia a Fin de Mes, Aviso de Deseos Excedidos, Default 100% y Botón Deshacer Barrido [PENDIENTE]
+### Fase 8: Frontend — Convivencia a Fin de Mes, Aviso de Deseos Excedidos, Default 100% y Botón Deshacer Barrido [COMPLETADA]
 
 - **Objetivo**: Permitir operar `NEEDS_SURPLUS` (FIRE, Sinking Fund, 80/20) y `EXTRAORDINARY_INCOME` durante el cierre de mes junto al Barrido, ajustar la modalidad por defecto al 100% en cierre, aplicar el tope/aviso de liquidez libre y de Deseos excedidos, y renderizar la tarjeta de Barrido Ejecutado con botón **`↩️ Deshacer Barrido`**.
 - **Archivos a modificar**:

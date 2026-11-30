@@ -630,23 +630,26 @@ def test_render_empty_year_notice(mock_markdown, mock_expander):
 @patch("streamlit.expander")
 @patch("streamlit.markdown")
 @patch("streamlit.columns")
+@patch("streamlit.radio")
 @patch("streamlit.selectbox")
 @patch("streamlit.button")
 def test_render_suppressed_recommendations_when_sweep_active(
     mock_button,
     mock_selectbox,
+    mock_radio,
     mock_cols,
     mock_markdown,
     mock_expander,
 ):
     """
-    Verifica que al activarse el barrido de fin de mes:
-    1º: Se suprimen las tarjetas de excedente no aplicado (FIRE, Sinking Fund, 80/20).
-    2º: Se suprimen las tarjetas de Dinero Sin Asignar Elevado (HIGH_UNASSIGNED) y Cumplimiento Óptimo (OPTIMAL).
-    3º: Se renderiza exclusivamente el barrido de fin de mes.
+    Verifica la convivencia a fin de mes cuando el barrido está activo (Spec 008 RF-8):
+    1º: Las tarjetas de excedente no aplicado (FIRE, Sinking Fund, 80/20) SÍ permanecen visibles.
+    2º: Se suprimen únicamente los avisos redundantes de Dinero Sin Asignar Elevado (HIGH_UNASSIGNED) y OPTIMAL.
+    3º: Se renderiza también el barrido de fin de mes y el selector de modalidad preselecciona el 100% (index=0).
     """
     mock_exp_ctx = MagicMock()
     mock_expander.return_value.__enter__.return_value = mock_exp_ctx
+    mock_radio.return_value = "Traspaso Total (100%)"
 
     def _mock_cols_sweep(spec):
         n = spec if isinstance(spec, int) else len(spec)
@@ -694,11 +697,177 @@ def test_render_suppressed_recommendations_when_sweep_active(
 
     # El barrido DEBE aparecer porque es fin de mes y hay remanente > 5€
     assert "🧹 Barrido de Fin de Mes (Cierre Contable)" in combined_html
-    # Las tarjetas operativas deben quedar SUPRIMIDAS
-    assert "El Acelerador FIRE" not in combined_html
-    assert "El Enfoque Híbrido" not in combined_html
+    # Las estrategias de NEEDS_SURPLUS deben convivir y NO quedar suprimidas
+    assert "El Acelerador FIRE" in combined_html
+    assert "El Enfoque Híbrido" in combined_html
+    assert "Pautas Operativas y Asignación con Cifras Reales" in combined_html
+    # El selector de modalidad en cierre de mes debe preseleccionar Traspaso Total (index=0)
+    assert mock_radio.call_args[1].get("index") == 0
+    # HIGH_UNASSIGNED sigue suprimido para no duplicar la caja de Barrido
     assert "Dinero Sin Asignar Elevado" not in combined_html
-    assert "Pautas Operativas y Asignación con Cifras Reales" not in combined_html
+
+
+@patch("streamlit.expander")
+@patch("streamlit.markdown")
+@patch("streamlit.columns")
+@patch("streamlit.info")
+@patch("streamlit.warning")
+@patch("streamlit.caption")
+@patch("streamlit.radio")
+@patch("streamlit.selectbox")
+@patch("streamlit.button")
+def test_render_wants_excess_warning_and_liquidity_cap(
+    mock_button,
+    mock_selectbox,
+    mock_radio,
+    mock_caption,
+    mock_warning,
+    mock_info,
+    mock_cols,
+    mock_markdown,
+    mock_expander,
+):
+    """Verifica el aviso por Deseos excedidos y el acotamiento al disponible operable real."""
+    mock_expander.return_value.__enter__.return_value = MagicMock()
+    mock_radio.return_value = "Traspaso Total (100%)"
+
+    def _mock_cols(spec):
+        n = spec if isinstance(spec, int) else len(spec)
+        res = []
+        for _ in range(n):
+            c = MagicMock()
+            c.__enter__.return_value = c
+            res.append(c)
+        return res
+
+    mock_cols.side_effect = _mock_cols
+
+    cats = [
+        {"id": 1, "nombre": "Necesidades Básicas", "tipo": "gasto"},
+        {"id": 2, "nombre": "Deseos", "tipo": "gasto"},
+        {"id": 3, "nombre": "Ahorro e Inversión", "tipo": "ahorro"},
+    ]
+    subcats = [
+        {"id": 20, "nombre": "Ocio", "categoria_id": 2},
+        {"id": 30, "nombre": "Fondo de emergencia", "categoria_id": 3},
+    ]
+
+    # Necesidades +300 € excedente, pero Deseos +200 € sobre el 30% -> 100 € libres
+    report = evaluate_monthly_guidelines(
+        month_key="2026-01",
+        month_name="Enero",
+        real_income=2000.0,
+        budget_income=2000.0,
+        real_needs=700.0,
+        real_wants=800.0,
+        real_savings=400.0,
+        safety_status={"is_completed": True, "coverage_months": 3.0, "target_months": 3.0},
+    )
+
+    render_monthly_guidelines_expander(
+        report,
+        expanded=True,
+        subcategories=subcats,
+        categories=cats,
+    )
+
+    info_texts = " ".join(str(c[0][0]) for c in mock_info.call_args_list if c[0])
+    warning_texts = " ".join(str(c[0][0]) for c in mock_warning.call_args_list if c[0])
+    button_labels = [str(c[0][0]) for c in mock_button.call_args_list if c[0]]
+
+    assert "Disponible operable: 100.00 €" in info_texts
+    assert "Deseos excedidos (+200.00 €" in warning_texts
+    assert any("Aplicar FIRE (100.00 €)" in lbl for lbl in button_labels)
+
+
+@patch("streamlit.expander")
+@patch("streamlit.markdown")
+@patch("streamlit.columns")
+@patch("streamlit.info")
+@patch("streamlit.warning")
+@patch("streamlit.popover")
+@patch("streamlit.radio")
+@patch("streamlit.selectbox")
+@patch("streamlit.button")
+def test_render_executed_sweep_undo_and_disable_double_allocation(
+    mock_button,
+    mock_selectbox,
+    mock_radio,
+    mock_popover,
+    mock_warning,
+    mock_info,
+    mock_cols,
+    mock_markdown,
+    mock_expander,
+):
+    """Verifica la tarjeta de Barrido Ejecutado con botón Deshacer aunque unassigned sea 0, y bloqueo de botones."""
+    mock_expander.return_value.__enter__.return_value = MagicMock()
+    mock_popover.return_value.__enter__.return_value = MagicMock()
+    mock_radio.return_value = "Traspaso Total (100%)"
+
+    def _mock_cols(spec):
+        n = spec if isinstance(spec, int) else len(spec)
+        res = []
+        for _ in range(n):
+            c = MagicMock()
+            c.__enter__.return_value = c
+            res.append(c)
+        return res
+
+    mock_cols.side_effect = _mock_cols
+
+    cats = [
+        {"id": 2, "nombre": "Deseos", "tipo": "gasto"},
+        {"id": 3, "nombre": "Ahorro e Inversión", "tipo": "ahorro"},
+    ]
+    subcats = [
+        {"id": 20, "nombre": "Ocio", "categoria_id": 2},
+        {"id": 30, "nombre": "Fondo de emergencia", "categoria_id": 3},
+    ]
+
+    applied_sweep = {
+        "month": "2026-01",
+        "scenario_type": "MONTH_END_SWEEP",
+        "strategy_type": "DEFAULT_SAVINGS",
+        "is_partial": False,
+        "allocated_amount": 500.0,
+        "cushion_amount": 0.0,
+        "split_config": {
+            "savings": [{"subcategory_id": 30, "amount": 500.0, "name": "Fondo de emergencia"}],
+            "wants": [],
+        },
+    }
+
+    report = evaluate_monthly_guidelines(
+        month_key="2026-01",
+        month_name="Enero",
+        real_income=2000.0,
+        budget_income=2000.0,
+        real_needs=700.0,
+        real_wants=400.0,
+        real_savings=900.0,  # 0.00 € sin asignar tras barrer 500 €
+        safety_status={"is_completed": True, "coverage_months": 3.0, "target_months": 3.0},
+        applied_strategies={"MONTH_END_SWEEP": applied_sweep},
+    )
+
+    render_monthly_guidelines_expander(
+        report,
+        expanded=True,
+        subcategories=subcats,
+        categories=cats,
+    )
+
+    combined_html = " ".join(c[0][0] for c in mock_markdown.call_args_list if c[0])
+    info_texts = " ".join(str(c[0][0]) for c in mock_info.call_args_list if c[0])
+    popover_labels = [str(c[0][0]) for c in mock_popover.call_args_list if c[0]]
+    fire_calls = [c for c in mock_button.call_args_list if c[0] and "Aplicar FIRE" in str(c[0][0])]
+
+    assert "Barrido de Fin de Mes Ejecutado (500.00 € transferidos)" in combined_html
+    assert "Fondo de emergencia" in combined_html
+    assert "↩️ Deshacer Barrido" in popover_labels
+    assert "Liquidez ya liquidada por el Barrido de Fin de Mes" in info_texts
+    assert len(fire_calls) == 1
+    assert fire_calls[0][1].get("disabled") is True
 
 
 @patch("streamlit.expander")
