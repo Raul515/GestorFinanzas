@@ -1,0 +1,90 @@
+import datetime
+from enum import Enum
+from typing import List, Optional
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from backend.domain.schemas.emergency_fund import SafetyStatusResponse
+
+
+class PersonalFundMovementType(str, Enum):
+    WITHDRAWAL = "WITHDRAWAL"
+    RESET = "RESET"
+    TRANSFER_OUT = "TRANSFER_OUT"
+    TRANSFER_IN = "TRANSFER_IN"
+
+
+class PersonalFundWithdrawRequest(BaseModel):
+    amount: float = Field(..., gt=0.0, description="Importe positivo a retirar del fondo/hucha en euros")
+    movement_date: Optional[datetime.date] = Field(default=None, description="Fecha ISO del movimiento (YYYY-MM-DD)")
+    description: Optional[str] = Field(default="", description="Motivo o concepto de la retirada")
+
+
+class PersonalFundResetRequest(BaseModel):
+    movement_date: Optional[datetime.date] = Field(default=None, description="Fecha ISO de la puesta a cero (YYYY-MM-DD)")
+    description: Optional[str] = Field(default="", description="Motivo opcional de la puesta a 0 €")
+
+
+class PersonalFundTransferRequest(BaseModel):
+    from_subcategory_id: int = Field(..., description="ID de la hucha/fondo origen")
+    to_subcategory_id: int = Field(..., description="ID de la hucha/fondo destino")
+    amount: float = Field(..., gt=0.0, description="Importe a traspasar en euros")
+    movement_date: Optional[datetime.date] = Field(default=None, description="Fecha ISO del traspaso")
+    description: Optional[str] = Field(default="", description="Descripción opcional del traspaso")
+
+
+class PersonalFundConfigUpdate(BaseModel):
+    target_amount: Optional[float] = Field(
+        default=None, ge=0.0, description="Meta objetivo opcional (€). Enviar None o 0 para desactivar."
+    )
+
+
+class PersonalFundMovementItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    subcategory_id: int
+    subcategory_name: str
+    category_block: str
+    movement_type: PersonalFundMovementType
+    amount: float
+    movement_date: datetime.date
+    description: Optional[str] = None
+    transfer_group_id: Optional[str] = None
+    created_at: datetime.datetime
+
+
+class PersonalFundSummaryItem(BaseModel):
+    subcategory_id: int
+    subcategory_name: str
+    category_id: int
+    category_name: str
+    category_block: str
+    is_emergency_fund: bool = False
+    budget_contributed: float = 0.0
+    tx_contributed: float = 0.0
+    manual_adjustment: float = 0.0
+    transfers_in: float = 0.0
+    withdrawn_total: float = 0.0
+    transfers_out: float = 0.0
+    available_balance: float = 0.0
+    target_amount: Optional[float] = None
+    progress_percentage: Optional[float] = None
+
+
+class PersonalFundsOverviewResponse(BaseModel):
+    total_available: float = 0.0
+    total_savings_funds: float = 0.0
+    total_wants_reserves: float = 0.0
+    total_withdrawn: float = 0.0
+    funds: List[PersonalFundSummaryItem] = Field(default_factory=list)
+    movements: List[PersonalFundMovementItem] = Field(default_factory=list)
+    emergency_fund_status: Optional[SafetyStatusResponse] = None
+
+
+class PersonalFundActionResponse(BaseModel):
+    success: bool = True
+    message: str
+    movement_id: Optional[int] = None
+    updated_balance: float = 0.0
+    emergency_fund_warning: Optional[str] = None

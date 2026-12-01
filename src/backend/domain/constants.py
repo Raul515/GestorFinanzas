@@ -160,6 +160,17 @@ _WANTS_RESERVE_KEYWORDS: Tuple[str, ...] = (
     "viaje",
 )
 
+JOINT_SAVINGS_SUBCATEGORY_NAME = "Aportación Cuenta Conjunta (Ahorro Futuro)"
+
+
+def _extract_object_name(obj_or_name: Any) -> str:
+    """Extrae el nombre normalizado desde str, dict u objeto ORM."""
+    if isinstance(obj_or_name, str):
+        return obj_or_name
+    if isinstance(obj_or_name, dict):
+        return str(obj_or_name.get("nombre") or obj_or_name.get("name") or "")
+    return str(getattr(obj_or_name, "name", "") or "")
+
 
 def _normalize_text_for_match(raw_text: str) -> str:
     """Normaliza un texto en minúsculas y sin tildes para comparaciones de dominio."""
@@ -169,16 +180,34 @@ def _normalize_text_for_match(raw_text: str) -> str:
 
 def is_wants_reserve_subcategory(subcategory_or_name: Any) -> bool:
     """Determina si una subcategoría de Deseos representa una hucha o fondo de provisión futura."""
-    if isinstance(subcategory_or_name, str):
-        name = subcategory_or_name
-    elif isinstance(subcategory_or_name, dict):
-        name = str(subcategory_or_name.get("nombre") or subcategory_or_name.get("name") or "")
-    else:
-        name = str(getattr(subcategory_or_name, "name", "") or "")
-    norm = _normalize_text_for_match(name)
+    norm = _normalize_text_for_match(_extract_object_name(subcategory_or_name))
     if not norm:
         return False
     return any(keyword in norm for keyword in _WANTS_RESERVE_KEYWORDS)
+
+
+def is_joint_savings_subcategory(subcategory_or_name: Any) -> bool:
+    """Determina si la subcategoría corresponde al puente de ahorro hacia Cuenta Conjunta."""
+    norm = _normalize_text_for_match(_extract_object_name(subcategory_or_name))
+    target_norm = _normalize_text_for_match(JOINT_SAVINGS_SUBCATEGORY_NAME)
+    return norm == target_norm
+
+
+def is_eligible_personal_fund_subcategory(
+    category_or_name: Any,
+    subcategory_or_name: Any,
+) -> bool:
+    """
+    Regla canónica de elegibilidad para Estado Fondos / Huchas Personales (Spec 018):
+    - Todas las subcategorías de Ahorro e Inversión, excepto 'Aportación Cuenta Conjunta (Ahorro Futuro)'.
+    - Todas las subcategorías de Deseos clasificadas como Hucha / Fondo de provisión.
+    """
+    block = classify_category_block(category_or_name)
+    if block == CategoryBlock.SAVINGS:
+        return not is_joint_savings_subcategory(subcategory_or_name)
+    if block == CategoryBlock.WANTS:
+        return is_wants_reserve_subcategory(subcategory_or_name)
+    return False
 
 
 def is_default_personal_subcategory(name: str) -> bool:

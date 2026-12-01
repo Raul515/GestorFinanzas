@@ -8,6 +8,7 @@ from .watchlist import WatchlistItem
 from .copilot import CopilotSession, CopilotMessage
 from .guidelines import AppliedGuidelineStrategy, MonthlyTargetAdjustment
 from .backup import BackupScheduleConfig
+from .personal_funds import PersonalFundMovement, PersonalFundConfig
 from .joint import (
     JointAccount,
     JointCategory,
@@ -33,6 +34,8 @@ __all__ = [
     "AppliedGuidelineStrategy",
     "MonthlyTargetAdjustment",
     "BackupScheduleConfig",
+    "PersonalFundMovement",
+    "PersonalFundConfig",
     "JointAccount",
     "JointCategory",
     "JointSubcategory",
