@@ -18,6 +18,7 @@ from backend.domain.models import (
     emergency_fund as fund_model,
     guidelines as guideline_models,
     joint as joint_model,
+    personal_funds as pf_model,
     transactions as trans_model,
 )
 from backend.domain.schemas import (
@@ -25,6 +26,7 @@ from backend.domain.schemas import (
     transactions as trans_schema,
 )
 from backend.services.guidelines_application_service import restore_sweep_cushion_if_needed
+from backend.services.personal_funds_service import validate_no_negative_fund_impact
 from backend.services.safety_guard import (
     apply_ef_budget_delta,
     get_effective_monthly_budgets,
@@ -101,12 +103,15 @@ class PersonalFinanceMixin:
         return db_item
 
     def check_subcategory_usage(self, subcategory_id: int) -> Dict[str, Any]:
-        """Comprueba el número de transacciones y presupuestos que dependen de una subcategoría."""
+        """Comprueba el número de transacciones, presupuestos y movimientos de hucha que dependen de una subcategoría."""
         tx_count = self.db.query(trans_model.Transaction).filter(
             trans_model.Transaction.subcategory_id == subcategory_id
         ).count()
         budgets_count = self.db.query(pres_model.MonthlyBudget).filter(
             pres_model.MonthlyBudget.subcategory_id == subcategory_id
+        ).count()
+        fund_movements_count = self.db.query(pf_model.PersonalFundMovement).filter(
+            pf_model.PersonalFundMovement.subcategory_id == subcategory_id
         ).count()
         subcat = self.db.query(cat_model.Subcategory).filter(cat_model.Subcategory.id == subcategory_id).first()
         is_base = is_default_personal_subcategory(subcat.name) if subcat else False
@@ -114,12 +119,13 @@ class PersonalFinanceMixin:
             "subcategory_id": subcategory_id,
             "transactions_count": tx_count,
             "budgets_count": budgets_count,
+            "fund_movements_count": fund_movements_count,
             "is_base": is_base,
-            "can_delete": (tx_count == 0 and not is_base),
+            "can_delete": (tx_count == 0 and fund_movements_count == 0 and not is_base),
         }
 
     def delete_subcategory(self, subcategory_id: int) -> bool:
-        """Elimina una subcategoría si no tiene transacciones asociadas, limpiando presupuestos huérfanos."""
+        """Elimina una subcategoría si no tiene transacciones ni movimientos asociados, limpiando presupuestos y metas."""
         db_item = self.db.query(cat_model.Subcategory).filter(cat_model.Subcategory.id == subcategory_id).first()
         if not db_item:
             return False
@@ -129,10 +135,13 @@ class PersonalFinanceMixin:
         if not usage["can_delete"]:
             raise ValueError(
                 f"No se puede eliminar la subcategoría '{db_item.name}': "
-                f"tiene {usage['transactions_count']} transacciones vinculadas."
+                f"tiene {usage['transactions_count']} transacciones y {usage['fund_movements_count']} movimientos de hucha vinculados."
             )
         self.db.query(pres_model.MonthlyBudget).filter(
             pres_model.MonthlyBudget.subcategory_id == subcategory_id
+        ).delete()
+        self.db.query(pf_model.PersonalFundConfig).filter(
+            pf_model.PersonalFundConfig.subcategory_id == subcategory_id
         ).delete()
         self.db.delete(db_item)
         self.db.commit()
@@ -232,6 +241,12 @@ class PersonalFinanceMixin:
                     .filter(trans_model.Transaction.applied_strategy_id == strat_id)
                     .all()
                 )
+                sib_deltas: Dict[int, float] = {}
+                for sib in siblings:
+                    sib_deltas[sib.subcategory_id] = round(
+                        sib_deltas.get(sib.subcategory_id, 0.0) - float(sib.amount or 0.0), 2
+                    )
+                validate_no_negative_fund_impact(self.db, sib_deltas)
                 for sib in siblings:
                     sib_receipt = getattr(sib, "receipt_filename", None)
                     if sib_receipt and sib_receipt not in context["receipt_filenames"]:
@@ -263,6 +278,10 @@ class PersonalFinanceMixin:
             mob_evt = getattr(db_item, "mobile_event_id", None)
             if mob_evt:
                 context["mobile_event_ids"].append(mob_evt)
+
+            validate_no_negative_fund_impact(
+                self.db, {db_item.subcategory_id: -round(float(db_item.amount or 0.0), 2)}
+            )
 
             subcat = (
                 self.db.query(cat_model.Subcategory)
@@ -317,6 +336,10 @@ class PersonalFinanceMixin:
             .first()
         )
         old_amt = round(float(db_item.amount or 0.0), 2) if db_item else 0.0
+        if month_val != "BASE" and month_val <= current_ym:
+            delta_check = round(amt_val - old_amt, 2)
+            if delta_check < 0.0:
+                validate_no_negative_fund_impact(self.db, {sub_id: delta_check})
         if db_item:
             db_item.amount = amt_val
         else:
@@ -392,6 +415,19 @@ class PersonalFinanceMixin:
                     has_changed = round(a_val, 2) > 0.0
                 if has_changed:
                     propagated_items.append((current_ym, s_val, a_val))
+
+        # Guardia anti-negativos antes de mutar presupuestos <= mes actual
+        proposed_deltas_by_sub: Dict[int, float] = {}
+        planned_map: Dict[Tuple[str, int], float] = {}
+        for m_val, s_val, a_val in parsed_items + propagated_items:
+            planned_map[(m_val, s_val)] = a_val
+        for (m_val, s_val), new_amt in planned_map.items():
+            if m_val != "BASE" and m_val <= current_ym:
+                old_amt = old_amount_map.get((m_val, s_val), 0.0)
+                d_val = round(new_amt - old_amt, 2)
+                if d_val != 0.0:
+                    proposed_deltas_by_sub[s_val] = round(proposed_deltas_by_sub.get(s_val, 0.0) + d_val, 2)
+        validate_no_negative_fund_impact(self.db, proposed_deltas_by_sub)
 
         result = []
         final_amount_map: Dict[Tuple[str, int], float] = {}

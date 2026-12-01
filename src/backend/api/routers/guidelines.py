@@ -116,6 +116,9 @@ def revert_guideline_strategy_endpoint(
     """Revierte atómicamente una estrategia de asignación de capital aplicada."""
     try:
         return revert_guideline_strategy(db, request)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         db.rollback()
         logger.error("Error al revertir estrategia en mes %s: %s", request.month_key, exc)

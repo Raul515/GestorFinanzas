@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from typing import List
 from backend.domain.schemas import budgets as schemas
@@ -22,7 +22,10 @@ def read_budgets(month: str, repo: IBudgetRepository = Depends(get_repo)):
 @router.post("/", response_model=schemas.MonthlyBudget)
 def create_budget(budget: schemas.MonthlyBudgetCreate, repo: IBudgetRepository = Depends(get_repo)):
     """Crea o actualiza una asignación presupuestaria individual."""
-    return repo.create_budget(budget)
+    try:
+        return repo.create_budget(budget)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.post("/bulk", response_model=List[schemas.MonthlyBudget])
@@ -39,9 +42,12 @@ def create_budgets_bulk(
     repo: IBudgetRepository = Depends(get_repo),
 ):
     """Guarda o actualiza un lote masivo de presupuestos mensuales."""
-    return repo.save_budgets_bulk(
-        budgets,
-        mark_custom_full=mark_custom_full,
-        propagate_base_diff_to_current=propagate_base_diff_to_current,
-    )
+    try:
+        return repo.save_budgets_bulk(
+            budgets,
+            mark_custom_full=mark_custom_full,
+            propagate_base_diff_to_current=propagate_base_diff_to_current,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 

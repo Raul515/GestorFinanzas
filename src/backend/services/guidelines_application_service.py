@@ -42,6 +42,7 @@ from backend.domain.schemas.guidelines import (
     SweepResponse,
 )
 from backend.services.guidelines_service import evaluate_monthly_guidelines
+from backend.services.personal_funds_service import validate_no_negative_fund_impact
 from backend.services.safety_guard import resolve_monthly_needs, sync_fund_state
 
 logger = logging.getLogger(__name__)
@@ -679,6 +680,13 @@ def _delete_linked_transactions_and_revert_ef(
     txs: list[tx_models.Transaction],
 ) -> Tuple[int, float]:
     """Elimina un lote de transacciones de pauta y revierte su efecto en el Fondo de Emergencia."""
+    deltas_by_sub: Dict[int, float] = {}
+    for tx in txs:
+        deltas_by_sub[tx.subcategory_id] = round(
+            deltas_by_sub.get(tx.subcategory_id, 0.0) - float(tx.amount or 0.0), 2
+        )
+    validate_no_negative_fund_impact(db, deltas_by_sub)
+
     ef_reverted = 0.0
     fund = db.query(ef_models.EmergencyFund).first()
     sub_ids = {tx.subcategory_id for tx in txs}
