@@ -1,5 +1,6 @@
+import datetime
 from typing import TYPE_CHECKING
-from sqlalchemy import String, Float, ForeignKey, Index
+from sqlalchemy import String, Float, Boolean, DateTime, ForeignKey, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.ext.hybrid import hybrid_property
 from .base import Base
@@ -56,4 +57,16 @@ class MonthlyBudget(Base):
     @subcategoria_id.setter
     def subcategoria_id(self, value: int):
         self.subcategory_id = value
+
+
+class BudgetMonthInitialization(Base):
+    """Registro de inicialización de presupuestos por mes (BASE_DAY1 o CUSTOM_FULL)."""
+    __tablename__ = "budget_month_initializations"
+
+    month: Mapped[str] = mapped_column(String, primary_key=True, index=True)  # Formato YYYY-MM
+    initialized_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, default=lambda: datetime.datetime.now(datetime.timezone.utc)
+    )
+    source: Mapped[str] = mapped_column(String, default="BASE_DAY1")  # "BASE_DAY1" | "CUSTOM_FULL"
+    ef_budget_synced: Mapped[bool] = mapped_column(Boolean, default=True)
 

@@ -27,3 +27,18 @@ class AppliedGuidelineStrategy(Base):
     transactions: Mapped[List["Transaction"]] = relationship(
         "Transaction", back_populates="applied_strategy", cascade="all, delete-orphan"
     )
+
+
+class MonthlyTargetAdjustment(Base):
+    """Ajustes compensatorios persistentes sobre los topes porcentuales 50/30/20 de un mes."""
+    __tablename__ = "monthly_target_adjustments"
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    month: Mapped[str] = mapped_column(String, index=True)  # Formato YYYY-MM objetivo (ej. M+1)
+    block: Mapped[str] = mapped_column(String, index=True, default="WANTS")
+    amount: Mapped[float] = mapped_column(Float, default=0.0)  # Magnitud positiva del recorte aplicado al tope
+    source_month: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    description: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, default=lambda: datetime.datetime.now(datetime.timezone.utc)
+    )

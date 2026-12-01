@@ -19,6 +19,18 @@ class GuidelineSeverity(str, Enum):
     ALERT = "alert"
 
 
+def _build_eligible_compensation_options(raw_eligible: Any) -> Dict[Any, str]:
+    """Construye el mapeo {subcategory_id: etiqueta} desde dict, _DataNode u objeto Pydantic."""
+    options: Dict[Any, str] = {}
+    for entry in raw_eligible:
+        s_id = entry.get("subcategory_id") if isinstance(entry, dict) else getattr(entry, "subcategory_id", None)
+        s_name = entry.get("name") if isinstance(entry, dict) else getattr(entry, "name", None)
+        s_avail = entry.get("available_budget", 0.0) if isinstance(entry, dict) else getattr(entry, "available_budget", 0.0)
+        if s_id is not None:
+            options[int(s_id)] = f"{s_name} (Presup.: {float(s_avail or 0.0):,.2f} €)"
+    return options
+
+
 class _DataNode:
     """Adaptador ligero que permite acceder tanto por clave como por atributo a datos estructurados."""
 
@@ -154,10 +166,17 @@ def render_monthly_guidelines_expander(
 
     with st.expander(expander_title, expanded=expanded):
         # 1. Resumen ejecutivo de cabecera
+        w_adj = float(getattr(report, "wants_target_adjustment", 0.0) or 0.0)
+        eff_wants = float(getattr(report, "effective_target_wants", 0.0) or 0.0)
+        wants_hdr_label = (
+            f"Deseos (Meta ajustada {eff_wants:,.2f} € [-{w_adj:,.2f} € comp.])"
+            if w_adj > 0.0
+            else "Deseos (30% meta)"
+        )
         st.markdown(
             f"""<div style="background: {bg_color}; border-left: 5px solid {border_color}; padding: 10px 14px; border-radius: 6px; margin-bottom: 14px;">
 <span style="font-weight: 700; font-size: 14px; text-transform: uppercase; color: {border_color};">{icon} Diagnóstico del Mes: {overall_status}</span><br>
-<span style="font-size: 13px; opacity: 0.9;">Ingresos Reales: <strong>{float(report.real_income or 0.0):,.2f} €</strong> | Necesidades (50% meta): <strong>{float(report.real_needs or 0.0):,.2f} €</strong> | Deseos (30% meta): <strong>{float(report.real_wants or 0.0):,.2f} €</strong> | Ahorro Real: <strong>{float(report.real_savings or 0.0):,.2f} € ({float(report.savings_rate or 0.0):.1f}%)</strong></span>
+<span style="font-size: 13px; opacity: 0.9;">Ingresos Reales: <strong>{float(report.real_income or 0.0):,.2f} €</strong> | Necesidades (50% meta): <strong>{float(report.real_needs or 0.0):,.2f} €</strong> | {wants_hdr_label}: <strong>{float(report.real_wants or 0.0):,.2f} €</strong> | Ahorro Real: <strong>{float(report.real_savings or 0.0):,.2f} € ({float(report.savings_rate or 0.0):.1f}%)</strong></span>
 </div>""",
             unsafe_allow_html=True,
         )
@@ -293,30 +312,42 @@ def render_monthly_guidelines_expander(
 </div>""",
                     unsafe_allow_html=True,
                 )
-                abs_col1, abs_col2 = st.columns([2, 1])
-                with abs_col1:
+                raw_eligible_needs = getattr(g, "eligible_compensation_subcategories", None)
+                if raw_eligible_needs is not None:
+                    sub_opts_wants = _build_eligible_compensation_options(raw_eligible_needs)
+                else:
                     sub_opts_wants = {s["id"]: s["nombre"] for s in wants_subcats}
-                    target_abs_id = st.selectbox(
-                        "Subcategoría de Deseos a Reducir:",
-                        options=list(sub_opts_wants.keys()),
-                        format_func=lambda x: sub_opts_wants.get(x, f"Subcat {x}"),
-                        key=f"needs_absorb_sub_{m_key}_{g_idx}",
+
+                if not sub_opts_wants:
+                    st.info(
+                        f"Ninguna subcategoría de Deseos en {m_key} dispone de presupuesto ≥ {excess_amt:,.2f} € "
+                        f"para amortiguar este déficit. La absorción pasará directamente al ahorro mensual (Línea 2)."
                     )
-                with abs_col2:
-                    st.markdown("<div style='margin-top: 26px;'></div>", unsafe_allow_html=True)
-                    if st.button(f"⚡ Amortiguar ({excess_amt:,.2f} €)", key=f"btn_absorb_{m_key}_{g_idx}", type="primary"):
-                        if api_client:
-                            res = api_client.compensate_guideline_deficit(
-                                month_key=m_key,
-                                action_type="NEEDS_ABSORPTION_CURRENT_WANTS",
-                                amount=excess_amt,
-                                target_subcategory_id=target_abs_id,
-                            )
-                            if res and res.get("success"):
-                                st.toast(f"¡Amortiguación aplicada! Presupuesto reducido en {excess_amt:,.2f} €.", icon="⚡")
-                                st.rerun()
-                            else:
-                                st.error("No se pudo aplicar la amortiguación en el backend.")
+                else:
+                    abs_col1, abs_col2 = st.columns([2, 1])
+                    with abs_col1:
+                        target_abs_id = st.selectbox(
+                            "Subcategoría de Deseos a Reducir:",
+                            options=list(sub_opts_wants.keys()),
+                            format_func=lambda x: sub_opts_wants.get(x, f"Subcat {x}"),
+                            key=f"needs_absorb_sub_{m_key}_{g_idx}",
+                        )
+                    with abs_col2:
+                        st.markdown("<div style='margin-top: 26px;'></div>", unsafe_allow_html=True)
+                        if st.button(f"⚡ Amortiguar ({excess_amt:,.2f} €)", key=f"btn_absorb_{m_key}_{g_idx}", type="primary"):
+                            if api_client:
+                                res = api_client.compensate_guideline_deficit(
+                                    month_key=m_key,
+                                    action_type="NEEDS_ABSORPTION_CURRENT_WANTS",
+                                    amount=excess_amt,
+                                    target_subcategory_id=target_abs_id,
+                                )
+                                if res and res.get("success"):
+                                    st.toast(f"¡Amortiguación aplicada! Presupuesto reducido en {excess_amt:,.2f} €.", icon="⚡")
+                                    st.rerun()
+                                else:
+                                    err_msg = res.get("detail") if isinstance(res, dict) and res.get("detail") else "No se pudo aplicar la amortiguación en el backend."
+                                    st.error(err_msg)
 
             # B. Estrategias de Asignación de Capital (NEEDS_SURPLUS y EXTRAORDINARY_INCOME)
             strategies = g.strategies or []
@@ -693,7 +724,7 @@ def render_monthly_guidelines_expander(
                                             st.toast("¡Bonus distribuido con éxito!", icon="🎉")
                                             st.rerun()
 
-            # Ajuste compensatorio para exceso en Deseos (Fase 4: WANTS_DEFICIT)
+            # Ajuste compensatorio para exceso en Deseos (Fase 4: WANTS_DEFICIT + Spec 018 RF-4)
             if scen_type == "WANTS_DEFICIT" and wants_subcats:
                 excess_amt = float(g.delta_amount or 0.0)
                 try:
@@ -710,30 +741,92 @@ def render_monthly_guidelines_expander(
 </div>""",
                     unsafe_allow_html=True,
                 )
-                w_col1, w_col2 = st.columns([2, 1])
-                with w_col1:
-                    sub_opts_wants = {s["id"]: s["nombre"] for s in wants_subcats}
-                    target_next_id = st.selectbox(
-                        f"Subcategoría de Deseos a Reducir en {next_m_key}:",
-                        options=list(sub_opts_wants.keys()),
-                        format_func=lambda x: sub_opts_wants.get(x, f"Subcat {x}"),
-                        key=f"wants_comp_sub_{m_key}_{g_idx}",
-                    )
-                with w_col2:
-                    st.markdown("<div style='margin-top: 26px;'></div>", unsafe_allow_html=True)
-                    if st.button(f"⚡ Programar Recorte ({excess_amt:,.2f} €)", key=f"btn_wants_comp_{m_key}_{g_idx}", type="primary"):
-                        if api_client:
-                            res = api_client.compensate_guideline_deficit(
-                                month_key=m_key,
-                                action_type="WANTS_COMPENSATION_NEXT_MONTH",
-                                amount=excess_amt,
-                                target_subcategory_id=target_next_id,
+                raw_eligible_wants = getattr(g, "eligible_compensation_subcategories", None)
+                if raw_eligible_wants is not None:
+                    eligible_opts = _build_eligible_compensation_options(raw_eligible_wants)
+                    if not eligible_opts:
+                        st.info(
+                            f"Ninguna subcategoría de Deseos en {next_m_key} tiene presupuesto ≥ {excess_amt:,.2f} € "
+                            f"(no se permiten presupuestos negativos). El recorte se aplicará directamente al **Tope Global del 30%** de {next_m_key}."
+                        )
+                        if st.button(
+                            f"⚡ Recortar Tope 30% en {next_m_key} (-{excess_amt:,.2f} €)",
+                            key=f"btn_wants_comp_{m_key}_{g_idx}",
+                            type="primary",
+                        ):
+                            if api_client:
+                                res = api_client.compensate_guideline_deficit(
+                                    month_key=m_key,
+                                    action_type="WANTS_TARGET_COMPENSATION_NEXT_MONTH",
+                                    amount=excess_amt,
+                                )
+                                if res and res.get("success"):
+                                    st.toast(f"¡Tope 30% de {next_m_key} recortado en -{excess_amt:,.2f} €!", icon="⚡")
+                                    st.rerun()
+                                else:
+                                    err_msg = res.get("detail") if isinstance(res, dict) and res.get("detail") else "No se pudo programar el ajuste compensatorio en el backend."
+                                    st.error(err_msg)
+                    else:
+                        eligible_opts["TARGET_30_PCT"] = (
+                            f"🎯 Tope Global del 30% en {next_m_key} (-{excess_amt:,.2f} € sobre la meta)"
+                        )
+                        w_col1, w_col2 = st.columns([2, 1])
+                        with w_col1:
+                            target_sel = st.selectbox(
+                                f"Subcategoría o Tope de Deseos a Reducir en {next_m_key}:",
+                                options=list(eligible_opts.keys()),
+                                format_func=lambda x: eligible_opts.get(x, str(x)),
+                                key=f"wants_comp_sub_{m_key}_{g_idx}",
                             )
-                            if res and res.get("success"):
-                                st.toast(f"¡Ajuste compensatorio programado para {next_m_key} (-{excess_amt:,.2f} €)!", icon="⚡")
-                                st.rerun()
-                            else:
-                                st.error("No se pudo programar el ajuste compensatorio en el backend.")
+                        with w_col2:
+                            st.markdown("<div style='margin-top: 26px;'></div>", unsafe_allow_html=True)
+                            if st.button(f"⚡ Programar Recorte ({excess_amt:,.2f} €)", key=f"btn_wants_comp_{m_key}_{g_idx}", type="primary"):
+                                if api_client:
+                                    if target_sel == "TARGET_30_PCT":
+                                        res = api_client.compensate_guideline_deficit(
+                                            month_key=m_key,
+                                            action_type="WANTS_TARGET_COMPENSATION_NEXT_MONTH",
+                                            amount=excess_amt,
+                                        )
+                                    else:
+                                        res = api_client.compensate_guideline_deficit(
+                                            month_key=m_key,
+                                            action_type="WANTS_COMPENSATION_NEXT_MONTH",
+                                            amount=excess_amt,
+                                            target_subcategory_id=int(target_sel),
+                                        )
+                                    if res and res.get("success"):
+                                        st.toast(f"¡Ajuste compensatorio programado para {next_m_key} (-{excess_amt:,.2f} €)!", icon="⚡")
+                                        st.rerun()
+                                    else:
+                                        err_msg = res.get("detail") if isinstance(res, dict) and res.get("detail") else "No se pudo programar el ajuste compensatorio en el backend."
+                                        st.error(err_msg)
+                else:
+                    w_col1, w_col2 = st.columns([2, 1])
+                    with w_col1:
+                        sub_opts_wants = {s["id"]: s["nombre"] for s in wants_subcats}
+                        target_next_id = st.selectbox(
+                            f"Subcategoría de Deseos a Reducir en {next_m_key}:",
+                            options=list(sub_opts_wants.keys()),
+                            format_func=lambda x: sub_opts_wants.get(x, f"Subcat {x}"),
+                            key=f"wants_comp_sub_{m_key}_{g_idx}",
+                        )
+                    with w_col2:
+                        st.markdown("<div style='margin-top: 26px;'></div>", unsafe_allow_html=True)
+                        if st.button(f"⚡ Programar Recorte ({excess_amt:,.2f} €)", key=f"btn_wants_comp_{m_key}_{g_idx}", type="primary"):
+                            if api_client:
+                                res = api_client.compensate_guideline_deficit(
+                                    month_key=m_key,
+                                    action_type="WANTS_COMPENSATION_NEXT_MONTH",
+                                    amount=excess_amt,
+                                    target_subcategory_id=target_next_id,
+                                )
+                                if res and res.get("success"):
+                                    st.toast(f"¡Ajuste compensatorio programado para {next_m_key} (-{excess_amt:,.2f} €)!", icon="⚡")
+                                    st.rerun()
+                                else:
+                                    err_msg = res.get("detail") if isinstance(res, dict) and res.get("detail") else "No se pudo programar el ajuste compensatorio en el backend."
+                                    st.error(err_msg)
 
             # Congelación de ocio ante caída de ingresos (Fase 4: INCOME_SHORTFALL)
             if scen_type == "INCOME_SHORTFALL" and wants_subcats:

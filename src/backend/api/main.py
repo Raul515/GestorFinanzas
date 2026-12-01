@@ -31,9 +31,10 @@ from backend.api.routers import (
     updater,
     mobile,
 )
-from backend.database.componentes.sqlite_db import SessionLocal, init_db
+from backend.database.componentes.sqlite_db import SessionLocal, get_db, init_db
 from backend.services import backup_service
 from backend.services.mobile_sync_service import MobileSyncService
+from backend.services.safety_guard import ensure_current_month_initialized
 from fastapi.staticfiles import StaticFiles
 
 # Configurar logging persistente rotativo con filtro de privacidad
@@ -92,17 +93,19 @@ async def run_periodic_mobile_sync_checker():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Ciclo de vida de la aplicación con comprobación inicial y workers en background."""
-    try:
-        db = SessionLocal()
+    if get_db not in app.dependency_overrides:
         try:
-            backup_service.check_and_run_scheduled_backup(db)
-            sync_service = MobileSyncService()
-            sync_service.process_mobile_inbox_folder(db)
-            sync_service.export_catalog_file(db)
-        finally:
-            db.close()
-    except Exception as exc:
-        logger.warning("Fallo al ejecutar comprobaciones iniciales en arranque: %s", exc)
+            db = SessionLocal()
+            try:
+                ensure_current_month_initialized(db)
+                backup_service.check_and_run_scheduled_backup(db)
+                sync_service = MobileSyncService()
+                sync_service.process_mobile_inbox_folder(db)
+                sync_service.export_catalog_file(db)
+            finally:
+                db.close()
+        except Exception as exc:
+            logger.warning("Fallo al ejecutar comprobaciones iniciales en arranque: %s", exc)
 
     backup_task = asyncio.create_task(run_periodic_backup_checker())
     mobile_task = asyncio.create_task(run_periodic_mobile_sync_checker())

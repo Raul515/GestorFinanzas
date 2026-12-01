@@ -1041,6 +1041,88 @@ def test_render_80_20_filters_only_wants_reserve_subcategories(
     assert btn_8020[1].get("disabled") is True
 
 
+@patch("streamlit.expander")
+@patch("streamlit.markdown")
+@patch("streamlit.columns")
+@patch("streamlit.info")
+@patch("streamlit.selectbox")
+@patch("streamlit.button")
+def test_render_wants_deficit_filters_eligible_and_offers_30_pct_fallback(
+    mock_button,
+    mock_selectbox,
+    mock_info,
+    mock_cols,
+    mock_markdown,
+    mock_expander,
+):
+    """Spec 018 RF-4: Solo muestra subcategorías >= exceso (+ TARGET_30_PCT) y usa Tope 30% cuando ninguna alcanza."""
+    mock_expander.return_value.__enter__.return_value = MagicMock()
+    mock_button.return_value = False
+
+    def _mock_cols(spec):
+        n = spec if isinstance(spec, int) else len(spec)
+        return [MagicMock(__enter__=lambda s: s, __exit__=lambda *a: False) for _ in range(n)]
+
+    mock_cols.side_effect = _mock_cols
+
+    cats = [
+        {"id": 2, "nombre": "Deseos y Estilo de vida", "tipo": "gasto"},
+        {"id": 3, "nombre": "Ahorro e Inversión", "tipo": "ahorro"},
+    ]
+    subcats = [
+        {"id": 20, "nombre": "Entretenimiento (Tomar algo...)", "categoria_id": 2},
+        {"id": 22, "nombre": "Fondo para Viajes y Vacaciones", "categoria_id": 2},
+        {"id": 30, "nombre": "Fondo de emergencia", "categoria_id": 3},
+    ]
+
+    # Caso A: ninguna subcategoría alcanza el exceso (eligible_compensation_subcategories == [])
+    report_empty_eligible = evaluate_monthly_guidelines(
+        month_key="2026-12",
+        month_name="Diciembre",
+        real_income=2000.0,
+        budget_income=2000.0,
+        real_needs=1000.0,
+        real_wants=640.0,
+        real_savings=400.0,
+    )
+    for item in report_empty_eligible.guidelines:
+        if item.scenario_type.value == "WANTS_DEFICIT":
+            item.eligible_compensation_subcategories = []
+
+    render_monthly_guidelines_expander(
+        report_empty_eligible,
+        expanded=True,
+        subcategories=subcats,
+        categories=cats,
+    )
+    info_txt = " ".join(str(c[0][0]) for c in mock_info.call_args_list if c[0])
+    btn_labels = [str(c[0][0]) for c in mock_button.call_args_list if c[0]]
+    assert "Tope Global del 30%" in info_txt
+    assert any("Recortar Tope 30% en 2027-01" in lbl for lbl in btn_labels)
+
+    from backend.domain.schemas.guidelines import EligibleBudgetSubcategory
+
+    # Caso B: Fondo para Viajes (100 €) alcanza el exceso -> solo aparece Fondo para Viajes + TARGET_30_PCT
+    mock_selectbox.reset_mock()
+    mock_button.reset_mock()
+    mock_info.reset_mock()
+    for item in report_empty_eligible.guidelines:
+        if item.scenario_type.value == "WANTS_DEFICIT":
+            item.eligible_compensation_subcategories = [
+                EligibleBudgetSubcategory(subcategory_id=22, name="Fondo para Viajes y Vacaciones", available_budget=100.0)
+            ]
+
+    render_monthly_guidelines_expander(
+        report_empty_eligible,
+        expanded=True,
+        subcategories=subcats,
+        categories=cats,
+    )
+    wants_sb = next(c for c in mock_selectbox.call_args_list if c[1].get("key") == "wants_comp_sub_2026-12_0")
+    assert wants_sb[1]["options"] == [22, "TARGET_30_PCT"]
+
+
+
 
 
 

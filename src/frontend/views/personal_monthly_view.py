@@ -86,6 +86,8 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
     # Cargar datos del mes
     presupuestos_m = api_client.get_presupuestos(mes_key)
     transacciones_m = api_client.get_transacciones(mes_key)
+    target_adjustments_m = api_client.get_monthly_target_adjustments(mes_key)
+    wants_adj_m = float((target_adjustments_m or {}).get("wants_adjustment", 0.0) or 0.0)
 
     if not categorias:
         st.info("La base de datos está vacía o el backend no está corriendo.")
@@ -116,7 +118,8 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
     # Totales del mes
     totales_m = calculate_category_totals(
         categorias, todas_subcats, presupuestos_m, transacciones_m,
-        ingresos_name, necesidades_name, deseos_name, ahorro_name
+        ingresos_name, necesidades_name, deseos_name, ahorro_name,
+        wants_target_adjustment=wants_adj_m,
     )
 
     # 1. RESUMEN KPI DEL MES
@@ -354,7 +357,29 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
 
     # Personalizar Presupuesto del Mes (Opcional)
     with st.expander(f"✏️ Personalizar Presupuesto de {nombre_mes} (Opcional)"):
-        st.caption("Si este mes tiene un gasto o ingreso presupuestado excepcional, puedes modificarlo aquí. De lo contrario, usará los valores por defecto de tu Presupuesto Base.")
+        st.caption("Personaliza la columna Presupuesto de este mes (incluidos los 0,00 €). El Presupuesto Personalizado tiene prioridad total sobre BASE y no modifica tus transacciones reales.")
+        current_ym_today = date.today().strftime("%Y-%m")
+        is_empty_future_month = (mes_key > current_ym_today) and not presupuestos_m
+        if is_empty_future_month:
+            pre_c1, pre_c2 = st.columns([2.2, 1.8])
+            with pre_c1:
+                st.info("Este mes futuro aún no ha llegado: todas las cajas arrancan a 0,00 €. Si guardas ahora, tus valores (incluidos 0,00 €) prevalecerán sobre BASE.")
+            with pre_c2:
+                st.markdown("<div style='margin-top: 4px;'></div>", unsafe_allow_html=True)
+                if st.button("📋 Precargar desde Presupuesto BASE", key=f"btn_preload_base_{mes_key}", width="stretch"):
+                    base_rows = api_client.get_presupuestos("BASE") or []
+                    base_preload_map: Dict[int, float] = {}
+                    for p in base_rows:
+                        raw_sid = p.get("subcategoria_id") if p.get("subcategoria_id") is not None else p.get("subcategory_id")
+                        if raw_sid is not None:
+                            raw_amt = p.get("cantidad") if p.get("cantidad") is not None else p.get("amount", 0.0)
+                            base_preload_map[int(raw_sid)] = float(raw_amt or 0.0)
+                    for s_item in todas_subcats:
+                        sid = int(s_item["id"])
+                        st.session_state[f"pm_in_{mes_key}_{sid}"] = base_preload_map.get(sid, 0.0)
+                    st.toast("Plantilla BASE precargada en pantalla. Edita lo que necesites y pulsa Guardar.", icon="📋")
+                    st.rerun()
+
         with st.form(key=f"form_pres_mes_{mes_key}"):
             mes_pres_nuevos = []
             p_mes_map = {(p.get('subcategoria_id') if p.get('subcategoria_id') is not None else p.get('subcategory_id')): (p.get('cantidad') if p.get('cantidad') is not None else p.get('amount', 0.0)) for p in presupuestos_m} if presupuestos_m else {}
@@ -367,14 +392,15 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
                 st.markdown(f"**{n_cat}**")
                 cols_m = st.columns(2)
                 for i_s, s in enumerate(subcats_c):
-                    v_actual = p_mes_map.get(s['id'], 0.0)
+                    input_key = f"pm_in_{mes_key}_{s['id']}"
+                    v_actual = st.session_state.get(input_key, p_mes_map.get(s['id'], 0.0))
                     with cols_m[i_s % 2]:
                         nv = st.number_input(
                             label=f"{s['nombre']} (€)",
                             min_value=0.0,
                             value=float(v_actual),
                             step=10.0,
-                            key=f"pm_in_{mes_key}_{s['id']}"
+                            key=input_key,
                         )
                         mes_pres_nuevos.append({
                             "mes": mes_key,
@@ -384,9 +410,9 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
         
             btn_save_m = st.form_submit_button(f"💾 Guardar Presupuesto de {nombre_mes}", width="stretch")
             if btn_save_m:
-                res_m = api_client.save_presupuestos_bulk(mes_pres_nuevos)
+                res_m = api_client.save_presupuestos_bulk(mes_pres_nuevos, mark_custom_full=True)
                 if res_m is not None:
-                    st.success(f"¡Presupuesto de {nombre_mes} actualizado!")
+                    st.success(f"¡Presupuesto personalizado de {nombre_mes} guardado correctamente!")
                     st.rerun()
 
     st.markdown("---")
@@ -514,6 +540,12 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
             st.markdown("<br>", unsafe_allow_html=True)
             st.markdown("##### 🎯 Metas 50/30/20")
         
+            wants_meta_label = (
+                f"(Meta ajustada: {pres_des_m:,.2f} € | -{wants_adj_m:,.2f} € comp.)"
+                if wants_adj_m > 0.0
+                else "(Meta: 30%)"
+            )
+            wants_excess_flag = (real_des_m > pres_des_m) if wants_adj_m > 0.0 else (pct_des > 30)
             st.markdown(f"""
             <div style="background: rgba(27, 98, 137, 0.15); border-left: 5px solid #1b6289; padding: 10px 14px; border-radius: 6px; margin-bottom: 10px;">
                 <span style="font-weight: 600; font-size: 13px;">Necesidades: <strong>{pct_nec:.1f}%</strong></span> <span style="font-size: 12px; opacity: 0.8;">(Meta: 50%)</span><br>
@@ -521,8 +553,8 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
             </div>
         
             <div style="background: rgba(242, 114, 49, 0.15); border-left: 5px solid #f27231; padding: 10px 14px; border-radius: 6px; margin-bottom: 10px;">
-                <span style="font-weight: 600; font-size: 13px;">Deseos: <strong>{pct_des:.1f}%</strong></span> <span style="font-size: 12px; opacity: 0.8;">(Meta: 30%)</span><br>
-                <span style="font-size: 14px; font-weight: 700; color: {'#4caf50' if pct_des <= 30 else '#ef5350'};">{real_des_m:,.2f} €</span>
+                <span style="font-weight: 600; font-size: 13px;">Deseos: <strong>{pct_des:.1f}%</strong></span> <span style="font-size: 12px; opacity: 0.8;">{wants_meta_label}</span><br>
+                <span style="font-size: 14px; font-weight: 700; color: {'#4caf50' if not wants_excess_flag else '#ef5350'};">{real_des_m:,.2f} €</span>
             </div>
         
             <div style="background: rgba(27, 115, 50, 0.15); border-left: 5px solid #1b7332; padding: 10px 14px; border-radius: 6px; margin-bottom: 10px;">
@@ -535,6 +567,23 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
                 <span style="font-size: 14px; font-weight: 700; color: #78909c;">{real_sin_asignar:,.2f} €</span>
             </div>
             """, unsafe_allow_html=True)
+
+            adj_items = (target_adjustments_m or {}).get("items", []) or []
+            if adj_items:
+                with st.popover(f"↩️ Ajustes al Tope 30% ({len(adj_items)})", width="stretch"):
+                    st.caption("Reducciones compensatorias activas procedentes de meses previos:")
+                    for adj in adj_items:
+                        adj_id = adj.get("id")
+                        adj_amt = float(adj.get("amount", 0.0) or 0.0)
+                        adj_desc = adj.get("description") or f"Compensación ({adj.get('source_month') or ''})"
+                        c_a1, c_a2 = st.columns([3, 1])
+                        with c_a1:
+                            st.write(f"- **-{adj_amt:,.2f} €**: {adj_desc}")
+                        with c_a2:
+                            if adj_id is not None and st.button("🗑️", key=f"btn_del_adj_{mes_key}_{adj_id}", help="Anular ajuste compensatorio"):
+                                if api_client.delete_monthly_target_adjustment(int(adj_id)):
+                                    st.toast("Ajuste compensatorio anulado.", icon="🗑️")
+                                    st.rerun()
 
     # Spec 008: Pautas Deterministas de Gestión y Compensación Presupuestaria
     safety_status_m = api_client.get_safety_status(mes_key)

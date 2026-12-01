@@ -33,6 +33,7 @@ def evaluate_monthly_guidelines(
     safety_status: Optional[Dict[str, Any]] = None,
     applied_strategy: Optional[Dict[str, Any]] = None,
     applied_strategies: Optional[Dict[str, Any]] = None,
+    wants_target_adjustment: float = 0.0,
 ) -> MonthlyGuidelineReport:
     """
     Evalúa el estado financiero de un mes individual y genera las pautas deterministas correspondientes,
@@ -44,8 +45,10 @@ def evaluate_monthly_guidelines(
     real_needs = round(float(real_needs or 0.0), 2)
     real_wants = round(float(real_wants or 0.0), 2)
     real_savings = round(float(real_savings or 0.0), 2)
+    wants_adj = round(max(0.0, float(wants_target_adjustment or 0.0)), 2)
 
-    target_needs, target_wants, target_savings = calculate_503020_targets(real_income)
+    target_needs, base_target_wants, target_savings = calculate_503020_targets(real_income)
+    target_wants = round(max(0.0, base_target_wants - wants_adj), 2) if real_income > 0 else 0.0
 
     total_spent = round(real_needs + real_wants + real_savings, 2)
     unassigned_amount = round(max(0.0, real_income - total_spent), 2)
@@ -84,6 +87,8 @@ def evaluate_monthly_guidelines(
             is_emergency_fund_completed=is_ef_completed,
             applied_strategy=None,
             is_empty_month=True,
+            wants_target_adjustment=wants_adj,
+            effective_target_wants=0.0,
         )
 
     guidelines: List[MonthlyGuidelineItem] = []
@@ -564,6 +569,8 @@ def evaluate_monthly_guidelines(
         is_emergency_fund_completed=is_ef_completed,
         applied_strategy=applied_strategy,
         applied_strategies=applied_strategies,
+        wants_target_adjustment=wants_adj,
+        effective_target_wants=round(target_wants, 2),
     )
 
 

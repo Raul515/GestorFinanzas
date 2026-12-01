@@ -15,6 +15,7 @@ from backend.domain.schemas.guidelines import (
     CompensateDeficitRequest,
     CompensateDeficitResponse,
     MonthlyGuidelineReport,
+    MonthlyTargetAdjustmentsResponse,
     StrategyApplyRequest,
     StrategyApplyResponse,
     StrategyRevertRequest,
@@ -25,7 +26,9 @@ from backend.domain.schemas.guidelines import (
 from backend.services.guidelines_application_service import (
     apply_guideline_strategy,
     compensate_guideline_deficit,
+    delete_monthly_target_adjustment,
     get_monthly_guidelines_report,
+    get_monthly_target_adjustments,
     revert_guideline_strategy,
     sweep_month_surplus,
 )
@@ -151,3 +154,24 @@ def compensate_guideline_deficit_endpoint(
         db.rollback()
         logger.error("Error ejecutando acción de compensación %s en mes %s: %s", request.action_type, request.month_key, exc, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Error interno en compensación presupuestaria: {exc}") from exc
+
+
+@router.get("/target-adjustments/{month}", response_model=MonthlyTargetAdjustmentsResponse)
+def get_monthly_target_adjustments_endpoint(
+    month: str,
+    db: Session = Depends(get_db),
+) -> MonthlyTargetAdjustmentsResponse:
+    """Consulta los ajustes compensatorios activos aplicados a los topes 50/30/20 de un mes."""
+    return get_monthly_target_adjustments(db, month)
+
+
+@router.delete("/target-adjustments/{adjustment_id}")
+def delete_monthly_target_adjustment_endpoint(
+    adjustment_id: int,
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Revierte un ajuste compensatorio programado sobre los topes 50/30/20."""
+    deleted = delete_monthly_target_adjustment(db, adjustment_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Ajuste compensatorio no encontrado.")
+    return {"deleted": True, "id": adjustment_id}

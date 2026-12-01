@@ -48,7 +48,7 @@ def _format_datetime_es(raw: Any) -> str:
 def render_base_budget_settings_view(categorias: List[Dict[str, Any]], todas_subcats: List[Dict[str, Any]], colores_cabecera: Dict[str, str]) -> None:
     """Renderiza la pestaña de Plantilla BASE y Subcategorías."""
     st.header("⚙️ Configuración del Presupuesto Base (Plantilla)")
-    st.caption("Establece las cantidades presupuestadas habituales para tus ingresos y gastos. Todos los meses utilizarán por defecto estos valores si no tienen una excepción propia.")
+    st.caption("Establece las cantidades presupuestadas habituales para la columna Presupuesto. Cada mes nuevo las adoptará el Día 1 real si no tiene un presupuesto personalizado.")
 
     if not categorias:
         st.info("La base de datos está vacía.")
@@ -90,11 +90,21 @@ def render_base_budget_settings_view(categorias: List[Dict[str, Any]], todas_sub
                             })
             
                 st.markdown("<br>", unsafe_allow_html=True)
+                curr_ym_str = date.today().strftime("%Y-%m")
+                apply_diff_current = st.checkbox(
+                    f"Aplicar las partidas modificadas aquí al Presupuesto del mes en curso ({curr_ym_str})",
+                    value=True,
+                    key="chk_propagate_base_diff_current",
+                    help="Solo actualizará en el Presupuesto de este mes las subcategorías que hayas modificado respecto a la plantilla BASE anterior, sin tocar tus transacciones reales ni meses pasados.",
+                )
                 btn_save_base = st.form_submit_button("💾 Guardar Presupuesto Base", width="stretch")
                 if btn_save_base:
-                    res = api_client.save_presupuestos_bulk(nuevos_presupuestos)
+                    res = api_client.save_presupuestos_bulk(
+                        nuevos_presupuestos,
+                        propagate_base_diff_to_current=apply_diff_current,
+                    )
                     if res is not None:
-                        st.success("¡Presupuesto Base guardado correctamente! Todos los meses sin presupuesto específico adoptarán estos valores.")
+                        st.success("¡Presupuesto Base guardado correctamente!")
                         st.rerun()
                     else:
                         st.error("Error al guardar el presupuesto base.")
@@ -181,19 +191,25 @@ def render_base_budget_settings_view(categorias: List[Dict[str, Any]], todas_sub
                                         bulk_presupuestos = [
                                             {"mes": "BASE", "subcategoria_id": created_sub["id"], "cantidad": new_sub_budget}
                                         ]
-                                        # Meses anteriores del año natural: 0.00 € explícito para blindar el histórico
-                                        for m in range(1, start_month_num):
+                                        # Solo persistir explícitamente desde el mes en curso hacia adelante si aplica; nunca ensuciar meses pasados con ceros
+                                        if start_month_num <= today_dt.month:
+                                            for m in range(start_month_num, today_dt.month + 1):
+                                                bulk_presupuestos.append({
+                                                    "mes": f"{curr_natural_year}-{m:02d}",
+                                                    "subcategoria_id": created_sub["id"],
+                                                    "cantidad": new_sub_budget,
+                                                })
+                                        else:
+                                            for m in range(today_dt.month, start_month_num):
+                                                bulk_presupuestos.append({
+                                                    "mes": f"{curr_natural_year}-{m:02d}",
+                                                    "subcategoria_id": created_sub["id"],
+                                                    "cantidad": 0.0,
+                                                })
                                             bulk_presupuestos.append({
-                                                "mes": f"{curr_natural_year}-{m:02d}",
+                                                "mes": f"{curr_natural_year}-{start_month_num:02d}",
                                                 "subcategoria_id": created_sub["id"],
-                                                "cantidad": 0.0
-                                            })
-                                        # Mes de inicio y posteriores del año natural: nuevo presupuesto
-                                        for m in range(start_month_num, 13):
-                                            bulk_presupuestos.append({
-                                                "mes": f"{curr_natural_year}-{m:02d}",
-                                                "subcategoria_id": created_sub["id"],
-                                                "cantidad": new_sub_budget
+                                                "cantidad": new_sub_budget,
                                             })
                                         api_client.save_presupuestos_bulk(bulk_presupuestos)
                                     st.success(f"✅ ¡Subcategoría '{cleaned_name}' creada exitosamente!")

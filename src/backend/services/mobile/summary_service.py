@@ -10,11 +10,13 @@ from sqlalchemy.orm import Session, joinedload
 from backend.domain.constants import (
     CategoryBlock,
     classify_category_block,
+    is_emergency_fund_subcategory,
     is_income_category as is_income_cat_canonical,
 )
 from backend.domain.models.budgets import MonthlyBudget
 from backend.domain.models.categories import Category, Subcategory
 from backend.domain.models.emergency_fund import EmergencyFund
+from backend.domain.models.guidelines import MonthlyTargetAdjustment
 from backend.domain.models.transactions import Transaction
 from backend.domain.schemas.mobile import (
     MobileBudgetUpdate,
@@ -26,6 +28,7 @@ from backend.domain.schemas.mobile import (
 )
 from backend.services.financial_calculator import calculate_503020_targets
 from backend.services.safety_guard import (
+    apply_ef_budget_delta,
     evaluate_safety_status,
     get_effective_monthly_budgets,
     resolve_monthly_needs,
@@ -129,7 +132,17 @@ def get_mobile_monthly_summary(
 
     has_income_category = any(is_income_cat_canonical(c) for c in categories)
     if has_income_category:
-        rule_target_needs, rule_target_wants, rule_target_savings = calculate_503020_targets(total_income_real)
+        rule_target_needs, base_target_wants, rule_target_savings = calculate_503020_targets(total_income_real)
+        wants_adj_rows = (
+            db.query(MonthlyTargetAdjustment)
+            .filter(
+                MonthlyTargetAdjustment.month == current_m,
+                MonthlyTargetAdjustment.block == "WANTS",
+            )
+            .all()
+        )
+        wants_adj = round(sum(float(r.amount or 0.0) for r in wants_adj_rows), 2)
+        rule_target_wants = round(max(0.0, base_target_wants - wants_adj), 2) if total_income_real > 0 else 0.0
     else:
         rule_target_needs = None
         rule_target_wants = None
@@ -300,15 +313,27 @@ def update_mobile_budget(
         )
         .first()
     )
+    old_amount = round(float(budget_entry.amount or 0.0), 2) if budget_entry else 0.0
+    new_amount = round(float(target_amount or 0.0), 2)
     if budget_entry:
-        budget_entry.amount = target_amount
+        budget_entry.amount = new_amount
     else:
         budget_entry = MonthlyBudget(
             month=target_month,
             subcategory_id=target_subcat_id,
-            amount=target_amount,
+            amount=new_amount,
         )
         db.add(budget_entry)
+    db.flush()
+
+    today_ym = date.today().strftime("%Y-%m")
+    if target_month != "BASE" and target_month <= today_ym:
+        subcat = db.query(Subcategory).filter(Subcategory.id == target_subcat_id).first()
+        if subcat and is_emergency_fund_subcategory(subcat):
+            delta = round(new_amount - old_amount, 2)
+            if abs(delta) > 0.0:
+                apply_ef_budget_delta(db, delta, target_mes=today_ym)
+
     db.commit()
     logger.info("Presupuesto móvil actualizado: mes %s, subcat %d, cantidad %.2f", target_month, target_subcat_id, target_amount)
     return True

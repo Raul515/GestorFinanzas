@@ -8,7 +8,7 @@ import calendar
 import datetime
 import json
 import logging
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -29,7 +29,11 @@ from backend.domain.schemas.guidelines import (
     CompensateDeficitRequest,
     CompensateDeficitResponse,
     DeficitActionType,
+    EligibleBudgetSubcategory,
     MonthlyGuidelineReport,
+    MonthlyScenarioType,
+    MonthlyTargetAdjustmentItem,
+    MonthlyTargetAdjustmentsResponse,
     StrategyApplyRequest,
     StrategyApplyResponse,
     StrategyRevertRequest,
@@ -232,6 +236,103 @@ def _apply_emergency_fund_delta(db: Session, delta: float) -> Tuple[bool, Option
     return True, ef.current_balance
 
 
+def _resolve_target_month_wants_budgets(
+    db: Session,
+    target_month: str,
+) -> List[Tuple[int, str, float]]:
+    """
+    Retorna [(subcategory_id, name, available_budget)] para todas las subcategorías de Deseos
+    en `target_month`. Respeta meses ya inicializados o personalizados (CUSTOM_FULL) y usa BASE
+    como respaldo únicamente si `target_month` aún no ha sido inicializado.
+    """
+    categories = db.query(cat_models.Category).all()
+    wants_cat_ids = {
+        c.id
+        for c in categories
+        if classify_category_block(c) == CategoryBlock.WANTS
+    }
+    if not wants_cat_ids:
+        return []
+
+    wants_subcats = (
+        db.query(cat_models.Subcategory)
+        .filter(cat_models.Subcategory.category_id.in_(wants_cat_ids))
+        .order_by(cat_models.Subcategory.id)
+        .all()
+    )
+    if not wants_subcats:
+        return []
+
+    target_map = {
+        b.subcategory_id: round(float(b.amount or 0.0), 2)
+        for b in db.query(pres_models.MonthlyBudget)
+        .filter(pres_models.MonthlyBudget.month == target_month)
+        .all()
+    }
+    init_row = (
+        db.query(pres_models.BudgetMonthInitialization)
+        .filter(pres_models.BudgetMonthInitialization.month == target_month)
+        .first()
+    )
+    base_map: Dict[int, float] = {}
+    if init_row is None:
+        base_map = {
+            b.subcategory_id: round(float(b.amount or 0.0), 2)
+            for b in db.query(pres_models.MonthlyBudget)
+            .filter(pres_models.MonthlyBudget.month == "BASE")
+            .all()
+        }
+
+    resolved: List[Tuple[int, str, float]] = []
+    for s in wants_subcats:
+        s_id = s.id
+        if s_id in target_map:
+            avail = target_map[s_id]
+        elif init_row is None:
+            avail = base_map.get(s_id, 0.0)
+        else:
+            avail = 0.0
+        resolved.append((s_id, s.name, max(0.0, avail)))
+    return resolved
+
+
+def get_monthly_target_adjustments(
+    db: Session,
+    month_key: str,
+) -> MonthlyTargetAdjustmentsResponse:
+    """Devuelve los ajustes compensatorios activos aplicados a los topes 50/30/20 del mes."""
+    rows = (
+        db.query(guideline_models.MonthlyTargetAdjustment)
+        .filter(guideline_models.MonthlyTargetAdjustment.month == month_key)
+        .order_by(guideline_models.MonthlyTargetAdjustment.id.asc())
+        .all()
+    )
+    wants_adj = round(
+        sum(float(r.amount or 0.0) for r in rows if r.block.upper() == "WANTS"),
+        2,
+    )
+    items = [MonthlyTargetAdjustmentItem.model_validate(r) for r in rows]
+    return MonthlyTargetAdjustmentsResponse(
+        month=month_key,
+        wants_adjustment=wants_adj,
+        items=items,
+    )
+
+
+def delete_monthly_target_adjustment(db: Session, adjustment_id: int) -> bool:
+    """Elimina un ajuste compensatorio por su ID."""
+    row = (
+        db.query(guideline_models.MonthlyTargetAdjustment)
+        .filter(guideline_models.MonthlyTargetAdjustment.id == adjustment_id)
+        .first()
+    )
+    if not row:
+        return False
+    db.delete(row)
+    db.commit()
+    return True
+
+
 def _decrement_budget_with_base_fallback(
     db: Session, target_month: str, subcategory_id: int, delta_amount: float
 ) -> float:
@@ -400,6 +501,8 @@ def get_monthly_guidelines_report(
         None,
     )
 
+    adj_summary = get_monthly_target_adjustments(db, month_key)
+
     report = evaluate_monthly_guidelines(
         month_key=month_key,
         month_name=month_name,
@@ -411,9 +514,30 @@ def get_monthly_guidelines_report(
         safety_status=safety_status,
         applied_strategy=applied_strategy_dict,
         applied_strategies=applied_strategies_map,
+        wants_target_adjustment=adj_summary.wants_adjustment,
     )
     report.applied_strategy = applied_strategy_dict
     report.applied_strategies = applied_strategies_map
+
+    # Poblar subcategorías elegibles (>= importe a compensar) para evitar recortes falsos sobre 0 €
+    for g_item in report.guidelines:
+        req_amt = round(float(g_item.delta_amount or 0.0), 2)
+        if g_item.scenario_type == MonthlyScenarioType.NEEDS_DEFICIT and req_amt > 0.0:
+            wants_avail = _resolve_target_month_wants_budgets(db, month_key)
+            g_item.eligible_compensation_subcategories = [
+                EligibleBudgetSubcategory(subcategory_id=sid, name=sname, available_budget=avail)
+                for sid, sname, avail in wants_avail
+                if avail >= req_amt and avail > 0.0
+            ]
+        elif g_item.scenario_type == MonthlyScenarioType.WANTS_DEFICIT and req_amt > 0.0:
+            next_m = get_next_month_key(month_key)
+            wants_avail = _resolve_target_month_wants_budgets(db, next_m)
+            g_item.eligible_compensation_subcategories = [
+                EligibleBudgetSubcategory(subcategory_id=sid, name=sname, available_budget=avail)
+                for sid, sname, avail in wants_avail
+                if avail >= req_amt and avail > 0.0
+            ]
+
     return report
 
 
@@ -860,32 +984,116 @@ def sweep_month_surplus(db: Session, request: SweepRequest) -> SweepResponse:
     )
 
 
+def _create_wants_target_compensation(
+    db: Session,
+    source_month: str,
+    target_month: str,
+    amount: float,
+) -> Tuple[int, float]:
+    """Registra una reducción compensatoria sobre el tope global del 30% en el mes objetivo."""
+    req_amt = round(float(amount or 0.0), 2)
+    if req_amt <= 0.0:
+        raise ValueError("El importe a compensar sobre el tope del 30% debe ser mayor a 0,00 €.")
+
+    entry = guideline_models.MonthlyTargetAdjustment(
+        month=target_month,
+        block="WANTS",
+        amount=req_amt,
+        source_month=source_month,
+        description=f"Compensación por exceso de Deseos en {source_month}",
+    )
+    db.add(entry)
+    db.flush()
+    total_adj = round(
+        sum(
+            float(r.amount or 0.0)
+            for r in db.query(guideline_models.MonthlyTargetAdjustment)
+            .filter(
+                guideline_models.MonthlyTargetAdjustment.month == target_month,
+                guideline_models.MonthlyTargetAdjustment.block == "WANTS",
+            )
+            .all()
+        ),
+        2,
+    )
+    return entry.id, total_adj
+
+
 def compensate_guideline_deficit(
     db: Session, request: CompensateDeficitRequest
 ) -> CompensateDeficitResponse:
     """Ejecuta atómicamente compensaciones y contención presupuestaria de déficit."""
     budgets_updated = 0
     new_budget_amount = None
+    target_adjusted = False
+    target_adjustment_amount = None
+    adjustment_id = None
+
+    req_amt = round(float(request.amount or 0.0), 2)
 
     if request.action_type == DeficitActionType.WANTS_COMPENSATION_NEXT_MONTH:
         target_month = get_next_month_key(request.month_key)
-        if not request.target_subcategory_id:
-            raise ValueError("Se requiere target_subcategory_id para compensación en Deseos.")
-        new_budget_amount = _decrement_budget_with_base_fallback(
-            db, target_month, request.target_subcategory_id, request.amount
+        if req_amt <= 0.0:
+            raise ValueError("El importe a compensar debe ser mayor a 0,00 €.")
+        if request.target_subcategory_id is None:
+            adjustment_id, target_adjustment_amount = _create_wants_target_compensation(
+                db, request.month_key, target_month, req_amt
+            )
+            target_adjusted = True
+            msg = (
+                f"Ajuste compensatorio aplicado al Tope Global del 30% en {target_month}: "
+                f"-{req_amt:.2f} € (acumulado -{target_adjustment_amount:.2f} €)."
+            )
+        else:
+            wants_avail = _resolve_target_month_wants_budgets(db, target_month)
+            match = next((item for item in wants_avail if item[0] == request.target_subcategory_id), None)
+            if match is None:
+                raise ValueError("La subcategoría indicada no pertenece al bloque Deseos y Estilo de vida.")
+            _, sub_name, avail_budget = match
+            if avail_budget < req_amt:
+                raise ValueError(
+                    f"La subcategoría '{sub_name}' solo dispone de {avail_budget:.2f} € presupuestados "
+                    f"en {target_month}, insuficiente para compensar {req_amt:.2f} €. Selecciona una "
+                    f"subcategoría con saldo suficiente o aplica el recorte al Tope Global del 30%."
+                )
+            new_budget_amount = _decrement_budget_with_base_fallback(
+                db, target_month, request.target_subcategory_id, req_amt
+            )
+            budgets_updated = 1
+            msg = f"Ajuste compensatorio programado para {target_month}: presupuesto reducido en {req_amt:.2f} €."
+
+    elif request.action_type == DeficitActionType.WANTS_TARGET_COMPENSATION_NEXT_MONTH:
+        target_month = get_next_month_key(request.month_key)
+        adjustment_id, target_adjustment_amount = _create_wants_target_compensation(
+            db, request.month_key, target_month, req_amt
         )
-        budgets_updated = 1
-        msg = f"Ajuste compensatorio programado para {target_month}: presupuesto reducido en {request.amount:.2f} €."
+        target_adjusted = True
+        msg = (
+            f"Ajuste compensatorio aplicado al Tope Global del 30% en {target_month}: "
+            f"-{req_amt:.2f} € (acumulado -{target_adjustment_amount:.2f} €)."
+        )
 
     elif request.action_type == DeficitActionType.NEEDS_ABSORPTION_CURRENT_WANTS:
         target_month = request.month_key
         if not request.target_subcategory_id:
             raise ValueError("Se requiere target_subcategory_id para amortiguar desde Deseos.")
+        if req_amt <= 0.0:
+            raise ValueError("El importe a amortiguar debe ser mayor a 0,00 €.")
+        wants_avail = _resolve_target_month_wants_budgets(db, target_month)
+        match = next((item for item in wants_avail if item[0] == request.target_subcategory_id), None)
+        if match is None:
+            raise ValueError("La subcategoría indicada no pertenece al bloque Deseos y Estilo de vida.")
+        _, sub_name, avail_budget = match
+        if avail_budget < req_amt:
+            raise ValueError(
+                f"La subcategoría '{sub_name}' solo dispone de {avail_budget:.2f} € presupuestados "
+                f"en {target_month}, insuficiente para amortiguar {req_amt:.2f} €."
+            )
         new_budget_amount = _decrement_budget_with_base_fallback(
-            db, target_month, request.target_subcategory_id, request.amount
+            db, target_month, request.target_subcategory_id, req_amt
         )
         budgets_updated = 1
-        msg = f"Amortiguación aplicada en {target_month}: presupuesto de Deseos reducido en {request.amount:.2f} € para cubrir Necesidades."
+        msg = f"Amortiguación aplicada en {target_month}: presupuesto de Deseos reducido en {req_amt:.2f} € para cubrir Necesidades."
 
     elif request.action_type == DeficitActionType.FREEZE_WANTS:
         target_month = request.month_key
@@ -927,4 +1135,7 @@ def compensate_guideline_deficit(
         target_month=target_month,
         budgets_updated=budgets_updated,
         new_budget_amount=new_budget_amount,
+        target_adjusted=target_adjusted,
+        target_adjustment_amount=target_adjustment_amount,
+        adjustment_id=adjustment_id,
     )

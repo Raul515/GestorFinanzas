@@ -25,7 +25,10 @@ from backend.domain.schemas import (
     transactions as trans_schema,
 )
 from backend.services.guidelines_application_service import restore_sweep_cushion_if_needed
-from backend.services.safety_guard import get_effective_monthly_budgets
+from backend.services.safety_guard import (
+    apply_ef_budget_delta,
+    get_effective_monthly_budgets,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -293,12 +296,17 @@ class PersonalFinanceMixin:
         """Obtiene los presupuestos efectivos fusionando por subcategoría sobre la plantilla 'BASE'."""
         return get_effective_monthly_budgets(self.db, month)
 
-    def create_budget(self, budget: Any) -> pres_model.MonthlyBudget:
-        """Crea o actualiza una asignación presupuestaria individual."""
+    def create_budget(
+        self,
+        budget: Any,
+        target_date: Optional[datetime.date] = None,
+    ) -> pres_model.MonthlyBudget:
+        """Crea o actualiza una asignación presupuestaria individual sincronizando el Fondo de Emergencia si aplica."""
         data = budget.model_dump()
         month_val = str(data.get("month", ""))
         sub_id = int(data.get("subcategory_id", 0))
-        amt_val = float(data.get("amount", 0.0) or 0.0)
+        amt_val = round(float(data.get("amount", 0.0) or 0.0), 2)
+        current_ym = (target_date or datetime.date.today()).strftime("%Y-%m")
 
         db_item = (
             self.db.query(pres_model.MonthlyBudget)
@@ -308,21 +316,41 @@ class PersonalFinanceMixin:
             )
             .first()
         )
+        old_amt = round(float(db_item.amount or 0.0), 2) if db_item else 0.0
         if db_item:
             db_item.amount = amt_val
         else:
             db_item = pres_model.MonthlyBudget(month=month_val, subcategory_id=sub_id, amount=amt_val)
             self.db.add(db_item)
 
+        self.db.flush()
+        if month_val != "BASE" and month_val <= current_ym:
+            subcat = self.db.query(cat_model.Subcategory).filter(cat_model.Subcategory.id == sub_id).first()
+            if subcat and is_emergency_fund_subcategory(subcat):
+                delta = round(amt_val - old_amt, 2)
+                if abs(delta) > 0.0:
+                    apply_ef_budget_delta(self.db, delta, target_mes=current_ym)
+
         self.db.commit()
         self.db.refresh(db_item)
         return db_item
 
-    def save_budgets_bulk(self, budgets: List[Any]) -> List[pres_model.MonthlyBudget]:
-        """Guarda o actualiza un conjunto masivo de presupuestos mensuales en una única transacción atómica."""
+    def save_budgets_bulk(
+        self,
+        budgets: List[Any],
+        mark_custom_full: bool = False,
+        propagate_base_diff_to_current: bool = False,
+        target_date: Optional[datetime.date] = None,
+    ) -> List[pres_model.MonthlyBudget]:
+        """
+        Guarda o actualiza un lote masivo de presupuestos en una transacción atómica,
+        soportando marcado de mes personalizado (CUSTOM_FULL), propagación incremental (diff)
+        de BASE al mes actual y sincronización del Fondo de Emergencia en meses <= actual.
+        """
         if not budgets:
             return []
 
+        current_ym = (target_date or datetime.date.today()).strftime("%Y-%m")
         months_set = set()
         parsed_items = []
         for p in budgets:
@@ -330,22 +358,43 @@ class PersonalFinanceMixin:
                 m_val = str(p.get("month") or p.get("mes", ""))
                 s_val = int(p.get("subcategory_id") or p.get("subcategoria_id", 0))
                 raw_amt = p.get("amount") if p.get("amount") is not None else p.get("cantidad", 0.0)
-                a_val = float(raw_amt or 0.0)
+                a_val = round(float(raw_amt or 0.0), 2)
             else:
                 m_val = str(p.month)
                 s_val = int(p.subcategory_id)
-                a_val = float(p.amount)
+                a_val = round(float(p.amount or 0.0), 2)
             months_set.add(m_val)
             parsed_items.append((m_val, s_val, a_val))
 
+        months_to_load = set(months_set)
+        if propagate_base_diff_to_current and "BASE" in months_set:
+            months_to_load.add(current_ym)
+
         existing_items = (
             self.db.query(pres_model.MonthlyBudget)
-            .filter(pres_model.MonthlyBudget.month.in_(months_set))
+            .filter(pres_model.MonthlyBudget.month.in_(months_to_load))
             .all()
         )
         existing_map = {(b.month, b.subcategory_id): b for b in existing_items}
+        old_amount_map = {
+            (b.month, b.subcategory_id): round(float(b.amount or 0.0), 2)
+            for b in existing_items
+        }
+
+        propagated_items: List[Tuple[str, int, float]] = []
+        if propagate_base_diff_to_current and "BASE" in months_set:
+            for m_val, s_val, a_val in parsed_items:
+                if m_val != "BASE":
+                    continue
+                if ("BASE", s_val) in old_amount_map:
+                    has_changed = round(a_val, 2) != old_amount_map[("BASE", s_val)]
+                else:
+                    has_changed = round(a_val, 2) > 0.0
+                if has_changed:
+                    propagated_items.append((current_ym, s_val, a_val))
 
         result = []
+        final_amount_map: Dict[Tuple[str, int], float] = {}
         for m_val, s_val, a_val in parsed_items:
             db_item = existing_map.get((m_val, s_val))
             if db_item:
@@ -354,7 +403,75 @@ class PersonalFinanceMixin:
                 db_item = pres_model.MonthlyBudget(month=m_val, subcategory_id=s_val, amount=a_val)
                 self.db.add(db_item)
                 existing_map[(m_val, s_val)] = db_item
+            final_amount_map[(m_val, s_val)] = a_val
             result.append(db_item)
+
+        for m_val, s_val, a_val in propagated_items:
+            if (m_val, s_val) in final_amount_map:
+                continue
+            db_item = existing_map.get((m_val, s_val))
+            if db_item:
+                db_item.amount = a_val
+            else:
+                db_item = pres_model.MonthlyBudget(month=m_val, subcategory_id=s_val, amount=a_val)
+                self.db.add(db_item)
+                existing_map[(m_val, s_val)] = db_item
+            final_amount_map[(m_val, s_val)] = a_val
+
+        if propagated_items:
+            init_curr = (
+                self.db.query(pres_model.BudgetMonthInitialization)
+                .filter(pres_model.BudgetMonthInitialization.month == current_ym)
+                .first()
+            )
+            if init_curr is None:
+                self.db.add(
+                    pres_model.BudgetMonthInitialization(
+                        month=current_ym,
+                        source="BASE_DAY1",
+                        ef_budget_synced=True,
+                    )
+                )
+
+        if mark_custom_full:
+            concrete_months = sorted({m for m in months_set if m != "BASE"})
+            now_utc = datetime.datetime.now(datetime.timezone.utc)
+            for m_str in concrete_months:
+                init_rec = (
+                    self.db.query(pres_model.BudgetMonthInitialization)
+                    .filter(pres_model.BudgetMonthInitialization.month == m_str)
+                    .first()
+                )
+                is_active_or_past = m_str <= current_ym
+                if init_rec:
+                    init_rec.source = "CUSTOM_FULL"
+                    init_rec.initialized_at = now_utc
+                    init_rec.ef_budget_synced = is_active_or_past
+                else:
+                    self.db.add(
+                        pres_model.BudgetMonthInitialization(
+                            month=m_str,
+                            source="CUSTOM_FULL",
+                            ef_budget_synced=is_active_or_past,
+                        )
+                    )
+
+        self.db.flush()
+
+        # Sincronizar Fondo de Emergencia ante cambios de presupuesto en meses <= mes en curso
+        ef_subcat_ids = {
+            s.id
+            for s in self.db.query(cat_model.Subcategory).all()
+            if is_emergency_fund_subcategory(s)
+        }
+        ef_delta = 0.0
+        for (m_val, s_val), new_amt in final_amount_map.items():
+            if m_val != "BASE" and m_val <= current_ym and s_val in ef_subcat_ids:
+                old_amt = old_amount_map.get((m_val, s_val), 0.0)
+                ef_delta = round(ef_delta + (new_amt - old_amt), 2)
+
+        if abs(ef_delta) > 0.0:
+            apply_ef_budget_delta(self.db, ef_delta, target_mes=current_ym)
 
         self.db.commit()
         for item in result:

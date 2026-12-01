@@ -7,51 +7,171 @@ de emergencia no cubre al menos el número de meses objetivo (mínimo 3 meses) d
 
 import calendar
 import datetime
+import logging
 from typing import Dict, List, Optional
 from sqlalchemy.orm import Session
 
-from backend.domain.constants import CategoryBlock, classify_category_block
+from backend.domain.constants import (
+    CategoryBlock,
+    classify_category_block,
+    is_emergency_fund_subcategory,
+)
 from backend.domain.models import budgets as pres_models
 from backend.domain.models import categories as cat_models
 from backend.domain.models import transactions as tx_models
 from backend.domain.models.emergency_fund import EmergencyFund
 from backend.domain.schemas.emergency_fund import SafetyStatusResponse
 
+logger = logging.getLogger(__name__)
 
-def get_effective_monthly_budgets(db: Session, month: str) -> List[pres_models.MonthlyBudget]:
+
+def apply_ef_budget_delta(
+    db: Session,
+    delta: float,
+    target_mes: Optional[str] = None,
+) -> None:
+    """Ajusta el saldo del Fondo de Emergencia ante cambios presupuestarios manteniendo coherencia con Safety Guard."""
+    rounded_delta = round(float(delta or 0.0), 2)
+    if abs(rounded_delta) <= 0.0:
+        return
+    fund = db.query(EmergencyFund).first()
+    if not fund:
+        fund = EmergencyFund(
+            current_balance=0.0,
+            target_months=3,
+            target_amount=0.0,
+            is_completed=False,
+        )
+        db.add(fund)
+        db.flush()
+    fund.current_balance = round(max(0.0, float(fund.current_balance or 0.0) + rounded_delta), 2)
+    monthly_needs = resolve_monthly_needs(db, target_mes)
+    sync_fund_state(fund, monthly_needs)
+
+
+def ensure_current_month_initialized(
+    db: Session,
+    target_date: Optional[datetime.date] = None,
+) -> bool:
     """
-    Retorna los presupuestos efectivos del mes indicado fusionando por subcategoría
-    las asignaciones específicas de `month` sobre la plantilla predeterminada `BASE`.
+    Materializa de forma idempotente la plantilla 'BASE' en el mes actual real (Día 1),
+    únicamente para subcategorías que aún no tengan fila propia y nunca sobre meses
+    personalizados completamente (CUSTOM_FULL) ni en meses futuros/pasados.
     """
+    current_ym = (target_date or datetime.date.today()).strftime("%Y-%m")
+    init_row = (
+        db.query(pres_models.BudgetMonthInitialization)
+        .filter(pres_models.BudgetMonthInitialization.month == current_ym)
+        .first()
+    )
+
+    ef_subcat_ids = {
+        s.id
+        for s in db.query(cat_models.Subcategory).all()
+        if is_emergency_fund_subcategory(s)
+    }
+
+    if init_row is not None:
+        if init_row.source == "CUSTOM_FULL" and not init_row.ef_budget_synced:
+            ef_rows = []
+            if ef_subcat_ids:
+                ef_rows = (
+                    db.query(pres_models.MonthlyBudget)
+                    .filter(
+                        pres_models.MonthlyBudget.month == current_ym,
+                        pres_models.MonthlyBudget.subcategory_id.in_(ef_subcat_ids),
+                    )
+                    .all()
+                )
+            ef_delta = round(sum(float(r.amount or 0.0) for r in ef_rows), 2)
+            init_row.ef_budget_synced = True
+            if ef_delta > 0.0:
+                apply_ef_budget_delta(db, ef_delta, target_mes=current_ym)
+            db.commit()
+            return True
+        return False
+
     base_list = (
         db.query(pres_models.MonthlyBudget)
         .filter(pres_models.MonthlyBudget.month == "BASE")
         .all()
     )
-    if month == "BASE":
-        return base_list
+    if not base_list:
+        return False
 
-    specific_list = (
+    existing_specific = (
+        db.query(pres_models.MonthlyBudget)
+        .filter(pres_models.MonthlyBudget.month == current_ym)
+        .all()
+    )
+    existing_sub_ids = {s.subcategory_id for s in existing_specific}
+
+    ef_delta = 0.0
+    inserted = 0
+    for b in base_list:
+        sub_id = b.subcategory_id
+        if sub_id not in existing_sub_ids:
+            amt = round(float(b.amount or 0.0), 2)
+            db.add(
+                pres_models.MonthlyBudget(
+                    month=current_ym,
+                    subcategory_id=sub_id,
+                    amount=amt,
+                )
+            )
+            inserted += 1
+            if sub_id in ef_subcat_ids and amt > 0.0:
+                ef_delta = round(ef_delta + amt, 2)
+
+    db.add(
+        pres_models.BudgetMonthInitialization(
+            month=current_ym,
+            source="BASE_DAY1",
+            ef_budget_synced=True,
+        )
+    )
+    db.flush()
+
+    if ef_delta > 0.0:
+        apply_ef_budget_delta(db, ef_delta, target_mes=current_ym)
+
+    db.commit()
+    logger.info(
+        "Materialización Día 1 ejecutada en %s: %d partidas copiadas desde BASE (EF delta: %.2f €).",
+        current_ym,
+        inserted,
+        ef_delta,
+    )
+    return True
+
+
+def get_effective_monthly_budgets(
+    db: Session,
+    month: str,
+    target_date: Optional[datetime.date] = None,
+) -> List[pres_models.MonthlyBudget]:
+    """
+    Retorna las asignaciones presupuestarias reales de `month`.
+    Para 'BASE' devuelve la plantilla base.
+    Para el mes en curso real (YYYY-MM), asegura la materialización idempotente del Día 1.
+    Nunca fusiona virtualmente 'BASE' sobre meses pasados ni futuros aún no iniciados.
+    """
+    if month == "BASE":
+        return (
+            db.query(pres_models.MonthlyBudget)
+            .filter(pres_models.MonthlyBudget.month == "BASE")
+            .all()
+        )
+
+    current_ym = (target_date or datetime.date.today()).strftime("%Y-%m")
+    if month == current_ym:
+        ensure_current_month_initialized(db, target_date=target_date)
+
+    return (
         db.query(pres_models.MonthlyBudget)
         .filter(pres_models.MonthlyBudget.month == month)
         .all()
     )
-    if not specific_list:
-        return [
-            pres_models.MonthlyBudget(
-                id=0, month=month, subcategory_id=b.subcategory_id, amount=b.amount
-            )
-            for b in base_list
-        ]
-
-    merged: Dict[int, pres_models.MonthlyBudget] = {}
-    for b in base_list:
-        merged[b.subcategory_id] = pres_models.MonthlyBudget(
-            id=0, month=month, subcategory_id=b.subcategory_id, amount=b.amount
-        )
-    for s in specific_list:
-        merged[s.subcategory_id] = s
-    return list(merged.values())
 
 
 def resolve_monthly_needs(db: Session, mes: Optional[str] = None) -> float:

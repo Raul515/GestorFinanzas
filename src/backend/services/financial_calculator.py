@@ -30,6 +30,7 @@ def calculate_category_totals(
     necesidades_name: str,
     deseos_name: str,
     ahorro_name: str,
+    wants_target_adjustment: float = 0.0,
 ) -> Dict[str, Dict[str, Any]]:
     """Calcula los importes presupuestados y reales por categoría y subcategoría para un mes determinado."""
     totales_m: Dict[str, Dict[str, Any]] = {}
@@ -83,11 +84,15 @@ def calculate_category_totals(
 
     # Derivar los topes presupuestarios 50/30/20 a partir del ingreso neto real (presupuestado + real)
     real_ing = float(totales_m.get(ingresos_name, {}).get("real", 0.0))
-    target_nec, target_des, target_aho = calculate_503020_targets(real_ing)
+    target_nec, base_target_des, target_aho = calculate_503020_targets(real_ing)
+    adj_des = round(max(0.0, float(wants_target_adjustment or 0.0)), 2)
+    target_des = round(max(0.0, base_target_des - adj_des), 2) if real_ing > 0.0 else 0.0
     if necesidades_name in totales_m:
         totales_m[necesidades_name]["presupuesto"] = target_nec
     if deseos_name in totales_m:
         totales_m[deseos_name]["presupuesto"] = target_des
+        totales_m[deseos_name]["meta_base_30_pct"] = round(base_target_des, 2)
+        totales_m[deseos_name]["meta_ajuste_compensatorio"] = adj_des
     if ahorro_name in totales_m:
         totales_m[ahorro_name]["presupuesto"] = target_aho
 

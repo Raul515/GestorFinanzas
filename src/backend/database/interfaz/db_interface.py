@@ -73,7 +73,12 @@ class IBudgetRepository(ABC):
         pass
 
     @abstractmethod
-    def save_budgets_bulk(self, budgets: List[budget_schema.MonthlyBudgetCreate]) -> List[Any]:
+    def save_budgets_bulk(
+        self,
+        budgets: List[budget_schema.MonthlyBudgetCreate],
+        mark_custom_full: bool = False,
+        propagate_base_diff_to_current: bool = False,
+    ) -> List[Any]:
         """Guarda un conjunto de presupuestos en bloque."""
         pass
 

@@ -56,6 +56,14 @@ class SynopticTableRow(BaseModel):
     budget_action: str = Field(description="Acción concreta recomendada")
 
 
+class EligibleBudgetSubcategory(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    subcategory_id: int
+    name: str
+    available_budget: float = Field(default=0.0, ge=0.0)
+
+
 class MonthlyGuidelineItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -85,6 +93,10 @@ class MonthlyGuidelineItem(BaseModel):
         ge=0.0,
         description="Importe en que el bloque de Deseos ya excede su cota del 30%",
     )
+    eligible_compensation_subcategories: Optional[List[EligibleBudgetSubcategory]] = Field(
+        default=None,
+        description="Subcategorías con presupuesto suficiente (>= exceso) elegibles para recorte compensatorio",
+    )
 
 
 class MonthlyGuidelineReport(BaseModel):
@@ -108,6 +120,8 @@ class MonthlyGuidelineReport(BaseModel):
     applied_strategy: Optional[Dict[str, Any]] = None
     applied_strategies: Optional[Dict[str, Any]] = None
     is_empty_month: bool = False
+    wants_target_adjustment: float = 0.0
+    effective_target_wants: float = 0.0
 
 
 class AnnualGuidelineItem(BaseModel):
@@ -197,6 +211,7 @@ class SweepResponse(BaseModel):
 
 class DeficitActionType(str, Enum):
     WANTS_COMPENSATION_NEXT_MONTH = "WANTS_COMPENSATION_NEXT_MONTH"
+    WANTS_TARGET_COMPENSATION_NEXT_MONTH = "WANTS_TARGET_COMPENSATION_NEXT_MONTH"
     NEEDS_ABSORPTION_CURRENT_WANTS = "NEEDS_ABSORPTION_CURRENT_WANTS"
     FREEZE_WANTS = "FREEZE_WANTS"
 
@@ -217,6 +232,26 @@ class CompensateDeficitResponse(BaseModel):
     target_month: str
     budgets_updated: int = 0
     new_budget_amount: Optional[float] = None
+    target_adjusted: bool = False
+    target_adjustment_amount: Optional[float] = None
+    adjustment_id: Optional[int] = None
+
+
+class MonthlyTargetAdjustmentItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    month: str
+    block: str
+    amount: float
+    source_month: Optional[str] = None
+    description: Optional[str] = None
+
+
+class MonthlyTargetAdjustmentsResponse(BaseModel):
+    month: str
+    wants_adjustment: float = 0.0
+    items: List[MonthlyTargetAdjustmentItem] = Field(default_factory=list)
 
 
 class StrategyRevertRequest(BaseModel):

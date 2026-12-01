@@ -207,7 +207,11 @@ def delete_transaction(transaction_id: int) -> bool:
     return False
 
 
-def save_presupuestos_bulk(presupuestos_list: List[Dict[str, Any]]) -> Any:
+def save_presupuestos_bulk(
+    presupuestos_list: List[Dict[str, Any]],
+    mark_custom_full: bool = False,
+    propagate_base_diff_to_current: bool = False,
+) -> Any:
     """Guarda presupuestos en bloque e invalida la caché anual."""
     payload = []
     for p in presupuestos_list:
@@ -216,9 +220,16 @@ def save_presupuestos_bulk(presupuestos_list: List[Dict[str, Any]]) -> Any:
         a = p.get("amount") if p.get("amount") is not None else p.get("cantidad", 0.0)
         payload.append({"month": m, "subcategory_id": s, "amount": a})
 
+    params: Dict[str, Any] = {}
+    if mark_custom_full:
+        params["mark_custom_full"] = "true"
+    if propagate_base_diff_to_current:
+        params["propagate_base_diff_to_current"] = "true"
+
     res = http.request(
         "POST",
         "/budgets/bulk",
+        params=params or None,
         json=payload,
         default=None,
         log_context="save_presupuestos_bulk",
@@ -337,6 +348,30 @@ def sweep_month_surplus(
     return res
 
 
+def get_monthly_target_adjustments(mes: str) -> Dict[str, Any]:
+    """Obtiene los ajustes compensatorios activos aplicados a los topes 50/30/20 de un mes."""
+    return http.request(
+        "GET",
+        f"/guidelines/target-adjustments/{mes}",
+        default={"month": mes, "wants_adjustment": 0.0, "items": []},
+        log_context=f"get_monthly_target_adjustments({mes})",
+    )
+
+
+def delete_monthly_target_adjustment(adjustment_id: int) -> bool:
+    """Revierte un ajuste compensatorio programado e invalida la caché anual."""
+    res = http.request(
+        "DELETE",
+        f"/guidelines/target-adjustments/{adjustment_id}",
+        default=None,
+        log_context=f"delete_monthly_target_adjustment({adjustment_id})",
+    )
+    if res is not None:
+        http.clear_cache_hook("clear_annual_cache")
+        return True
+    return False
+
+
 def compensate_guideline_deficit(
     month_key: str,
     action_type: str,
@@ -345,7 +380,7 @@ def compensate_guideline_deficit(
     target_subcategory_ids: Optional[List[int]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Ejecuta una acción de compensación o contención presupuestaria e invalida la caché anual."""
-    res = http.request(
+    response = http.request(
         "POST",
         "/guidelines/compensate-deficit",
         json={
@@ -355,12 +390,19 @@ def compensate_guideline_deficit(
             "target_subcategory_id": target_subcategory_id,
             "target_subcategory_ids": target_subcategory_ids,
         },
+        raw_response=True,
         default=None,
         log_context="compensate_guideline_deficit",
     )
-    if res is not None:
+    if response is None:
+        return None
+    if getattr(response, "status_code", None) == 200:
         http.clear_cache_hook("clear_annual_cache")
-    return res
+        return response.json()
+    if getattr(response, "status_code", None) == 400:
+        detail = http.safe_error_detail(response, "Validación presupuestaria rechazada.")
+        return {"success": False, "detail": detail}
+    return None
 
 
 def revert_guideline_strategy(month_key: str, scenario_type: str = "NEEDS_SURPLUS") -> Optional[Dict[str, Any]]:
