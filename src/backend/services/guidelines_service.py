@@ -38,10 +38,17 @@ def evaluate_monthly_guidelines(
     Evalúa el estado financiero de un mes individual y genera las pautas deterministas correspondientes,
     calculando importes exactos en euros, estrategias de redistribución y tablas sinópticas.
     """
+    # Normalización a 2 decimales para evitar falsos desvíos (+0.00 €) por ruido de coma flotante IEEE 754
+    real_income = round(float(real_income or 0.0), 2)
+    budget_income = round(float(budget_income or 0.0), 2)
+    real_needs = round(float(real_needs or 0.0), 2)
+    real_wants = round(float(real_wants or 0.0), 2)
+    real_savings = round(float(real_savings or 0.0), 2)
+
     target_needs, target_wants, target_savings = calculate_503020_targets(real_income)
 
-    total_spent = real_needs + real_wants + real_savings
-    unassigned_amount = max(0.0, real_income - total_spent)
+    total_spent = round(real_needs + real_wants + real_savings, 2)
+    unassigned_amount = round(max(0.0, real_income - total_spent), 2)
     savings_rate = (real_savings / real_income * 100.0) if real_income > 0 else 0.0
     wants_excess = round(max(0.0, real_wants - target_wants), 2) if real_income > 0 else 0.0
 

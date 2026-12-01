@@ -631,4 +631,26 @@ def test_wants_reserve_subcategory_classification_and_factory_catalog():
     assert is_wants_reserve_subcategory("Otros Caprichos") is False
 
 
+def test_floating_point_equality_does_not_trigger_zero_excess_or_deficit():
+    """Evita falsos avisos de +0.00 € en WANTS_DEFICIT / NEEDS_DEFICIT / NEEDS_SURPLUS por ruido de floats."""
+    # Simula suma flotante típica: 120.00000000000001 frente a meta exacta 120.00 € (30% de 400 €)
+    noisy_wants = 10.72 + 109.28 + 1e-13
+    noisy_needs = 200.0 - 1e-13
+    report = evaluate_monthly_guidelines(
+        month_key="2026-11",
+        month_name="Noviembre",
+        real_income=400.0,
+        budget_income=400.0,
+        real_needs=noisy_needs,
+        real_wants=noisy_wants,
+        real_savings=80.0,
+    )
+
+    scenarios = {g.scenario_type for g in report.guidelines}
+    assert MonthlyScenarioType.WANTS_DEFICIT not in scenarios
+    assert MonthlyScenarioType.NEEDS_DEFICIT not in scenarios
+    assert MonthlyScenarioType.NEEDS_SURPLUS not in scenarios
+    assert MonthlyScenarioType.OPTIMAL in scenarios
+
+
 
