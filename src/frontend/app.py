@@ -31,6 +31,7 @@ try:
     from frontend.views.market_radar_view import render_market_radar_view
     from frontend.views.mobile_view import render_mobile_view
     from frontend.views.personal_annual_view import render_personal_annual_view
+    from frontend.views.personal_funds_view import render_personal_funds_view
     from frontend.views.personal_monthly_view import render_personal_monthly_view
     from frontend.views.screener_view import render_screener_view
     from frontend.views.settings_view import render_base_budget_settings_view
@@ -45,6 +46,7 @@ except ImportError:
     from views.market_radar_view import render_market_radar_view  # type: ignore
     from views.mobile_view import render_mobile_view  # type: ignore
     from views.personal_annual_view import render_personal_annual_view  # type: ignore
+    from views.personal_funds_view import render_personal_funds_view  # type: ignore
     from views.personal_monthly_view import render_personal_monthly_view  # type: ignore
     from views.screener_view import render_screener_view  # type: ignore
     from views.settings_view import render_base_budget_settings_view  # type: ignore
@@ -128,7 +130,7 @@ if modulo_personal == "📊 Presupuesto y Meses":
     except Exception as exc:
         logger.warning("Error al comprobar el estado de la cuenta conjunta: %s", exc)
 
-    tab_anual, tab_mensual = st.tabs(["📊 Resumen Anual", "📅 Gestión Mensual"])
+    tab_anual, tab_mensual, tab_fondos = st.tabs(["📊 Resumen Anual", "📅 Gestión Mensual", "🏦 Estado Fondos / Huchas"])
     with tab_anual:
         render_personal_annual_view(
             year_selected=year_selected,
@@ -152,6 +154,8 @@ if modulo_personal == "📊 Presupuesto y Meses":
             deseos_name=deseos_name,
             ahorro_name=ahorro_name,
         )
+    with tab_fondos:
+        render_personal_funds_view()
 
 elif modulo_personal == "🧠 Inversión y Mercado (IA)":
     tabs_list = [

@@ -82,6 +82,11 @@ def render_personal_annual_view(year_selected: int, categorias: List[Dict[str, A
         desv_nec = ann_metrics["desv_nec"]
         desv_des = ann_metrics["desv_des"]
         desv_aho = ann_metrics["desv_aho"]
+        sin_asignar_anual = ann_metrics.get("sin_asignar_anual", ahorro_acumulado_total)
+        pct_sin_real = ann_metrics.get(
+            "pct_sin_asignar_real",
+            (sin_asignar_anual / ingresos_anual_real * 100.0) if ingresos_anual_real > 0 else 0.0,
+        )
 
         # 1. TARJETAS KPI SUPERIORES ANUALES (5 Tarjetas en distribución 3 + 2)
         safety_status_anual = api_client.get_safety_status()
@@ -175,24 +180,52 @@ def render_personal_annual_view(year_selected: int, categorias: List[Dict[str, A
                     <td style="padding: 6px; text-align: right;">{pct_aho_real:.2f}%</td>
                     <td style="padding: 6px; text-align: right; color: {'#4caf50' if desv_aho >= 0 else '#ef5350'};">{desv_aho:+.2f}%</td>
                 </tr>
+                <tr style="border-bottom: 1px solid rgba(128,128,128,0.2);">
+                    <td style="padding: 6px;">Sin Asignar</td>
+                    <td style="padding: 6px; text-align: right;">{sin_asignar_anual:,.2f} €</td>
+                    <td style="padding: 6px; text-align: right;">0,00%</td>
+                    <td style="padding: 6px; text-align: right;">{pct_sin_real:.2f}%</td>
+                    <td style="padding: 6px; text-align: right; color: #94a3b8;">{pct_sin_real:+.2f}%</td>
+                </tr>
             </tbody>
             </table>"""
             st.markdown(flujo_html, unsafe_allow_html=True)
         
         with c_donut:
             st.markdown("<p style='text-align: center; font-weight: bold; font-size: 13px; margin: 0;'>Porcentaje Real a cada bloque</p>", unsafe_allow_html=True)
+            total_donut = nec_anual_real + des_anual_real + aho_anual_real
             donut_df = pd.DataFrame([
-                {"Bloque": "Necesidades (50%)", "Valor": nec_anual_real},
-                {"Bloque": "Deseos (30%)", "Valor": des_anual_real},
-                {"Bloque": "Ahorro (20%)", "Valor": aho_anual_real},
+                {
+                    "Bloque": "Necesidades (50%)",
+                    "Cantidad": nec_anual_real,
+                    "Porcentaje_Grafico": (nec_anual_real / total_donut * 100.0) if total_donut > 0 else 0.0,
+                    "Porcentaje_Ingresos": pct_nec_real,
+                },
+                {
+                    "Bloque": "Deseos (30%)",
+                    "Cantidad": des_anual_real,
+                    "Porcentaje_Grafico": (des_anual_real / total_donut * 100.0) if total_donut > 0 else 0.0,
+                    "Porcentaje_Ingresos": pct_des_real,
+                },
+                {
+                    "Bloque": "Ahorro (20%)",
+                    "Cantidad": aho_anual_real,
+                    "Porcentaje_Grafico": (aho_anual_real / total_donut * 100.0) if total_donut > 0 else 0.0,
+                    "Porcentaje_Ingresos": pct_aho_real,
+                },
             ])
             donut_chart = alt.Chart(donut_df).mark_arc(innerRadius=40).encode(
-                theta=alt.Theta(field="Valor", type="quantitative"),
+                theta=alt.Theta(field="Cantidad", type="quantitative"),
                 color=alt.Color(field="Bloque", type="nominal", scale=alt.Scale(
                     domain=['Necesidades (50%)', 'Deseos (30%)', 'Ahorro (20%)'],
                     range=['#1565c0', '#ef6c00', '#2e7d32']
                 )),
-                tooltip=['Bloque', alt.Tooltip('Valor:Q', format=',.2f')]
+                tooltip=[
+                    'Bloque',
+                    alt.Tooltip('Cantidad:Q', format=',.2f', title='Cantidad (€)'),
+                    alt.Tooltip('Porcentaje_Grafico:Q', format='.2f', title='Porcentaje gráfico (%)'),
+                    alt.Tooltip('Porcentaje_Ingresos:Q', format='.2f', title='% Real s/ Ingresos'),
+                ],
             ).properties(height=200)
             st.altair_chart(donut_chart, width="stretch")
         
@@ -201,19 +234,19 @@ def render_personal_annual_view(year_selected: int, categorias: List[Dict[str, A
             mensual_list = []
             for m in range(1, 13):
                 m_nombre = MESES_NOMBRES[m-1][:3]
-                mensual_list.append({"Mes": m_nombre, "Bloque": "Necesidades", "Monto": anual_data[m][necesidades_name]["real"], "Orden": m})
-                mensual_list.append({"Mes": m_nombre, "Bloque": "Deseos", "Monto": anual_data[m][deseos_name]["real"], "Orden": m})
-                mensual_list.append({"Mes": m_nombre, "Bloque": "Ahorro", "Monto": anual_data[m][ahorro_name]["real"], "Orden": m})
+                mensual_list.append({"Mes": m_nombre, "Bloque": "Necesidades", "Cantidad": anual_data[m][necesidades_name]["real"], "Orden": m})
+                mensual_list.append({"Mes": m_nombre, "Bloque": "Deseos", "Cantidad": anual_data[m][deseos_name]["real"], "Orden": m})
+                mensual_list.append({"Mes": m_nombre, "Bloque": "Ahorro", "Cantidad": anual_data[m][ahorro_name]["real"], "Orden": m})
         
             bar_df = pd.DataFrame(mensual_list)
             bar_chart = alt.Chart(bar_df).mark_bar().encode(
                 x=alt.X('Mes:N', sort=alt.SortField("Orden"), title=None),
-                y=alt.Y('Monto:Q', title="Euros (€)"),
+                y=alt.Y('Cantidad:Q', title="Euros (€)"),
                 color=alt.Color('Bloque:N', scale=alt.Scale(
                     domain=['Necesidades', 'Deseos', 'Ahorro'],
                     range=['#1565c0', '#ef6c00', '#ffca28']
                 )),
-                tooltip=['Mes', 'Bloque', alt.Tooltip('Monto:Q', format=',.2f')]
+                tooltip=['Mes', 'Bloque', alt.Tooltip('Cantidad:Q', format=',.2f', title='Cantidad (€)')]
             ).properties(height=200)
             st.altair_chart(bar_chart, width="stretch")
 

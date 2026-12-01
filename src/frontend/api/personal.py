@@ -372,6 +372,144 @@ def delete_monthly_target_adjustment(adjustment_id: int) -> bool:
     return False
 
 
+# ==============================================================================
+# FONDOS Y HUCHAS PERSONALES (SPEC 018)
+# ==============================================================================
+
+
+def _post_personal_funds_action(
+    path: str,
+    payload: Dict[str, Any],
+    log_context: str,
+) -> Optional[Dict[str, Any]]:
+    """Ejecuta una acción POST sobre /personal-funds/ propagando detalles HTTP 400."""
+    response = http.request(
+        "POST",
+        path,
+        json=payload,
+        raw_response=True,
+        default=None,
+        log_context=log_context,
+    )
+    if response is None:
+        return None
+    if getattr(response, "status_code", None) == 200:
+        http.clear_cache_hook("clear_annual_cache")
+        return response.json()
+    if getattr(response, "status_code", None) == 400:
+        detail = http.safe_error_detail(response, "Operación rechazada por validación.")
+        return {"success": False, "detail": detail}
+    return None
+
+
+def get_personal_funds() -> Optional[Dict[str, Any]]:
+    """Obtiene el resumen acumulado de fondos y huchas personales."""
+    return http.request(
+        "GET",
+        "/personal-funds/",
+        default=None,
+        log_context="get_personal_funds",
+    )
+
+
+def withdraw_personal_fund(
+    subcategory_id: int,
+    amount: float,
+    movement_date: Optional[Any] = None,
+    description: str = "",
+) -> Optional[Dict[str, Any]]:
+    """Registra una retirada parcial de un fondo/hucha personal."""
+    payload: Dict[str, Any] = {
+        "amount": float(amount or 0.0),
+        "description": description,
+    }
+    if movement_date is not None:
+        payload["movement_date"] = (
+            movement_date.isoformat() if hasattr(movement_date, "isoformat") else str(movement_date)
+        )
+    return _post_personal_funds_action(
+        f"/personal-funds/{subcategory_id}/withdraw",
+        payload,
+        f"withdraw_personal_fund({subcategory_id})",
+    )
+
+
+def reset_personal_fund(
+    subcategory_id: int,
+    movement_date: Optional[Any] = None,
+    description: str = "",
+) -> Optional[Dict[str, Any]]:
+    """Pone a 0,00 € un fondo/hucha personal."""
+    payload: Dict[str, Any] = {"description": description}
+    if movement_date is not None:
+        payload["movement_date"] = (
+            movement_date.isoformat() if hasattr(movement_date, "isoformat") else str(movement_date)
+        )
+    return _post_personal_funds_action(
+        f"/personal-funds/{subcategory_id}/reset",
+        payload,
+        f"reset_personal_fund({subcategory_id})",
+    )
+
+
+def transfer_personal_funds(
+    from_subcategory_id: int,
+    to_subcategory_id: int,
+    amount: float,
+    movement_date: Optional[Any] = None,
+    description: str = "",
+) -> Optional[Dict[str, Any]]:
+    """Traspasa saldo atómicamente entre dos fondos/huchas personales."""
+    payload: Dict[str, Any] = {
+        "from_subcategory_id": from_subcategory_id,
+        "to_subcategory_id": to_subcategory_id,
+        "amount": float(amount or 0.0),
+        "description": description,
+    }
+    if movement_date is not None:
+        payload["movement_date"] = (
+            movement_date.isoformat() if hasattr(movement_date, "isoformat") else str(movement_date)
+        )
+    return _post_personal_funds_action(
+        "/personal-funds/transfer",
+        payload,
+        "transfer_personal_funds",
+    )
+
+
+def update_personal_fund_config(
+    subcategory_id: int,
+    target_amount: Optional[float],
+) -> Optional[Dict[str, Any]]:
+    """Actualiza la meta objetivo (€) de un fondo/hucha personal."""
+    return http.request(
+        "PUT",
+        f"/personal-funds/{subcategory_id}/config",
+        json={"target_amount": target_amount},
+        default=None,
+        log_context=f"update_personal_fund_config({subcategory_id})",
+    )
+
+
+def delete_personal_fund_movement(movement_id: int) -> Tuple[bool, str]:
+    """Deshace un movimiento de fondo/hucha personal."""
+    response = http.request(
+        "DELETE",
+        f"/personal-funds/movements/{movement_id}",
+        raw_response=True,
+        default=None,
+        log_context=f"delete_personal_fund_movement({movement_id})",
+    )
+    if response is None:
+        return False, "No se pudo conectar con el servidor."
+    status_code = getattr(response, "status_code", 0)
+    if status_code == 200:
+        http.clear_cache_hook("clear_annual_cache")
+        return True, "Movimiento anulado correctamente."
+    detail = http.safe_error_detail(response, "No se pudo anular el movimiento.")
+    return False, detail
+
+
 def compensate_guideline_deficit(
     month_key: str,
     action_type: str,

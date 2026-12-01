@@ -137,10 +137,12 @@ def calculate_annual_metrics(
 
     gastos_anual_real = nec_anual_real + des_anual_real + aho_anual_real
     ahorro_acumulado_total = ingresos_anual_real - gastos_anual_real
+    sin_asignar_anual = round(ahorro_acumulado_total, 2)
 
     pct_nec_real = (nec_anual_real / ingresos_anual_real * 100.0) if ingresos_anual_real > 0.0 else 0.0
     pct_des_real = (des_anual_real / ingresos_anual_real * 100.0) if ingresos_anual_real > 0.0 else 0.0
     pct_aho_real = (aho_anual_real / ingresos_anual_real * 100.0) if ingresos_anual_real > 0.0 else 0.0
+    pct_sin_asignar_real = (sin_asignar_anual / ingresos_anual_real * 100.0) if ingresos_anual_real > 0.0 else 0.0
 
     return {
         "ingresos_anual_real": ingresos_anual_real,
@@ -149,9 +151,11 @@ def calculate_annual_metrics(
         "aho_anual_real": aho_anual_real,
         "gastos_anual_real": gastos_anual_real,
         "ahorro_acumulado_total": ahorro_acumulado_total,
+        "sin_asignar_anual": sin_asignar_anual,
         "pct_nec_real": pct_nec_real,
         "pct_des_real": pct_des_real,
         "pct_aho_real": pct_aho_real,
+        "pct_sin_asignar_real": pct_sin_asignar_real,
         "desv_nec": pct_nec_real - 50.0,
         "desv_des": pct_des_real - 30.0,
         "desv_aho": pct_aho_real - 20.0,

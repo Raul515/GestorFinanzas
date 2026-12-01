@@ -31,7 +31,8 @@ El proyecto se rige por la metodología **Desarrollo Guiado por Especificaciones
 - **Regla 50/30/20 Dinámica**: Clasificación matemática en *Necesidades Básicas* (50%), *Deseos* (30%) y *Ahorro e Inversión* (20%).
 - **Sector Neutro "Sin Asignar"**: Computa el excedente de ingresos reales no comprometidos en el mes, disponible para asignación estratégica o ahorro.
 - **Resumen Anual y Mensual**: Cuadros de flujo, desvíos porcentuales, evolución del ahorro y gráficos comparativos interactivos con Altair.
-- **Presupuesto Base**: Plantilla maestra editable para replicar presupuestos mensuales.
+- **Presupuesto Base**: Plantilla maestra editable que se materializa únicamente el Día 1 real de cada mes sin sobrescribir presupuestos personalizados (incluidos `0,00 €`) ni alterar meses pasados o futuros.
+- **Estado de Fondos y Huchas Personales (Spec 018)**: Pestaña dedicada (`🏦 Estado Fondos / Huchas`) con saldo acumulado global de fondos de Ahorro (excepto Cuenta Conjunta) y huchas de Deseos, retiradas parciales, puesta a `0,00 €`, traspasos atómicos, metas objetivo, sincronización híbrida con `EmergencyFund` y bloqueos anti-negativos (`HTTP 400`).
 
 ### 2. 🛡️ Salvaguarda de Seguridad (Safety Guard)
 - **Fondo de Emergencia Dinámico**: Modelo SQLite `EmergencyFund` con cálculo automático de meta (`monthly_needs * 3`). Si los gastos esenciales crecen, la meta se ajusta automáticamente.
@@ -194,6 +195,7 @@ GestorFinanzas/
 │   ├── 008-pautas-gestion-determinista/
 │   ├── 010-finanzas-compartidas-cuenta-conjunta/
 │   └── 016-micro-app-movil-quick-capture/
+│   └── 018-estado-fondos-huchas/
 ├── src/
 │   ├── backend/               # Servidor FastAPI y arquitectura cognitiva
 │   │   ├── agents/            # Motor Cognitivo: Especializaciones de BaseAgent
