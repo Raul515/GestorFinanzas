@@ -189,6 +189,22 @@ def test_check_remote_updates_rate_limit_403(mock_project_env: Path):
         assert "minutos" in err_msg
 
 
+def test_check_remote_updates_rate_limit_429(mock_project_env: Path):
+    """Verifica manejo amigable ante HTTP 429 (exceso de peticiones / límite secundario de GitHub)."""
+    mock_response = MagicMock()
+    mock_response.status_code = 429
+    mock_response.headers = {"Retry-After": "180"}
+
+    with patch("requests.get", return_value=mock_response):
+        res = check_remote_updates(project_root=mock_project_env, branch="main")
+        assert res.update_available is False
+        assert res.rate_limit_remaining == 0
+        assert res.error is not None
+        assert "Límite de peticiones a GitHub alcanzado por exceso de solicitudes (HTTP 429)" in res.error
+        assert "3 minutos" in res.error
+        assert "GITHUB_TOKEN" in res.error
+
+
 def test_check_remote_updates_404_and_network_error(mock_project_env: Path):
     """Verifica respuestas ante rama/repo no encontrado (404) y excepciones de red."""
     mock_404 = MagicMock()

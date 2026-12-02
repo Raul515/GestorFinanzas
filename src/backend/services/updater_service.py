@@ -270,15 +270,18 @@ def check_remote_updates(
             _cache["timestamp"] = now
             return result
 
-        if resp.status_code == 403:
+        if resp.status_code in (403, 429):
+            retry_after_str = resp.headers.get("Retry-After")
             reset_ts_str = resp.headers.get("X-RateLimit-Reset")
             min_wait = 15
-            if reset_ts_str and reset_ts_str.isdigit():
+            if retry_after_str and retry_after_str.isdigit():
+                min_wait = max(1, (int(retry_after_str) + 59) // 60)
+            elif reset_ts_str and reset_ts_str.isdigit():
                 diff_sec = max(0, int(reset_ts_str) - int(now))
                 min_wait = max(1, diff_sec // 60)
             err_msg = (
-                f"Límite de peticiones a GitHub alcanzado (HTTP 403). Podrás consultar de nuevo "
-                f"en aproximadamente {min_wait} minutos o configurar GITHUB_TOKEN en tu archivo .env."
+                f"Límite de peticiones a GitHub alcanzado por exceso de solicitudes (HTTP {resp.status_code}). "
+                f"Espera aproximadamente {min_wait} minutos o añade GITHUB_TOKEN en tu archivo .env."
             )
             logger.warning("GitHub API Rate limit alcanzado: %s", err_msg)
             return UpdateCheckResponse(
