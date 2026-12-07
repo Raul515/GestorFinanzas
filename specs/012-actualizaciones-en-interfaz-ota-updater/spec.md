@@ -104,11 +104,11 @@ El objetivo de esta especificación es implementar un sistema de **Actualizació
   - EL SISTEMA DEBE incluir obligatoriamente la cabecera `User-Agent: GestorFinanzas-OTA-Updater/1.0` en todas las peticiones a GitHub API.
   - EL SISTEMA DEBE mantener una caché en memoria de 15 minutos para evitar agotar la cuota de GitHub API (60 peticiones/hora para clientes anónimos).
   - Si la petición en la UI se realiza con menos de 60 segundos desde la última consulta forzada (debounce), se devolverá el resultado en caché.
-  - Al consultar GitHub, se invocará: `GET https://api.github.com/repos/{repo_owner}/{repo_name}/commits/{branch}`
+  - Al consultar GitHub, se invocará: `GET https://api.github.com/repos/{repo_owner}/{repo_name}/branches/{branch}` (evitando las restricciones anónimas aplicadas por GitHub sobre `/commits/{branch}` y obteniendo el mismo `sha`, título y fecha dentro de `commit`).
     - Parámetros por defecto: `repo_owner="Raul515"`, `repo_name="GestorFinanzas"`, `branch="main"`.
     - Sobrescribibles vía `.env`: `GITHUB_REPO_OWNER`, `GITHUB_REPO_NAME`, `UPDATE_BRANCH`.
   - Si existe `GITHUB_TOKEN` en `.env`, se enviará en la cabecera `Authorization: Bearer <token>` (ampliando el límite a 5.000 peticiones/hora).
-  - Si GitHub responde con error 403 (Rate Limit), el sistema debe capturarlo amigablemente e informar al usuario de los minutos restantes para reintentar.
+  - Si GitHub responde con error 403 o 429 (Rate Limit), el sistema debe capturarlo amigablemente e informar al usuario de los minutos restantes para reintentar o de la opción de configurar `GITHUB_TOKEN`.
 
 ### RF-4: Descarga en Staging, Normalización de Tarball de GitHub y Anti-Tar-Slip
 - **Criterio EARS (Ubiquitous)**: AL DESCARGAR el paquete de actualización:

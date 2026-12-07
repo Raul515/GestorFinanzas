@@ -17,6 +17,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
+from urllib.parse import quote
 
 import requests
 import sqlalchemy as sa
@@ -189,6 +190,23 @@ def save_current_version(
     logger.info("Versión guardada con éxito en %s: commit %s", v_file, commit_hash[:7])
 
 
+def _extract_remote_commit_info(data: Dict[str, Any]) -> Tuple[str, str, Optional[str]]:
+    """Extrae (sha, titulo_commit, fecha_committer) compatible con /branches/{branch} y /commits/{branch}."""
+    top_commit = data.get("commit")
+    if isinstance(top_commit, dict) and "sha" in top_commit:
+        commit_node = top_commit
+    else:
+        commit_node = data
+
+    remote_sha = str(commit_node.get("sha", "") or "")
+    inner_commit = commit_node.get("commit")
+    commit_data = inner_commit if isinstance(inner_commit, dict) else {}
+    remote_msg = str(commit_data.get("message", "") or "").split("\n")[0]
+    committer = commit_data.get("committer")
+    committer_date = committer.get("date") if isinstance(committer, dict) else None
+    return remote_sha, remote_msg, committer_date
+
+
 def check_remote_updates(
     force: bool = False,
     project_root: Optional[Path] = None,
@@ -222,7 +240,8 @@ def check_remote_updates(
         if force and elapsed < DEBOUNCE_SECONDS:
             return cached_resp.model_copy(update={"cached": True})
 
-    url = f"https://api.github.com/repos/{owner}/{repo}/commits/{target_branch}"
+    encoded_branch = quote(target_branch, safe="/")
+    url = f"https://api.github.com/repos/{owner}/{repo}/branches/{encoded_branch}"
     headers = {
         "User-Agent": "GestorFinanzas-OTA-Updater/1.0",
         "Accept": "application/vnd.github.v3+json",
@@ -240,10 +259,7 @@ def check_remote_updates(
 
         if resp.status_code == 200:
             data = resp.json()
-            remote_sha = data.get("sha", "")
-            commit_data = data.get("commit", {})
-            remote_msg = commit_data.get("message", "").split("\n")[0]
-            committer_date = commit_data.get("committer", {}).get("date")
+            remote_sha, remote_msg, committer_date = _extract_remote_commit_info(data)
 
             update_avail = False
             if current_ver.current_commit == "initial":

@@ -19,6 +19,7 @@ import requests
 from backend.domain.schemas.backup import BackupMetadata
 from backend.domain.schemas.updater import UpdateApplyResponse
 from backend.services.updater_service import (
+    _extract_remote_commit_info,
     _is_safe_tar_member,
     apply_update,
     calculate_file_sha256,
@@ -136,15 +137,18 @@ def test_is_path_protected():
 
 
 def test_check_remote_updates_success_and_cache(mock_project_env: Path):
-    """Verifica consulta exitosa a GitHub, detección de cambios y uso de caché en memoria."""
+    """Verifica consulta exitosa a GitHub (/branches/{branch}), detección de cambios y caché."""
     mock_response = MagicMock()
     mock_response.status_code = 200
     mock_response.headers = {"X-RateLimit-Remaining": "58"}
     mock_response.json.return_value = {
-        "sha": "9876543210abcdef",
+        "name": "main",
         "commit": {
-            "message": "feat(core): optimización de rendimiento\nDetalles adicionales",
-            "committer": {"date": "2026-11-03T10:00:00Z"},
+            "sha": "9876543210abcdef",
+            "commit": {
+                "message": "feat(core): optimización de rendimiento\nDetalles adicionales",
+                "committer": {"date": "2026-11-03T10:00:00Z"},
+            },
         },
     }
 
@@ -154,9 +158,11 @@ def test_check_remote_updates_success_and_cache(mock_project_env: Path):
         assert res1.update_available is True
         assert res1.remote_commit == "9876543210abcdef"
         assert res1.remote_commit_message == "feat(core): optimización de rendimiento"
+        assert res1.remote_commit_date == "2026-11-03T10:00:00Z"
         assert res1.rate_limit_remaining == 58
         assert res1.cached is False
         assert mock_get.call_count == 1
+        assert mock_get.call_args[0][0].endswith("/branches/main")
 
         # Verificar cabeceras enviadas
         call_headers = mock_get.call_args[1]["headers"]
@@ -203,6 +209,39 @@ def test_check_remote_updates_rate_limit_429(mock_project_env: Path):
         assert "Límite de peticiones a GitHub alcanzado por exceso de solicitudes (HTTP 429)" in res.error
         assert "3 minutos" in res.error
         assert "GITHUB_TOKEN" in res.error
+
+
+def test_extract_remote_commit_info_branch_and_commit_shapes():
+    """Verifica extracción uniforme de metadata tanto de /branches/{branch} como de /commits/{branch}."""
+    branch_payload = {
+        "name": "develop",
+        "commit": {
+            "sha": "branchsha123",
+            "commit": {
+                "message": "feat(ui): ajuste visual\n\nCuerpo largo",
+                "committer": {"date": "2026-12-07T18:00:00Z"},
+            },
+        },
+    }
+    assert _extract_remote_commit_info(branch_payload) == (
+        "branchsha123",
+        "feat(ui): ajuste visual",
+        "2026-12-07T18:00:00Z",
+    )
+
+    commit_payload = {
+        "sha": "commitsha456",
+        "commit": {
+            "message": "fix(api): correccion\nDetalle",
+            "committer": {"date": "2026-12-06T12:00:00Z"},
+        },
+    }
+    assert _extract_remote_commit_info(commit_payload) == (
+        "commitsha456",
+        "fix(api): correccion",
+        "2026-12-06T12:00:00Z",
+    )
+    assert _extract_remote_commit_info({}) == ("", "", None)
 
 
 def test_check_remote_updates_404_and_network_error(mock_project_env: Path):
