@@ -1,10 +1,17 @@
 import { Capacitor } from "@capacitor/core";
 import { Directory, Encoding, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
-import { MobileTransaction } from "../types";
+import { MobileTransaction, QueuedFundMovement } from "../types";
 
-export const exportTransactionsToJsonFile = async (transactions: MobileTransaction[]): Promise<void> => {
+export const exportTransactionsToJsonFile = async (
+  transactions: MobileTransaction[],
+  queuedFundMovements: QueuedFundMovement[] = []
+): Promise<void> => {
   const pending = transactions.filter((t) => t.status === "PENDING_SYNC");
+  const pendingFunds = [...queuedFundMovements]
+    .filter((m) => m.status === "PENDING_SYNC")
+    .sort((a, b) => (a.created_at_utc || "").localeCompare(b.created_at_utc || ""));
+
   const payload = {
     device_id: Capacitor.isNativePlatform() ? "mobile-apk" : "mobile-pwa",
     exported_at_utc: new Date().toISOString(),
@@ -19,7 +26,19 @@ export const exportTransactionsToJsonFile = async (transactions: MobileTransacti
       subcategory_name: t.subcategory_name,
       created_at_utc: t.created_at_utc,
     })),
+    fund_movements: pendingFunds.map((m) => ({
+      event_id: m.event_id,
+      action_type: m.action_type,
+      subcategory_id: m.subcategory_id,
+      to_subcategory_id: m.to_subcategory_id ?? null,
+      amount: m.amount ?? null,
+      movement_date: m.movement_date,
+      description: m.description || "",
+      target_amount: m.target_amount ?? null,
+      created_at_utc: m.created_at_utc,
+    })),
   };
+  const totalItems = pending.length + pendingFunds.length;
 
   const jsonStr = JSON.stringify(payload, null, 2);
   const filename = `evt_mob_${Date.now()}.json`;
@@ -34,7 +53,7 @@ export const exportTransactionsToJsonFile = async (transactions: MobileTransacti
       });
       await Share.share({
         title: "Exportación Gestor Finanzas",
-        text: `Lote de ${pending.length} movimientos pendientes exportados.`,
+        text: `Lote de ${totalItems} movimientos pendientes exportados.`,
         url: savedFile.uri,
         files: [savedFile.uri],
         dialogTitle: "Guardar o compartir JSON",
@@ -55,7 +74,7 @@ export const exportTransactionsToJsonFile = async (transactions: MobileTransacti
         await navigator.share({
           files: [file],
           title: "Exportación Gestor Finanzas",
-          text: `Lote de ${pending.length} gastos pendientes exportados.`,
+          text: `Lote de ${totalItems} movimientos pendientes exportados.`,
         });
         return;
       }

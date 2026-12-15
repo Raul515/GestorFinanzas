@@ -10,6 +10,9 @@ export const STORAGE_KEYS = {
   MONTHLY_SUMMARIES_MAP: "gestor_mobile_monthly_summaries_map",
   HISTORY_CACHE: "gestor_mobile_history_cache",
   QUICK_PRESETS: "gestor_mobile_quick_presets",
+  PERSONAL_FUNDS_CACHE: "gestor_mobile_personal_funds_cache",
+  FUND_MOVEMENTS_QUEUE: "gestor_mobile_fund_movements_queue",
+  PENDING_FUND_DELETES: "gestor_mobile_pending_fund_deletes",
 } as const;
 
 export const getStoredPairingToken = (): string | null => {

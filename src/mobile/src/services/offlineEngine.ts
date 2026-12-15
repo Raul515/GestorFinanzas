@@ -1,4 +1,12 @@
-import { EmergencyFundSummary, MobileMonthlySummary, MobileTransaction, SubcategoryItem } from "../types";
+import {
+  EmergencyFundSummary,
+  MobileMonthlySummary,
+  MobileTransaction,
+  PersonalFundItem,
+  PersonalFundsOverviewData,
+  QueuedFundMovement,
+  SubcategoryItem,
+} from "../types";
 import { classifyBudgetBlock, isIncomeSubcategory } from "../utils/categories";
 import { getLocalMonthString } from "../utils/formatters";
 
@@ -180,5 +188,85 @@ export const overlayPendingTransactionsOnSummary = (
       ...s,
       spent: round2(s.spent + (extraSubcat[s.subcategory_id] || 0)),
     })),
+  };
+};
+
+/**
+ * Proyecta optimísticamente sobre la última caché de fondos las transacciones
+ * y los movimientos de huchas aún pendientes de sincronizar (orden FIFO).
+ */
+export const projectOfflinePersonalFundsOverview = (
+  cachedOverview: PersonalFundsOverviewData | null,
+  pendingTransactions: MobileTransaction[],
+  queuedFundMovements: QueuedFundMovement[]
+): PersonalFundsOverviewData => {
+  const baseFunds: PersonalFundItem[] = (cachedOverview?.funds || []).map((f) => ({ ...f }));
+  const byId = new Map<number, PersonalFundItem>();
+  baseFunds.forEach((f) => byId.set(f.subcategory_id, f));
+
+  // 1. Transacciones locales PENDING_SYNC en subcategorías de huchas
+  (pendingTransactions || [])
+    .filter((t) => t.status === "PENDING_SYNC" && t.type !== "INCOME")
+    .forEach((t) => {
+      const target = byId.get(t.subcategory_id);
+      const amt = round2(Number(t.amount) || 0);
+      if (target && amt > 0) {
+        target.tx_contributed = round2(target.tx_contributed + amt);
+        target.available_balance = round2(target.available_balance + amt);
+      }
+    });
+
+  // 2. Cola FIFO de movimientos de huchas PENDING_SYNC
+  let extraWithdrawn = 0;
+  const pendingFifo = [...(queuedFundMovements || [])]
+    .filter((m) => m.status === "PENDING_SYNC")
+    .sort((a, b) => (a.created_at_utc || "").localeCompare(b.created_at_utc || ""));
+
+  pendingFifo.forEach((mov) => {
+    const src = byId.get(mov.subcategory_id);
+    const amt = round2(Number(mov.amount) || 0);
+
+    if (mov.action_type === "WITHDRAWAL" && src && amt > 0) {
+      src.withdrawn_total = round2(src.withdrawn_total + amt);
+      src.available_balance = round2(Math.max(0, src.available_balance - amt));
+      extraWithdrawn = round2(extraWithdrawn + amt);
+    } else if (mov.action_type === "TRANSFER" && src && mov.to_subcategory_id && amt > 0) {
+      const dst = byId.get(mov.to_subcategory_id);
+      src.transfers_out = round2(src.transfers_out + amt);
+      src.available_balance = round2(Math.max(0, src.available_balance - amt));
+      if (dst) {
+        dst.transfers_in = round2(dst.transfers_in + amt);
+        dst.available_balance = round2(dst.available_balance + amt);
+      }
+    } else if (mov.action_type === "CONFIG" && src) {
+      const nextTarget = mov.target_amount && mov.target_amount > 0 ? round2(mov.target_amount) : null;
+      src.target_amount = nextTarget;
+    }
+  });
+
+  // 3. Recalcular porcentajes y totales globales
+  let totalSavings = 0;
+  let totalWants = 0;
+  baseFunds.forEach((f) => {
+    if (f.target_amount && f.target_amount > 0) {
+      f.progress_percentage = Math.min(100, Math.round((f.available_balance / f.target_amount) * 1000) / 10);
+    } else {
+      f.progress_percentage = null;
+    }
+    if (f.category_block === "SAVINGS") {
+      totalSavings = round2(totalSavings + f.available_balance);
+    } else {
+      totalWants = round2(totalWants + f.available_balance);
+    }
+  });
+
+  return {
+    total_available: round2(totalSavings + totalWants),
+    total_savings_funds: totalSavings,
+    total_wants_reserves: totalWants,
+    total_withdrawn: round2((cachedOverview?.total_withdrawn || 0) + extraWithdrawn),
+    funds: baseFunds,
+    movements: cachedOverview?.movements || [],
+    emergency_fund_status: cachedOverview?.emergency_fund_status || null,
   };
 };

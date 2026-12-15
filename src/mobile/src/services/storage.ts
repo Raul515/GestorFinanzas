@@ -8,6 +8,7 @@ export * from "./storage/config";
 export * from "./storage/transactions";
 export * from "./storage/cache";
 export * from "./storage/presets";
+export * from "./storage/funds";
 export * from "./exporter";
 
 import { MobileMonthlySummary, MobileTransaction, SubcategoryItem } from "../types";

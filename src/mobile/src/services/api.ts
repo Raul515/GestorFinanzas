@@ -2,8 +2,11 @@ import {
   CatalogData,
   HistoricalTransactionItem,
   MobileMonthlySummary,
+  MobilePersonalFundsSyncResponse,
   MobileTransaction,
   MobileVersionInfo,
+  PersonalFundsOverviewData,
+  QueuedFundMovement,
   SearchResponse,
   SubcategoryItem,
 } from "../types";
@@ -458,5 +461,101 @@ export const fetchReceiptBlobUrl = async (imageUrl: string): Promise<string | nu
   } catch (err) {
     console.warn("Error descargando comprobante autenticado:", err);
     return null;
+  }
+};
+
+export const fetchMobilePersonalFunds = async (): Promise<PersonalFundsOverviewData | null> => {
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/personal-funds`,
+      { headers: getCommonHeaders() },
+      8000
+    );
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (err) {
+    console.warn("Error de red en fetchMobilePersonalFunds:", err);
+    return null;
+  }
+};
+
+export interface SyncPersonalFundsResult {
+  response: MobilePersonalFundsSyncResponse | null;
+  isUnauthorized?: boolean;
+  isValidationError?: boolean;
+}
+
+export const syncMobileFundMovements = async (
+  movements: QueuedFundMovement[]
+): Promise<SyncPersonalFundsResult> => {
+  const ordered = [...movements].sort((a, b) =>
+    (a.created_at_utc || "").localeCompare(b.created_at_utc || "")
+  );
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/personal-funds/sync`,
+      {
+        method: "POST",
+        headers: {
+          ...getCommonHeaders(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          device_id: "mobile-app",
+          movements: ordered.map((m) => ({
+            event_id: m.event_id,
+            action_type: m.action_type,
+            subcategory_id: m.subcategory_id,
+            to_subcategory_id: m.to_subcategory_id ?? null,
+            amount: m.amount ?? null,
+            movement_date: m.movement_date,
+            description: m.description || "",
+            target_amount: m.target_amount ?? null,
+            created_at_utc: m.created_at_utc,
+          })),
+        }),
+      },
+      12000
+    );
+
+    if (res.ok) {
+      return { response: await res.json() };
+    }
+    if (isAuthError(res.status)) {
+      return { response: null, isUnauthorized: true };
+    }
+    if (res.status === 422 || res.status === 400) {
+      return { response: null, isValidationError: true };
+    }
+    return { response: null };
+  } catch (err) {
+    console.warn("Error de red en syncMobileFundMovements:", err);
+    return { response: null };
+  }
+};
+
+export const deleteMobileFundMovement = async (
+  idOrEventId: string | number
+): Promise<{ ok: boolean; errorMessage?: string }> => {
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/personal-funds/movements/${encodeURIComponent(String(idOrEventId))}`,
+      {
+        method: "DELETE",
+        headers: getCommonHeaders(),
+      },
+      6000
+    );
+    if (res.ok || res.status === 404) {
+      return { ok: true };
+    }
+    const errData = await res.json().catch(() => ({}));
+    return {
+      ok: false,
+      errorMessage: errData.detail || `Error HTTP ${res.status} al deshacer movimiento.`,
+    };
+  } catch (err) {
+    console.warn("Error de red en deleteMobileFundMovement:", err);
+    return { ok: false, errorMessage: "Sin conexión con el servidor." };
   }
 };

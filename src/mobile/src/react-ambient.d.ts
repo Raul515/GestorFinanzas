@@ -127,6 +127,10 @@ declare module "lucide-react" {
   export const Settings: any;
   export const Settings2: any;
   export const Server: any;
+  export const PiggyBank: any;
+  export const ArrowRightLeft: any;
+  export const Target: any;
+  export const AlertCircle: any;
 }
 
 declare namespace NodeJS {

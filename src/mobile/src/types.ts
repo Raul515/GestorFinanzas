@@ -29,7 +29,100 @@ export interface MobileTransaction {
   receipt_filename?: string | null;
 }
 
-export type ActiveTab = "capture" | "search" | "history" | "summary";
+export type ActiveTab = "capture" | "search" | "funds" | "history" | "summary";
+
+export type PersonalFundMovementType =
+  | "WITHDRAWAL"
+  | "RESET"
+  | "TRANSFER_OUT"
+  | "TRANSFER_IN";
+
+export type PersonalFundActionType = "WITHDRAWAL" | "TRANSFER" | "CONFIG";
+
+export interface PersonalFundItem {
+  subcategory_id: number;
+  subcategory_name: string;
+  category_id: number;
+  category_name: string;
+  category_block: string;
+  is_emergency_fund: boolean;
+  budget_contributed: number;
+  tx_contributed: number;
+  manual_adjustment: number;
+  transfers_in: number;
+  withdrawn_total: number;
+  transfers_out: number;
+  available_balance: number;
+  target_amount?: number | null;
+  progress_percentage?: number | null;
+}
+
+export interface PersonalFundMovementItem {
+  id: number;
+  subcategory_id: number;
+  subcategory_name: string;
+  category_block: string;
+  movement_type: PersonalFundMovementType;
+  amount: number;
+  movement_date: string;
+  description?: string | null;
+  transfer_group_id?: string | null;
+  mobile_event_id?: string | null;
+  created_at: string;
+}
+
+export interface PersonalFundsOverviewData {
+  total_available: number;
+  total_savings_funds: number;
+  total_wants_reserves: number;
+  total_withdrawn: number;
+  funds: PersonalFundItem[];
+  movements: PersonalFundMovementItem[];
+  emergency_fund_status?: {
+    current_amount?: number;
+    current_balance?: number;
+    target_amount: number;
+    coverage_months?: number;
+    months_covered?: number;
+    is_completed?: boolean;
+    is_funded?: boolean;
+    message?: string;
+  } | null;
+}
+
+export interface QueuedFundMovement {
+  event_id: string;
+  action_type: PersonalFundActionType;
+  subcategory_id: number;
+  subcategory_name: string;
+  to_subcategory_id?: number | null;
+  to_subcategory_name?: string | null;
+  amount?: number | null;
+  movement_date: string; // YYYY-MM-DD
+  description: string;
+  target_amount?: number | null;
+  created_at_utc: string;
+  status: "PENDING_SYNC" | "SYNCED" | "SYNC_ERROR";
+  error_message?: string;
+  server_movement_id?: number | null;
+}
+
+export interface MobileFundSyncItemResult {
+  event_id: string;
+  status: "SYNCED" | "DUPLICATE" | "ERROR";
+  movement_id?: number | null;
+  updated_balance?: number | null;
+  message: string;
+  emergency_fund_warning?: string | null;
+}
+
+export interface MobilePersonalFundsSyncResponse {
+  success: boolean;
+  processed_count: number;
+  duplicate_count: number;
+  error_count: number;
+  results: MobileFundSyncItemResult[];
+}
 
 export interface MobileCategorySummary {
   category_name: string;

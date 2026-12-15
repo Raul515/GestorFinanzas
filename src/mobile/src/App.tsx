@@ -3,6 +3,7 @@ import { Capacitor } from "@capacitor/core";
 import { Browser } from "@capacitor/browser";
 import { QuickCaptureView } from "./components/QuickCaptureView";
 import { SearchView } from "./components/SearchView";
+import { PersonalFundsView } from "./components/PersonalFundsView";
 import { HistoryView } from "./components/HistoryView";
 import { MonthlySummaryView } from "./components/MonthlySummaryView";
 import { NavigationBar } from "./components/NavigationBar";
@@ -12,6 +13,9 @@ import {
   HistoricalTransactionItem,
   MobileTransaction,
   MobileVersionInfo,
+  PersonalFundMovementItem,
+  PersonalFundsOverviewData,
+  QueuedFundMovement,
   SubcategoryItem,
 } from "./types";
 import {
@@ -39,10 +43,18 @@ import {
   clearStoredServerUrl,
   extractAndSaveServerUrlFromUrl,
   isIncomeSubcategory,
+  loadStoredPersonalFundsCache,
+  saveStoredPersonalFundsCache,
+  loadStoredFundMovementsQueue,
+  saveStoredFundMovementsQueue,
+  loadStoredPendingFundDeletes,
+  addPendingFundDelete,
+  removePendingFundDelete,
 } from "./services/storage";
 import {
   computeOfflineMonthlySummary,
   overlayPendingTransactionsOnSummary,
+  projectOfflinePersonalFundsOverview,
 } from "./services/offlineEngine";
 import { getLocalMonthString } from "./utils/formatters";
 import {
@@ -57,11 +69,14 @@ import {
   fetchMonthlySummary,
   searchMobileTransactions,
   fetchHistoryCache,
+  fetchMobilePersonalFunds,
+  syncMobileFundMovements,
+  deleteMobileFundMovement,
 } from "./services/api";
 import { Settings } from "lucide-react";
 
-const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.4.0";
-const CURRENT_APP_VERSION = { code: 14, name: APP_VERSION_NAME };
+const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.5.0";
+const CURRENT_APP_VERSION = { code: 15, name: APP_VERSION_NAME };
 
 export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("capture");
@@ -69,6 +84,12 @@ export function App() {
   const [transactions, setTransactions] = useState<MobileTransaction[]>(loadStoredTransactions);
   const [rawSummariesMap, setMonthlySummariesMap] = useState(loadStoredMonthlySummariesMap);
   const [historyCache, setHistoryCache] = useState<HistoricalTransactionItem[]>(loadStoredHistoryCache);
+  const [rawFundsOverview, setRawFundsOverview] = useState<PersonalFundsOverviewData | null>(
+    loadStoredPersonalFundsCache
+  );
+  const [fundMovementsQueue, setFundMovementsQueue] = useState<QueuedFundMovement[]>(
+    loadStoredFundMovementsQueue
+  );
   const [isServerOnline, setIsServerOnline] = useState(false);
   const [isPaired, setIsPaired] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -97,12 +118,17 @@ export function App() {
   }, [rawSummariesMap, transactions, catalog.personal_subcategories]);
 
   const monthlySummary = monthlySummariesMap[getLocalMonthString()] || null;
+  const projectedFundsOverview = useMemo(
+    () => projectOfflinePersonalFundsOverview(rawFundsOverview, transactions, fundMovementsQueue),
+    [rawFundsOverview, transactions, fundMovementsQueue]
+  );
 
   // Modal / Diálogo para configurar la URL del servidor y el token de emparejamiento
   const [showServerConfigModal, setShowServerConfigModal] = useState(false);
   const lastDataFetchRef = useRef<number>(0);
 
   const pendingCount = transactions.filter((t) => t.status === "PENDING_SYNC").length;
+  const pendingFundsCount = fundMovementsQueue.filter((m) => m.status === "PENDING_SYNC").length;
 
   // Extraer token y servidor de URL si vienen en la query string (?token=... o ?server=...)
   useEffect(() => {
@@ -147,6 +173,12 @@ export function App() {
       if (remoteSummary) {
         saveStoredMonthlySummary(remoteSummary);
         setMonthlySummariesMap(upsertStoredMonthlySummary(remoteSummary));
+      }
+
+      const remoteFunds = await fetchMobilePersonalFunds();
+      if (remoteFunds) {
+        setRawFundsOverview(remoteFunds);
+        saveStoredPersonalFundsCache(remoteFunds);
       }
 
       const remoteHistory = await fetchHistoryCache(12);
@@ -226,15 +258,25 @@ export function App() {
     }
   }, [isServerOnline, refreshHeavyData]);
 
-  // Función de sincronización con el backend
+  // Función de sincronización con el backend (orden estricto FIFO: borrados -> txs -> huchas)
   const handleTriggerSync = useCallback(async () => {
     const pending = transactions.filter((t) => t.status === "PENDING_SYNC");
     const pendingDeletes = loadStoredPendingDeletes();
-    if ((pending.length === 0 && pendingDeletes.length === 0) || isSyncing) return;
+    const pendingFunds = fundMovementsQueue.filter((m) => m.status === "PENDING_SYNC");
+    const pendingFundDeletes = loadStoredPendingFundDeletes();
+    if (
+      (pending.length === 0 &&
+        pendingDeletes.length === 0 &&
+        pendingFunds.length === 0 &&
+        pendingFundDeletes.length === 0) ||
+      isSyncing
+    ) {
+      return;
+    }
 
     setIsSyncing(true);
     try {
-      // 1. Procesar borrados pendientes de sincronizar
+      // 1. Procesar borrados pendientes de transacciones y huchas
       if (pendingDeletes.length > 0) {
         for (const delId of pendingDeletes) {
           try {
@@ -248,47 +290,104 @@ export function App() {
         }
       }
 
-      if (pending.length === 0) {
-        refreshHeavyData(true);
-        return;
+      if (pendingFundDeletes.length > 0) {
+        for (const delFundId of pendingFundDeletes) {
+          try {
+            const resDel = await deleteMobileFundMovement(delFundId);
+            if (resDel.ok) {
+              removePendingFundDelete(delFundId);
+            }
+          } catch {
+            // Reintento en el siguiente ciclo
+          }
+        }
       }
 
-      // 2. Ingestar transacciones nuevas en cola
-      const result = await syncTransactionsWithBackend(pending);
-      if (result && result.success) {
-        // Marcar todas las pendientes como sincronizadas
-        setTransactions((prev) => {
-          const updated = prev.map((t) =>
-            t.status === "PENDING_SYNC" ? { ...t, status: "SYNCED" as const } : t
-          );
-          saveStoredTransactions(updated);
-          return updated;
-        });
-        setIsServerOnline(true);
-        setIsPaired(true);
-        // Refrescar reactivamente tras la mutación exitosa
-        refreshHeavyData(true);
-      } else if (result && result.isUnauthorized) {
-        setIsPaired(false);
-        setShowServerConfigModal(true);
-      } else if (result && result.isValidationError) {
-        // Mitigación de Cola Envenenada (HTTP 422): evitar reintentos infinitos
-        setTransactions((prev) => {
-          const updated = prev.map((t) =>
-            t.status === "PENDING_SYNC" ? { ...t, status: "SYNC_ERROR" as const } : t
-          );
-          saveStoredTransactions(updated);
-          return updated;
-        });
-      } else {
-        setIsServerOnline(false);
+      // 2. Ingestar transacciones nuevas en cola (antes que las retiradas/traspasos de huchas)
+      if (pending.length > 0) {
+        const result = await syncTransactionsWithBackend(pending);
+        if (result && result.success) {
+          setTransactions((prev) => {
+            const updated = prev.map((t) =>
+              t.status === "PENDING_SYNC" ? { ...t, status: "SYNCED" as const } : t
+            );
+            saveStoredTransactions(updated);
+            return updated;
+          });
+          setIsServerOnline(true);
+          setIsPaired(true);
+        } else if (result && result.isUnauthorized) {
+          setIsPaired(false);
+          setShowServerConfigModal(true);
+          return;
+        } else if (result && result.isValidationError) {
+          // Mitigación de Cola Envenenada (HTTP 422): evitar reintentos infinitos
+          setTransactions((prev) => {
+            const updated = prev.map((t) =>
+              t.status === "PENDING_SYNC" ? { ...t, status: "SYNC_ERROR" as const } : t
+            );
+            saveStoredTransactions(updated);
+            return updated;
+          });
+        } else {
+          setIsServerOnline(false);
+          return;
+        }
       }
+
+      // 3. Procesar cola FIFO de movimientos de huchas
+      if (pendingFunds.length > 0) {
+        const fundSync = await syncMobileFundMovements(pendingFunds);
+        if (fundSync.response) {
+          const resMap = new Map(fundSync.response.results.map((r) => [r.event_id, r]));
+          setFundMovementsQueue((prev) => {
+            const next = prev
+              .map((item) => {
+                const outcome = resMap.get(item.event_id);
+                if (!outcome) return item;
+                if (outcome.status === "ERROR") {
+                  return {
+                    ...item,
+                    status: "SYNC_ERROR" as const,
+                    error_message: outcome.message,
+                  };
+                }
+                return null; // SYNCED / DUPLICATE -> pasa al historial SSOT del servidor
+              })
+              .filter((item): item is QueuedFundMovement => item !== null);
+            saveStoredFundMovementsQueue(next);
+            return next;
+          });
+          setIsServerOnline(true);
+          setIsPaired(true);
+        } else if (fundSync.isUnauthorized) {
+          setIsPaired(false);
+          setShowServerConfigModal(true);
+          return;
+        } else if (fundSync.isValidationError) {
+          setFundMovementsQueue((prev) => {
+            const next = prev.map((m) =>
+              m.status === "PENDING_SYNC"
+                ? { ...m, status: "SYNC_ERROR" as const, error_message: "Error de validación (HTTP 400/422)." }
+                : m
+            );
+            saveStoredFundMovementsQueue(next);
+            return next;
+          });
+        } else {
+          setIsServerOnline(false);
+          return;
+        }
+      }
+
+      // 4. Refrescar estado SSOT completo tras sincronizar
+      await refreshHeavyData(true);
     } catch {
       setIsServerOnline(false);
     } finally {
       setIsSyncing(false);
     }
-  }, [transactions, isSyncing, refreshHeavyData]);
+  }, [transactions, fundMovementsQueue, isSyncing, refreshHeavyData]);
 
   // Sondeo adaptativo cada 60s con pausa en segundo plano y reconexión inmediata al volver Wi-Fi
   useEffect(() => {
@@ -325,7 +424,7 @@ export function App() {
   // Refrescar datos pesados al cambiar de pestaña si están obsoletos
   useEffect(() => {
     if (
-      (activeTab === "summary" || activeTab === "history" || activeTab === "search") &&
+      (activeTab === "summary" || activeTab === "history" || activeTab === "search" || activeTab === "funds") &&
       isServerOnline &&
       isPaired
     ) {
@@ -335,10 +434,10 @@ export function App() {
 
   // Auto-sync al detectar servidor online si hay pendientes y estamos emparejados
   useEffect(() => {
-    if (isServerOnline && isPaired && pendingCount > 0 && !isSyncing) {
+    if (isServerOnline && isPaired && (pendingCount > 0 || pendingFundsCount > 0) && !isSyncing) {
       handleTriggerSync();
     }
-  }, [isServerOnline, isPaired, pendingCount, isSyncing, handleTriggerSync]);
+  }, [isServerOnline, isPaired, pendingCount, pendingFundsCount, isSyncing, handleTriggerSync]);
 
   const handleSaveExpense = (newTx: MobileTransaction) => {
     setTransactions((prev) => {
@@ -405,7 +504,65 @@ export function App() {
   };
 
   const handleExportJson = () => {
-    exportTransactionsToJsonFile(transactions);
+    exportTransactionsToJsonFile(transactions, fundMovementsQueue);
+  };
+
+  const handleQueueFundMovement = (
+    payload: Omit<QueuedFundMovement, "event_id" | "created_at_utc" | "status">
+  ) => {
+    const newId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `pf_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+
+    const queued: QueuedFundMovement = {
+      ...payload,
+      event_id: newId,
+      created_at_utc: new Date().toISOString(),
+      status: "PENDING_SYNC",
+    };
+
+    setFundMovementsQueue((prev) => {
+      const updated = [...prev, queued];
+      saveStoredFundMovementsQueue(updated);
+      return updated;
+    });
+
+    if (isServerOnline && isPaired) {
+      setTimeout(() => {
+        handleTriggerSync();
+      }, 250);
+    }
+  };
+
+  const handleDismissFundQueueItem = (eventId: string) => {
+    setFundMovementsQueue((prev) => {
+      const updated = prev.filter((m) => m.event_id !== eventId);
+      saveStoredFundMovementsQueue(updated);
+      return updated;
+    });
+  };
+
+  const handleDeleteServerFundMovement = async (mov: PersonalFundMovementItem) => {
+    if (isServerOnline && isPaired) {
+      const res = await deleteMobileFundMovement(mov.id);
+      if (res.ok) {
+        await refreshHeavyData(true);
+      } else if (res.errorMessage && typeof window !== "undefined") {
+        window.alert(res.errorMessage);
+      }
+      return;
+    }
+
+    addPendingFundDelete(mov.id);
+    if (rawFundsOverview) {
+      const updatedOverview: PersonalFundsOverviewData = {
+        ...rawFundsOverview,
+        movements: rawFundsOverview.movements.filter((m) => m.id !== mov.id),
+      };
+      setRawFundsOverview(updatedOverview);
+      saveStoredPersonalFundsCache(updatedOverview);
+    }
   };
 
   const handleSearchServer = useCallback(
@@ -560,6 +717,18 @@ export function App() {
             historyCache={historyCache}
             onSearchServer={handleSearchServer}
           />
+        ) : activeTab === "funds" ? (
+          <PersonalFundsView
+            overview={projectedFundsOverview}
+            queuedMovements={fundMovementsQueue}
+            isServerOnline={isServerOnline}
+            isSyncing={isSyncing}
+            onRefresh={() => refreshHeavyData(true)}
+            onTriggerSync={handleTriggerSync}
+            onQueueMovement={handleQueueFundMovement}
+            onDismissQueueItem={handleDismissFundQueueItem}
+            onDeleteServerMovement={handleDeleteServerFundMovement}
+          />
         ) : activeTab === "history" ? (
           <HistoryView
             transactions={transactions}
@@ -588,6 +757,7 @@ export function App() {
         activeTab={activeTab}
         onChangeTab={(tab) => setActiveTab(tab)}
         pendingCount={pendingCount}
+        pendingFundsCount={pendingFundsCount}
       />
 
       {/* Modal de Configuración de Servidor Backend y Token */}

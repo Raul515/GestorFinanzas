@@ -1,16 +1,18 @@
-import { Zap, ListOrdered, PieChart, Search } from "lucide-react";
+import { Zap, ListOrdered, PieChart, Search, PiggyBank } from "lucide-react";
 import { ActiveTab } from "../types";
 
 interface NavigationBarProps {
   activeTab: ActiveTab;
   onChangeTab: (tab: ActiveTab) => void;
   pendingCount: number;
+  pendingFundsCount?: number;
 }
 
 export const NavigationBar = ({
   activeTab,
   onChangeTab,
   pendingCount,
+  pendingFundsCount = 0,
 }: NavigationBarProps) => {
   const tabs = [
     {
@@ -24,6 +26,13 @@ export const NavigationBar = ({
       label: "Buscar",
       icon: Search,
       hasFill: false,
+    },
+    {
+      id: "funds" as ActiveTab,
+      label: "Huchas",
+      icon: PiggyBank,
+      hasFill: false,
+      badge: pendingFundsCount,
     },
     {
       id: "history" as ActiveTab,
@@ -41,7 +50,7 @@ export const NavigationBar = ({
   ];
 
   return (
-    <nav className="w-full dock-blur border-t border-white/[0.08] shadow-[0_-8px_30px_rgba(0,0,0,0.65)] pt-1.5 pb-[max(env(safe-area-inset-bottom,0px),10px)] px-3 flex items-center justify-around shrink-0 max-w-sm mx-auto select-none z-30 transition-all">
+    <nav className="w-full dock-blur border-t border-white/[0.08] shadow-[0_-8px_30px_rgba(0,0,0,0.65)] pt-1.5 pb-[max(env(safe-area-inset-bottom,0px),10px)] px-1.5 flex items-center justify-around shrink-0 max-w-sm mx-auto select-none z-30 transition-all">
       {tabs.map((tab) => {
         const isActive = activeTab === tab.id;
         const IconComponent = tab.icon;
@@ -51,7 +60,7 @@ export const NavigationBar = ({
             key={tab.id}
             type="button"
             onClick={() => onChangeTab(tab.id)}
-            className={`relative flex flex-col items-center justify-center gap-1 min-h-[46px] py-1 px-3 rounded-2xl transition-all duration-200 active:scale-95 ${
+            className={`relative flex flex-col items-center justify-center gap-1 min-h-[46px] py-1 px-2.5 rounded-2xl transition-all duration-200 active:scale-95 ${
               isActive
                 ? "bg-emerald-500/[0.12] text-emerald-400 border border-emerald-500/25 shadow-[0_0_12px_rgba(16,185,129,0.2)]"
                 : "text-slate-400 hover:text-slate-200 border border-transparent"

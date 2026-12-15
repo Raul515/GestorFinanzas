@@ -305,7 +305,7 @@ Fusión final: Merge en develop tras 100% de tests y validación completa
   3. Esquemas Pydantic v2 en `src/backend/domain/schemas/mobile.py` y endpoints autenticados (`GET /api/mobile/personal-funds`, `POST /api/mobile/personal-funds/sync`, `PUT /api/mobile/personal-funds/{subcategory_id}/config`, `DELETE /api/mobile/personal-funds/movements/{identifier}`).
   4. Pruebas unitarias y de integración (`test_mobile_sync_service.py`, `test_mobile_api.py`).
 
-### Fase 21: Cliente Móvil — 5ª Pestaña `Huchas`, Motor Offline FIFO y Exportación JSON (Pendiente)
+### Fase 21: Cliente Móvil — 5ª Pestaña `Huchas`, Motor Offline FIFO y Exportación JSON (Completada)
 - **Objetivo**: Implementar la interfaz móvil `PersonalFundsView.tsx`, el motor optimista de proyección offline en `offlineEngine.ts`, persistencia de caché/cola en `storage/funds.ts`, orden estricto de sincronización en `App.tsx`, exportación JSON conjunta en `exporter.ts` y compilación de la PWA (`sw.js` v17).
 
 ### Incidencias Detectadas en Pruebas Reales con Xiaomi / Android (HyperOS/MIUI) — Plan para Próxima Sesión
