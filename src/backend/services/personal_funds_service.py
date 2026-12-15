@@ -250,6 +250,7 @@ def get_personal_funds_overview(
                 movement_date=m.movement_date,
                 description=m.description,
                 transfer_group_id=m.transfer_group_id,
+                mobile_event_id=getattr(m, "mobile_event_id", None),
                 created_at=m.created_at,
             )
         )
@@ -275,6 +276,7 @@ def withdraw_from_fund(
     subcategory_id: int,
     request: PersonalFundWithdrawRequest,
     target_date: Optional[datetime.date] = None,
+    mobile_event_id: Optional[str] = None,
 ) -> PersonalFundActionResponse:
     """Registra una retirada parcial de un fondo/hucha sin alterar el 50/30/20 mensual."""
     ref_date = target_date or datetime.date.today()
@@ -284,6 +286,22 @@ def withdraw_from_fund(
     fund = by_id.get(subcategory_id)
     if not fund:
         raise ValueError("La subcategoría indicada no existe o no es un fondo/hucha elegible.")
+
+    clean_evt = (mobile_event_id or "").strip() or None
+    if clean_evt:
+        existing = (
+            db.query(pf_models.PersonalFundMovement)
+            .filter(pf_models.PersonalFundMovement.mobile_event_id == clean_evt)
+            .first()
+        )
+        if existing:
+            return PersonalFundActionResponse(
+                success=True,
+                message="Retirada ya sincronizada previamente.",
+                movement_id=existing.id,
+                updated_balance=fund.available_balance,
+                emergency_fund_warning=None,
+            )
 
     req_amt = round(float(request.amount or 0.0), 2)
     if req_amt <= 0.0:
@@ -300,6 +318,7 @@ def withdraw_from_fund(
         amount=req_amt,
         movement_date=request.movement_date or ref_date,
         description=(request.description or "").strip() or f"Retirada de {fund.subcategory_name}",
+        mobile_event_id=clean_evt,
     )
     db.add(mov)
     db.flush()
@@ -372,6 +391,7 @@ def transfer_between_funds(
     db: Session,
     request: PersonalFundTransferRequest,
     target_date: Optional[datetime.date] = None,
+    mobile_event_id: Optional[str] = None,
 ) -> PersonalFundActionResponse:
     """Ejecuta un traspaso atómico entre dos fondos/huchas personales sin alterar el 50/30/20 mensual."""
     if request.from_subcategory_id == request.to_subcategory_id:
@@ -385,6 +405,22 @@ def transfer_between_funds(
     dst = by_id.get(request.to_subcategory_id)
     if not src or not dst:
         raise ValueError("Tanto el origen como el destino deben ser fondos/huchas elegibles.")
+
+    clean_evt = (mobile_event_id or "").strip() or None
+    if clean_evt:
+        existing = (
+            db.query(pf_models.PersonalFundMovement)
+            .filter(pf_models.PersonalFundMovement.mobile_event_id == clean_evt)
+            .first()
+        )
+        if existing:
+            return PersonalFundActionResponse(
+                success=True,
+                message="Traspaso ya sincronizado previamente.",
+                movement_id=existing.id,
+                updated_balance=src.available_balance,
+                emergency_fund_warning=None,
+            )
 
     req_amt = round(float(request.amount or 0.0), 2)
     if req_amt <= 0.0:
@@ -406,6 +442,7 @@ def transfer_between_funds(
         movement_date=mov_date,
         description=desc_text,
         transfer_group_id=group_id,
+        mobile_event_id=clean_evt,
     )
     mov_in = pf_models.PersonalFundMovement(
         subcategory_id=dst.subcategory_id,
@@ -524,6 +561,35 @@ def delete_fund_movement(
     db.delete(mov)
     db.commit()
     return True
+
+
+def delete_fund_movement_by_identifier(
+    db: Session,
+    identifier: str,
+    target_date: Optional[datetime.date] = None,
+) -> Optional[int]:
+    """Elimina un movimiento de fondo por id numérico o mobile_event_id."""
+    clean_id = (identifier or "").strip()
+    if not clean_id:
+        return None
+
+    if clean_id.isdigit():
+        num_id = int(clean_id)
+        if delete_fund_movement(db, num_id, target_date=target_date):
+            return num_id
+
+    mov = (
+        db.query(pf_models.PersonalFundMovement)
+        .filter(pf_models.PersonalFundMovement.mobile_event_id == clean_id)
+        .first()
+    )
+    if not mov:
+        return None
+
+    mov_id = mov.id
+    if delete_fund_movement(db, mov_id, target_date=target_date):
+        return mov_id
+    return None
 
 
 def validate_no_negative_fund_impact(

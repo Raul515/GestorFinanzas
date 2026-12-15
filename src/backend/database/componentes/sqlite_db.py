@@ -47,7 +47,7 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 def init_db():
-    from backend.domain.models import categories, budgets, transactions, emergency_fund, market_cache, watchlist, copilot, guidelines, joint, backup
+    from backend.domain.models import categories, budgets, transactions, emergency_fund, market_cache, watchlist, copilot, guidelines, joint, backup, personal_funds
     Base.metadata.create_all(bind=engine)
     try:
         with engine.connect() as conn:
@@ -108,6 +108,16 @@ def init_db():
             if j_cb_cols and "sinking_fund_allocations" not in j_cb_cols:
                 conn.exec_driver_sql("ALTER TABLE joint_monthly_contributions ADD COLUMN sinking_fund_allocations TEXT")
                 conn.commit()
+
+            cursor_pf = conn.exec_driver_sql("PRAGMA table_info(personal_fund_movements)")
+            pf_cols = [row[1] for row in cursor_pf.fetchall()]
+            if pf_cols and "mobile_event_id" not in pf_cols:
+                conn.exec_driver_sql("ALTER TABLE personal_fund_movements ADD COLUMN mobile_event_id TEXT")
+                conn.commit()
+            conn.exec_driver_sql(
+                "CREATE INDEX IF NOT EXISTS idx_personal_fund_movements_mobile_event_id "
+                "ON personal_fund_movements (mobile_event_id)"
+            )
 
             # Índices de alto rendimiento
             conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS idx_transactions_subcategory_id ON transactions(subcategory_id)")

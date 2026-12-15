@@ -224,6 +224,12 @@ El objetivo de la **Especificación 016** es desarrollar una **micro-aplicación
   - Blindaje Proxy SEC-01: `_verify_admin_network_access` en `src/backend/api/routers/mobile.py` rechaza con `HTTP 403` cualquier petición a `/api/mobile/admin/*` que incluya cabeceras de proxy (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `Tailscale-User-Login`, `Tailscale-User-Name`), impidiendo su exposición a través de túneles inversos.
   - Endurecimiento iOS WebKit y Mixed Content: `sanitizeForCache` en `src/mobile/public-pwa/sw.js` reconstruye respuestas marcadas como `redirected` antes de guardarlas en caché para Safari/Chrome iOS, y `ServerConfigModal.tsx` advierte sobre bloqueos *Mixed Content* si se introduce `http://` desde un origen `https://`.
 
+- **RF-25 (Fondos y Huchas Personales en Móvil con Cola Offline FIFO — Post-Spec 018)**:
+  - Consulta de Estado SSOT y Caché Offline: `GET /api/mobile/personal-funds` (protegido con `verify_mobile_token`) retorna `PersonalFundsOverviewResponse` desde `personal_funds_service.py`; el cliente móvil persiste caché local (`gestor_mobile_personal_funds_cache`) y proyecta visualmente transacciones locales pendientes y operaciones en cola FIFO mediante `offlineEngine.ts`.
+  - Cola Offline FIFO e Idempotencia por `event_id`: Soporte para acciones `WITHDRAWAL`, `TRANSFER` y `CONFIG` (`target_amount`) ordenadas por `created_at_utc` vía `POST /api/mobile/personal-funds/sync`, más `PUT /api/mobile/personal-funds/{subcategory_id}/config` y `DELETE /api/mobile/personal-funds/movements/{identifier}`. La columna `mobile_event_id` en `PersonalFundMovement` garantiza idempotencia (`DUPLICATE`) y el procesamiento por ítem devuelve `ERROR` si hay saldo insuficiente (concurrencia PC ↔ Móvil) sin bloquear eventos posteriores ni entrar en reintentos infinitos (`SYNC_ERROR`).
+  - Exportación e Ingesta Syncthing: `exporter.ts` incluye la cola pendiente de huchas (`fund_movements`) junto a `transactions` en el archivo JSON exportado, y `process_mobile_inbox_folder()` las procesa automáticamente en orden (primero transacciones, después huchas).
+  - Interfaz Táctil (5ª Pestaña `Huchas`): Nueva pestaña en `NavigationBar` (`Captura | Buscar | Huchas | Historial | Mi Mes`) con tarjetas por bloque (*Ahorro* / *Deseos*), barras de progreso, aviso Principio 8 para *Fondo de Emergencia*, acciones de retirar, traspasar, editar meta y listado de movimientos con deshacer/descartar errores.
+
 ---
 
 ## 4. Requerimientos No Funcionales y Restricciones Técnicas

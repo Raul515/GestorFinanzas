@@ -24,6 +24,7 @@ class PersonalFundMovement(Base):
     movement_date: Mapped[datetime.date] = mapped_column(Date, index=True)
     description: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     transfer_group_id: Mapped[Optional[str]] = mapped_column(String, nullable=True, index=True)
+    mobile_event_id: Mapped[Optional[str]] = mapped_column(String, nullable=True, index=True)
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime, default=lambda: datetime.datetime.now(datetime.timezone.utc)
     )

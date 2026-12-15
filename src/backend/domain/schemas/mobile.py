@@ -6,7 +6,7 @@ on-the-fly subcategories, and mobile monthly summary (50/30/20 & Emergency Fund)
 """
 
 import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 
@@ -223,5 +223,49 @@ class MobilePinPairResponse(BaseModel):
     success: bool
     pairing_token: Optional[str] = None
     message: str
+
+
+class MobilePersonalFundMovementPayload(BaseModel):
+    """Offline personal fund operation payload queued on mobile."""
+    event_id: str = Field(..., min_length=1, description="Unique UUID generated offline on mobile")
+    action_type: Literal["WITHDRAWAL", "TRANSFER", "CONFIG"] = Field(
+        ..., description="Operation kind on personal funds"
+    )
+    subcategory_id: int = Field(..., description="Target fund subcategory ID (or source in transfer)")
+    to_subcategory_id: Optional[int] = Field(
+        default=None, description="Destination fund subcategory ID (required for TRANSFER)"
+    )
+    amount: Optional[float] = Field(default=None, ge=0.0, description="Positive movement amount in euros")
+    movement_date: Optional[str] = Field(default=None, description="ISO date string YYYY-MM-DD")
+    description: Optional[str] = Field(default="", description="Optional note or description")
+    target_amount: Optional[float] = Field(
+        default=None, ge=0.0, description="Target goal amount in euros (for CONFIG)"
+    )
+    created_at_utc: Optional[str] = Field(default=None, description="UTC timestamp used for FIFO ordering")
+
+
+class MobilePersonalFundsSyncRequest(BaseModel):
+    """FIFO batch of offline personal fund movements sent by mobile."""
+    device_id: str = Field("mobile-device", description="Source mobile device identifier")
+    movements: List[MobilePersonalFundMovementPayload] = Field(default_factory=list)
+
+
+class MobileFundSyncItemResult(BaseModel):
+    """Per-item synchronization outcome inside a mobile personal funds FIFO batch."""
+    event_id: str
+    status: Literal["SYNCED", "DUPLICATE", "ERROR"]
+    movement_id: Optional[int] = None
+    updated_balance: Optional[float] = None
+    message: str = ""
+    emergency_fund_warning: Optional[str] = None
+
+
+class MobilePersonalFundsSyncResponse(BaseModel):
+    """Aggregated FIFO synchronization summary for mobile personal funds."""
+    success: bool
+    processed_count: int = 0
+    duplicate_count: int = 0
+    error_count: int = 0
+    results: List[MobileFundSyncItemResult] = Field(default_factory=list)
 
 

@@ -994,6 +994,174 @@ def test_pairing_pin_brute_force_rate_limiting(tmp_path: Path):
     assert service.pin_file.exists() is False
 
 
+def test_mobile_personal_funds_fifo_sync_idempotency_and_error_isolation(populated_db: Session, tmp_path: Path):
+    """Verifica sincronización FIFO por timestamp, idempotencia por event_id, errores aislados y borrado."""
+    from backend.domain.models.categories import Category, Subcategory
+    from backend.domain.schemas.mobile import (
+        MobilePersonalFundMovementPayload,
+        MobilePersonalFundsSyncRequest,
+    )
+
+    cat_savings = populated_db.query(Category).filter(Category.name == "Ahorro e Inversión (20%)").first()
+    cat_wants = populated_db.query(Category).filter(Category.name == "Deseos (30%)").first()
+    assert cat_savings is not None and cat_wants is not None
+
+    sub_ef = Subcategory(name="Fondo de emergencia", category_id=cat_savings.id)
+    sub_viajes = Subcategory(name="Fondo para Viajes y Vacaciones", category_id=cat_wants.id)
+    populated_db.add_all([sub_ef, sub_viajes])
+    populated_db.commit()
+    assert sub_ef.id is not None and sub_viajes.id is not None
+
+    # Aportar 100 € a Viajes y sincronizar 200 € en EmergencyFund (modelo híbrido Spec 018)
+    from backend.domain.models.emergency_fund import EmergencyFund
+    ef_rec = populated_db.query(EmergencyFund).first()
+    if ef_rec is None:
+        ef_rec = EmergencyFund(current_balance=200.0, target_months=3)
+        populated_db.add(ef_rec)
+    else:
+        ef_rec.current_balance = 200.0
+    populated_db.add_all([
+        Transaction(date=date.today(), subcategory_id=sub_viajes.id, amount=100.0, description="Ahorro viaje"),
+        Transaction(date=date.today(), subcategory_id=sub_ef.id, amount=200.0, description="Colchón inicial"),
+    ])
+    populated_db.commit()
+
+    service = MobileSyncService(base_sync_dir=str(tmp_path))
+
+    # Enviar lote desordenado para validar ordenamiento estricto por created_at_utc (FIFO)
+    req = MobilePersonalFundsSyncRequest(
+        device_id="mobile-funds-test",
+        movements=[
+            MobilePersonalFundMovementPayload(
+                event_id="evt-pf-004-cfg",
+                action_type="CONFIG",
+                subcategory_id=sub_viajes.id,
+                target_amount=500.0,
+                created_at_utc="2026-12-09T10:03:00Z",
+            ),
+            MobilePersonalFundMovementPayload(
+                event_id="evt-pf-003-err",
+                action_type="WITHDRAWAL",
+                subcategory_id=sub_viajes.id,
+                amount=80.0,
+                movement_date=date.today().isoformat(),
+                description="Retirada excesiva",
+                created_at_utc="2026-12-09T10:02:00Z",
+            ),
+            MobilePersonalFundMovementPayload(
+                event_id="evt-pf-002-tr",
+                action_type="TRANSFER",
+                subcategory_id=sub_viajes.id,
+                to_subcategory_id=sub_ef.id,
+                amount=30.0,
+                movement_date=date.today().isoformat(),
+                description="Traspaso a emergencia",
+                created_at_utc="2026-12-09T10:01:00Z",
+            ),
+            MobilePersonalFundMovementPayload(
+                event_id="evt-pf-001-wd",
+                action_type="WITHDRAWAL",
+                subcategory_id=sub_viajes.id,
+                amount=40.0,
+                movement_date=date.today().isoformat(),
+                description="Reserva hotel",
+                created_at_utc="2026-12-09T10:00:00Z",
+            ),
+        ],
+    )
+
+    res = service.process_mobile_fund_sync(populated_db, req)
+    assert res.success is False
+    assert res.processed_count == 3
+    assert res.error_count == 1
+    assert [r.event_id for r in res.results] == [
+        "evt-pf-001-wd",
+        "evt-pf-002-tr",
+        "evt-pf-003-err",
+        "evt-pf-004-cfg",
+    ]
+    assert [r.status for r in res.results] == ["SYNCED", "SYNCED", "ERROR", "SYNCED"]
+    assert "insuficiente" in res.results[2].message.lower()
+
+    overview = service.get_mobile_personal_funds_overview(populated_db)
+    by_id = {f.subcategory_id: f for f in overview.funds}
+    assert by_id[sub_viajes.id].available_balance == 30.0
+    assert by_id[sub_viajes.id].target_amount == 500.0
+    assert by_id[sub_ef.id].available_balance == 230.0
+
+    # Reenviar sin el item erróneo: WITHDRAWAL y TRANSFER deben reportarse DUPLICATE sin doble descuento
+    req_retry = MobilePersonalFundsSyncRequest(
+        device_id="mobile-funds-test",
+        movements=[req.movements[3], req.movements[2]],
+    )
+    res_dup = service.process_mobile_fund_sync(populated_db, req_retry)
+    assert res_dup.success is True
+    assert res_dup.duplicate_count == 2
+    assert res_dup.processed_count == 0
+
+    # Deshacer el traspaso usando mobile_event_id (borra ambas patas)
+    del_id = service.delete_mobile_fund_movement(populated_db, "evt-pf-002-tr")
+    assert del_id is not None
+    overview_after = service.get_mobile_personal_funds_overview(populated_db)
+    by_id_after = {f.subcategory_id: f for f in overview_after.funds}
+    assert by_id_after[sub_viajes.id].available_balance == 60.0
+    assert by_id_after[sub_ef.id].available_balance == 200.0
+
+
+def test_mobile_inbox_folder_processes_transactions_and_fund_movements(populated_db: Session, tmp_path: Path):
+    """Verifica que process_mobile_inbox_folder ingiera primero transactions y luego fund_movements."""
+    from backend.domain.models.categories import Category, Subcategory
+
+    cat_wants = populated_db.query(Category).filter(Category.name == "Deseos (30%)").first()
+    assert cat_wants is not None
+    sub_viajes = Subcategory(name="Fondo para Viajes y Vacaciones", category_id=cat_wants.id)
+    populated_db.add(sub_viajes)
+    populated_db.commit()
+    assert sub_viajes.id is not None
+
+    service = MobileSyncService(base_sync_dir=str(tmp_path))
+    inbox_file = service.inbox_dir / "evt_mob_mixed.json"
+    inbox_file.write_text(
+        json.dumps(
+            {
+                "device_id": "syncthing-phone",
+                "transactions": [
+                    {
+                        "event_id": "tx-inbox-001",
+                        "scope": "PERSONAL",
+                        "type": "EXPENSE",
+                        "amount": 50.0,
+                        "description": "Aportación viaje",
+                        "date": date.today().isoformat(),
+                        "subcategory_id": sub_viajes.id,
+                        "subcategory_name": "Fondo para Viajes y Vacaciones",
+                        "created_at_utc": "2026-12-09T10:00:00Z",
+                    }
+                ],
+                "fund_movements": [
+                    {
+                        "event_id": "pf-inbox-001",
+                        "action_type": "WITHDRAWAL",
+                        "subcategory_id": sub_viajes.id,
+                        "amount": 20.0,
+                        "movement_date": date.today().isoformat(),
+                        "description": "Billete tren",
+                        "created_at_utc": "2026-12-09T10:01:00Z",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    processed = service.process_mobile_inbox_folder(populated_db)
+    assert processed == 2
+    assert not inbox_file.exists()
+    overview = service.get_mobile_personal_funds_overview(populated_db)
+    by_id = {f.subcategory_id: f for f in overview.funds}
+    assert by_id[sub_viajes.id].available_balance == 30.0
+
+
 
 
 

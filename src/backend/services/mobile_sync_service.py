@@ -14,13 +14,21 @@ from backend.domain.schemas.mobile import (
     MobileCatalogResponse,
     MobileHistoricalTransactionItem,
     MobileMonthlySummaryResponse,
+    MobilePersonalFundsSyncRequest,
+    MobilePersonalFundsSyncResponse,
     MobileSearchResponse,
     MobileSyncRequest,
     MobileSyncResponse,
     MobileSyncStatusResponse,
     MobileVersionResponse,
 )
+from backend.domain.schemas.personal_funds import (
+    PersonalFundConfigUpdate,
+    PersonalFundsOverviewResponse,
+    PersonalFundSummaryItem,
+)
 from backend.services.mobile import (
+    funds_service,
     ingestion_service,
     ota_service,
     pairing_service,
@@ -117,6 +125,7 @@ class MobileSyncService:
             processed_dir=self.processed_dir,
             error_dir=self.error_dir,
             sync_cb=self.process_mobile_sync,
+            fund_sync_cb=self.process_mobile_fund_sync,
         )
 
     def export_catalog_file(self, db: Session) -> Path:
@@ -191,3 +200,19 @@ class MobileSyncService:
 
     def delete_receipt_file(self, filename: Optional[str]) -> bool:
         return receipt_storage.delete_receipt_file(self.receipts_dir, filename)
+
+    def get_mobile_personal_funds_overview(self, db: Session) -> PersonalFundsOverviewResponse:
+        return funds_service.get_mobile_personal_funds_overview(db)
+
+    def process_mobile_fund_sync(
+        self, db: Session, request: MobilePersonalFundsSyncRequest
+    ) -> MobilePersonalFundsSyncResponse:
+        return funds_service.process_mobile_fund_sync(db, request)
+
+    def update_mobile_fund_config(
+        self, db: Session, subcategory_id: int, request: PersonalFundConfigUpdate
+    ) -> PersonalFundSummaryItem:
+        return funds_service.update_mobile_fund_config(db, subcategory_id, request)
+
+    def delete_mobile_fund_movement(self, db: Session, identifier: str) -> Optional[int]:
+        return funds_service.delete_mobile_fund_movement(db, identifier)

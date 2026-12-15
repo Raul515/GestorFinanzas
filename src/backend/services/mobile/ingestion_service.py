@@ -15,6 +15,8 @@ from backend.domain.models.transactions import Transaction
 from backend.domain.schemas.mobile import (
     MobileCatalogResponse,
     MobileCatalogSubcategory,
+    MobilePersonalFundsSyncRequest,
+    MobilePersonalFundsSyncResponse,
     MobileSyncRequest,
     MobileSyncResponse,
     MobileSyncStatusResponse,
@@ -316,6 +318,7 @@ def process_mobile_inbox_folder(
     processed_dir: Path,
     error_dir: Path,
     sync_cb: Callable[[Session, MobileSyncRequest], MobileSyncResponse],
+    fund_sync_cb: Optional[Callable[[Session, MobilePersonalFundsSyncRequest], MobilePersonalFundsSyncResponse]] = None,
 ) -> int:
     """Escanea sync/mobile/inbox/ para procesar archivos delta JSON depositados en disco."""
     total_processed = 0
@@ -331,19 +334,30 @@ def process_mobile_inbox_folder(
                 raw_data = json.load(f)
 
             if isinstance(raw_data, dict):
-                if "transactions" in raw_data:
-                    sync_req = MobileSyncRequest.model_validate(raw_data)
+                if "transactions" in raw_data or "fund_movements" in raw_data:
+                    if raw_data.get("transactions"):
+                        sync_req = MobileSyncRequest.model_validate(raw_data)
+                        res = sync_cb(db, sync_req)
+                        total_processed += res.processed_count
+                    if raw_data.get("fund_movements") and fund_sync_cb is not None:
+                        fund_req = MobilePersonalFundsSyncRequest(
+                            device_id=str(raw_data.get("device_id") or "syncthing-file"),
+                            movements=raw_data["fund_movements"],
+                        )
+                        fund_res = fund_sync_cb(db, fund_req)
+                        total_processed += fund_res.processed_count
                 else:
                     tx_payload = MobileTransactionPayload.model_validate(raw_data)
                     sync_req = MobileSyncRequest(device_id="syncthing-file", transactions=[tx_payload])
+                    res = sync_cb(db, sync_req)
+                    total_processed += res.processed_count
             elif isinstance(raw_data, list):
                 txs = [MobileTransactionPayload.model_validate(item) for item in raw_data]
                 sync_req = MobileSyncRequest(device_id="syncthing-file", transactions=txs)
+                res = sync_cb(db, sync_req)
+                total_processed += res.processed_count
             else:
                 raise ValueError(f"Formato JSON desconocido en {file_path.name}")
-
-            res = sync_cb(db, sync_req)
-            total_processed += res.processed_count
 
             archive_processed_file(file_path, processed_dir)
             logger.info("Fichero móvil delta procesado y archivado: %s", file_path.name)

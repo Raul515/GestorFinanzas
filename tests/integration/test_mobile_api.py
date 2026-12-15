@@ -783,6 +783,86 @@ def test_proxy_confinement_blocks_non_mobile_routes_and_allows_mobile(client: Te
     assert client.get("/mobile/", headers=proxy_headers).status_code == 200
 
 
+def test_mobile_personal_funds_api_endpoints_and_auth(
+    client: TestClient, db_session: Session, auth_headers: dict
+):
+    """Verifica endpoints /api/mobile/personal-funds* con autenticación por token e idempotencia FIFO."""
+    cat_wants = Category(name="Deseos (30%)", type="expense")
+    cat_sav = Category(name="Ahorro e Inversión (20%)", type="expense")
+    db_session.add_all([cat_wants, cat_sav])
+    db_session.commit()
+    assert cat_wants.id is not None and cat_sav.id is not None
+
+    sub_viajes = Subcategory(name="Fondo para Viajes y Vacaciones", category_id=cat_wants.id)
+    sub_ef = Subcategory(name="Fondo de emergencia", category_id=cat_sav.id)
+    db_session.add_all([sub_viajes, sub_ef])
+    db_session.commit()
+    assert sub_viajes.id is not None and sub_ef.id is not None
+
+    # 1. Sin token -> 403 en todos los endpoints
+    assert client.get("/api/mobile/personal-funds").status_code == 403
+    assert client.post("/api/mobile/personal-funds/sync", json={"device_id": "x", "movements": []}).status_code == 403
+    assert client.put(f"/api/mobile/personal-funds/{sub_viajes.id}/config", json={"target_amount": 300.0}).status_code == 403
+    assert client.delete("/api/mobile/personal-funds/movements/fake-id").status_code == 403
+
+    # 2. Aportar 120 € vía transacción
+    db_session.add(Transaction(date=date.today(), subcategory_id=sub_viajes.id, amount=120.0, description="Ahorro"))
+    db_session.commit()
+
+    resp_get = client.get("/api/mobile/personal-funds", headers=auth_headers)
+    assert resp_get.status_code == 200
+    assert resp_get.json()["total_available"] == 120.0
+
+    # 3. Sincronizar retirada + traspaso vía FIFO
+    sync_payload = {
+        "device_id": "mobile-api-test",
+        "movements": [
+            {
+                "event_id": "api-pf-wd-1",
+                "action_type": "WITHDRAWAL",
+                "subcategory_id": sub_viajes.id,
+                "amount": 25.0,
+                "movement_date": date.today().isoformat(),
+                "description": "Reserva",
+                "created_at_utc": "2026-12-09T11:00:00Z",
+            },
+            {
+                "event_id": "api-pf-tr-1",
+                "action_type": "TRANSFER",
+                "subcategory_id": sub_viajes.id,
+                "to_subcategory_id": sub_ef.id,
+                "amount": 45.0,
+                "movement_date": date.today().isoformat(),
+                "description": "A seguridad",
+                "created_at_utc": "2026-12-09T11:01:00Z",
+            },
+        ],
+    }
+    resp_sync = client.post("/api/mobile/personal-funds/sync", json=sync_payload, headers=auth_headers)
+    assert resp_sync.status_code == 200
+    sync_data = resp_sync.json()
+    assert sync_data["success"] is True
+    assert sync_data["processed_count"] == 2
+
+    # 4. Actualizar meta vía PUT
+    resp_cfg = client.put(
+        f"/api/mobile/personal-funds/{sub_viajes.id}/config",
+        json={"target_amount": 400.0},
+        headers=auth_headers,
+    )
+    assert resp_cfg.status_code == 200
+    assert resp_cfg.json()["target_amount"] == 400.0
+    assert resp_cfg.json()["available_balance"] == 50.0
+
+    # 5. Eliminar movimiento por mobile_event_id
+    resp_del = client.delete("/api/mobile/personal-funds/movements/api-pf-wd-1", headers=auth_headers)
+    assert resp_del.status_code == 200
+    assert resp_del.json()["success"] is True
+
+    resp_del_404 = client.delete("/api/mobile/personal-funds/movements/api-pf-wd-1", headers=auth_headers)
+    assert resp_del_404.status_code == 404
+
+
 
 
 

@@ -297,6 +297,17 @@ Fusión final: Merge en develop tras 100% de tests y validación completa
      - Pruebas de integración `test_admin_pairing_token_access_control` (con validación de rechazo a Hotspot y aceptación de subred Docker) y `test_mobile_cors_preflight_and_headers` en `tests/integration/test_mobile_api.py`.
      - 46/46 pruebas pasando al 100% en la suite acotada de la Spec 016 (`test_mobile_sync_service.py`, `test_mobile_quick_presets.py`, `test_mobile_api.py`).
 
+### Fase 20: Backend Fondos / Huchas Personales Móvil (SSOT, FIFO Idempotente e Inbox Syncthing) (Completada)
+- **Objetivo**: Exponer de forma segura en `/api/mobile/personal-funds*` la consulta de huchas, la sincronización FIFO idempotente (`WITHDRAWAL`, `TRANSFER`, `CONFIG`), edición de meta y borrado de movimientos, reutilizando al 100% el motor SSOT de `personal_funds_service.py` y el buzón `sync/mobile/inbox/`.
+- **Entregables**:
+  1. Columna `mobile_event_id` en `PersonalFundMovement` + migración defensiva en `sqlite_db.py`.
+  2. Soporte idempotente por `mobile_event_id` en `personal_funds_service.py`, módulo `src/backend/services/mobile/funds_service.py` y procesamiento opcional de `fund_movements` en `ingestion_service.process_mobile_inbox_folder()`.
+  3. Esquemas Pydantic v2 en `src/backend/domain/schemas/mobile.py` y endpoints autenticados (`GET /api/mobile/personal-funds`, `POST /api/mobile/personal-funds/sync`, `PUT /api/mobile/personal-funds/{subcategory_id}/config`, `DELETE /api/mobile/personal-funds/movements/{identifier}`).
+  4. Pruebas unitarias y de integración (`test_mobile_sync_service.py`, `test_mobile_api.py`).
+
+### Fase 21: Cliente Móvil — 5ª Pestaña `Huchas`, Motor Offline FIFO y Exportación JSON (Pendiente)
+- **Objetivo**: Implementar la interfaz móvil `PersonalFundsView.tsx`, el motor optimista de proyección offline en `offlineEngine.ts`, persistencia de caché/cola en `storage/funds.ts`, orden estricto de sincronización en `App.tsx`, exportación JSON conjunta en `exporter.ts` y compilación de la PWA (`sw.js` v17).
+
 ### Incidencias Detectadas en Pruebas Reales con Xiaomi / Android (HyperOS/MIUI) — Plan para Próxima Sesión
 - **Fecha**: 2026-11-23.
 - **Contexto**: Pruebas de campo con usuario en dispositivo Xiaomi real (Android con HyperOS/MIUI) conectado vía red local Wi-Fi al servidor FastAPI.

@@ -17,6 +17,8 @@ from backend.domain.schemas.mobile import (
     MobileBudgetUpdate,
     MobileCatalogResponse,
     MobileMonthlySummaryResponse,
+    MobilePersonalFundsSyncRequest,
+    MobilePersonalFundsSyncResponse,
     MobilePinGenerateResponse,
     MobilePinPairRequest,
     MobilePinPairResponse,
@@ -29,6 +31,11 @@ from backend.domain.schemas.mobile import (
     MobileHistoricalTransactionItem,
     MobileSearchResponse,
     MobileReceiptUploadResponse,
+)
+from backend.domain.schemas.personal_funds import (
+    PersonalFundConfigUpdate,
+    PersonalFundsOverviewResponse,
+    PersonalFundSummaryItem,
 )
 from backend.services.mobile_sync_service import MobileSyncService
 
@@ -394,3 +401,62 @@ def get_mobile_receipt(
         media_type = "image/webp"
 
     return FileResponse(path=str(receipt_path), media_type=media_type)
+
+
+@router.get("/personal-funds", response_model=PersonalFundsOverviewResponse)
+def get_mobile_personal_funds(
+    db: Session = Depends(get_db),
+    service: MobileSyncService = Depends(get_sync_service),
+    _auth: str = Depends(verify_mobile_token),
+) -> PersonalFundsOverviewResponse:
+    """Retorna el estado SSOT de fondos y huchas personales para el cliente móvil."""
+    return service.get_mobile_personal_funds_overview(db)
+
+
+@router.post("/personal-funds/sync", response_model=MobilePersonalFundsSyncResponse)
+def sync_mobile_personal_funds(
+    request: MobilePersonalFundsSyncRequest,
+    db: Session = Depends(get_db),
+    service: MobileSyncService = Depends(get_sync_service),
+    _auth: str = Depends(verify_mobile_token),
+) -> MobilePersonalFundsSyncResponse:
+    """Sincroniza en orden FIFO movimientos offline de fondos y huchas personales."""
+    return service.process_mobile_fund_sync(db, request)
+
+
+@router.put("/personal-funds/{subcategory_id}/config", response_model=PersonalFundSummaryItem)
+def update_mobile_personal_fund_config(
+    subcategory_id: int,
+    request: PersonalFundConfigUpdate,
+    db: Session = Depends(get_db),
+    service: MobileSyncService = Depends(get_sync_service),
+    _auth: str = Depends(verify_mobile_token),
+) -> PersonalFundSummaryItem:
+    """Actualiza la meta objetivo (€) de una hucha personal desde el móvil."""
+    try:
+        return service.update_mobile_fund_config(db, subcategory_id, request)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/personal-funds/movements/{identifier}", response_model=Dict[str, Any])
+def delete_mobile_personal_fund_movement(
+    identifier: str,
+    db: Session = Depends(get_db),
+    service: MobileSyncService = Depends(get_sync_service),
+    _auth: str = Depends(verify_mobile_token),
+) -> Dict[str, Any]:
+    """Elimina un movimiento de fondo personal por ID numérico o mobile_event_id."""
+    try:
+        deleted_id = service.delete_mobile_fund_movement(db, identifier)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if not deleted_id:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No se encontró el movimiento de hucha con identificador '{identifier}'.",
+        )
+    return {"success": True, "deleted_id": deleted_id, "identifier": identifier}

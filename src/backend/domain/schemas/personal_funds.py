@@ -51,6 +51,7 @@ class PersonalFundMovementItem(BaseModel):
     movement_date: datetime.date
     description: Optional[str] = None
     transfer_group_id: Optional[str] = None
+    mobile_event_id: Optional[str] = None
     created_at: datetime.datetime
 
 
