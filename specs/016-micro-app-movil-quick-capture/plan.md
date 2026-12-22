@@ -308,6 +308,25 @@ Fusión final: Merge en develop tras 100% de tests y validación completa
 ### Fase 21: Cliente Móvil — 5ª Pestaña `Huchas`, Motor Offline FIFO y Exportación JSON (Completada)
 - **Objetivo**: Implementar la interfaz móvil `PersonalFundsView.tsx`, el motor optimista de proyección offline en `offlineEngine.ts`, persistencia de caché/cola en `storage/funds.ts`, orden estricto de sincronización en `App.tsx`, exportación JSON conjunta en `exporter.ts` y compilación de la PWA (`sw.js` v17).
 
+### Fase 22: Selector Jerárquico Categoría → Subcategoría en Captura Rápida Móvil (Planificada)
+- **Objetivo**: Reemplazar la lista mezclada de subcategorías en captura de gastos por un flujo jerárquico de 2 niveles (`Categoría → Subcategoría`) con diseño híbrido (Propuesta C), evitando guardados accidentales y mejorando la rapidez y claridad visual sin tocar el backend.
+- **Decisiones de Diseño Aprobadas**:
+  - Rama `feat/spec-016-micro-app-movil-quick-capture`, especificada en **RF-26**.
+  - Inicio siempre en **`Deseos` (`WANTS`)** con paleta móvil actual (`Necesidad` Esmeralda, `Deseo` Ámbar, `Ahorro` Índigo, `Ingreso` Sky).
+  - Opción **2b**: limpiar `selectedSubcat = null` al cambiar de bloque (y arrancar en `null` en modo gasto) obligando a selección explícita antes de guardar.
+  - Modal `"Ver todas"` con pestañas sincronizadas y **búsqueda global** mostrando el bloque de cada resultado; alta rápida `+` preseleccionada en el bloque activo.
+  - Modo `INCOME` sin selector redundante (solo subcategorías de `Ingresos Netos`).
+  - Agrupación `<optgroup>` por los 3 bloques en los desplegables de subcategoría de `ManagePresetsModal.tsx` (edición y creación de atajos 1-Tap).
+  - Incluir la sección `20. Ideas para posibles cambios` de `MEMORY.md` en el commit de cierre de la fase.
+  - Versión **`1.5.1`** (`code: 15`) y Service Worker **`gestor-finanzas-mobile-v18`** para recarga automática de la PWA.
+- **Entregables Previstos**:
+  1. `src/mobile/src/utils/categories.ts`: `ExpenseBudgetBlock`, `EXPENSE_BLOCK_META` y helper `sortSubcategoriesForBlock`.
+  2. `src/mobile/src/components/CategoryChips.tsx`: *segmented control* de 3 bloques en línea, carrusel filtrado, modal con pestañas y búsqueda global con insignias de bloque.
+  3. `src/mobile/src/components/QuickCaptureView.tsx`: estado `activeBlock`, limpieza `2b` al cambiar bloque, sincronización con atajos 1-Tap / catálogo / búsqueda global y texto dinámico del botón de guardar.
+  4. `src/mobile/src/components/ManagePresetsModal.tsx`: `<optgroup>` por bloque en desplegables de subcategoría.
+  5. `src/mobile/public-pwa/sw.js` (`v18`), `src/mobile/package.json` (`1.5.1`), `src/mobile/src/App.tsx` (`"1.5.1"`), build `src/mobile/dist/` (`npm run build:pwa`).
+- **Verificación Prevista**: `npx tsc --noEmit`, `npm run build:pwa` y `pytest -v tests/integration/test_mobile_api.py`.
+
 ### Incidencias Detectadas en Pruebas Reales con Xiaomi / Android (HyperOS/MIUI) — Plan para Próxima Sesión
 - **Fecha**: 2026-11-23.
 - **Contexto**: Pruebas de campo con usuario en dispositivo Xiaomi real (Android con HyperOS/MIUI) conectado vía red local Wi-Fi al servidor FastAPI.
