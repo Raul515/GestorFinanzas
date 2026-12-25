@@ -9,6 +9,7 @@ from .copilot import CopilotSession, CopilotMessage
 from .guidelines import AppliedGuidelineStrategy, MonthlyTargetAdjustment
 from .backup import BackupScheduleConfig
 from .personal_funds import PersonalFundMovement, PersonalFundConfig
+from .financial_cycle import FinancialCycleRule
 from .joint import (
     JointAccount,
     JointCategory,
@@ -36,6 +37,7 @@ __all__ = [
     "BackupScheduleConfig",
     "PersonalFundMovement",
     "PersonalFundConfig",
+    "FinancialCycleRule",
     "JointAccount",
     "JointCategory",
     "JointSubcategory",

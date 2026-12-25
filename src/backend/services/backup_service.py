@@ -33,6 +33,7 @@ ESSENTIAL_TABLES = [
     "emergency_funds",
     "personal_fund_movements",
     "personal_fund_configs",
+    "financial_cycle_rules",
     "joint_accounts",
     "joint_transactions",
     "watchlist",

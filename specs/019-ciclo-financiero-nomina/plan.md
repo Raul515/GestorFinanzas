@@ -4,7 +4,7 @@ Ejecución estrictamente **fase a fase** en la rama `feat/spec-019-ciclo-financi
 
 ---
 
-## Fase 1: Modelo `FinancialCycleRule`, Motor SSOT de Ciclos y Endpoints de Configuración (Pendiente)
+## Fase 1: Modelo `FinancialCycleRule`, Motor SSOT de Ciclos y Endpoints de Configuración (Completada)
 
 - **Objetivo**: Implementar la persistencia de reglas de vigencia de ciclo financiero, el motor matemático puro SSOT (partición continua sin huecos/solapes, regla de mayoría de días, ventana de gracia de 5 días y salvaguarda de estrategias) y la API REST de consulta/previsualización/actualización.
 - **Entregables**:
