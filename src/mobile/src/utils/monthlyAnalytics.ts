@@ -1,11 +1,18 @@
 import {
   HistoricalTransactionItem,
+  MobileCycleRuleItem,
   MobileMonthlySummary,
   MobileTransaction,
   SubcategoryItem,
 } from "../types";
 import { BudgetBlock, classifyBudgetBlock, ExpenseBudgetBlock } from "./categories";
-import { getLocalDateString, getLocalMonthString } from "./formatters";
+import {
+  formatShortDayMonthEs,
+  getCycleDateRange,
+  getDaysBetweenInclusive,
+  listIsoDatesInRange,
+} from "./financialCycle";
+import { getLocalDateString } from "./formatters";
 
 export type DonutSegmentKey = ExpenseBudgetBlock | "UNASSIGNED";
 
@@ -37,6 +44,7 @@ export interface DonutChartData {
 export interface CalendarDayCell {
   isoDate: string; // YYYY-MM-DD
   day: number;
+  monthTag?: string; // Micro-etiqueta en ciclos multi-mes (ej. "25 Nov", "1 Dic")
   inCurrentMonth: boolean;
   isToday: boolean;
   transactions: HistoricalTransactionItem[];
@@ -171,19 +179,27 @@ export const mergeMonthTransactions = (
   summary: MobileMonthlySummary | null,
   historyCache: HistoricalTransactionItem[],
   localTransactions: MobileTransaction[],
-  subcategories: SubcategoryItem[]
+  subcategories: SubcategoryItem[],
+  cycleRules?: MobileCycleRuleItem[]
 ): HistoricalTransactionItem[] => {
   const subcatMap = new Map(subcategories.map((s) => [s.id, s]));
+  const range =
+    summary?.cycle_start_date && summary?.cycle_end_date
+      ? { startDate: summary.cycle_start_date, endDate: summary.cycle_end_date }
+      : getCycleDateRange(monthStr, cycleRules);
+
+  const inCycle = (iso?: string | null) =>
+    Boolean(iso && iso >= range.startDate && iso <= range.endDate);
 
   // 1. Fuente primaria: summary.transactions (si existe y viene del backend Fase 23+)
   const remoteBase =
     summary && Array.isArray(summary.transactions)
-      ? summary.transactions.filter((t) => t.date && t.date.startsWith(monthStr))
-      : (historyCache || []).filter((t) => t.date && t.date.startsWith(monthStr));
+      ? summary.transactions.filter((t) => inCycle(t.date))
+      : (historyCache || []).filter((t) => inCycle(t.date));
 
-  // 2. Transacciones locales pendientes de sincronizar del mes
+  // 2. Transacciones locales pendientes de sincronizar del ciclo
   const localPending: HistoricalTransactionItem[] = (localTransactions || [])
-    .filter((t) => t.status === "PENDING_SYNC" && t.date && t.date.startsWith(monthStr))
+    .filter((t) => t.status === "PENDING_SYNC" && inCycle(t.date))
     .map((t, idx) => {
       const sub = subcatMap.get(t.subcategory_id);
       return {
@@ -352,15 +368,24 @@ export const buildCalendarMatrix = (
   monthStr: string,
   monthTransactions: HistoricalTransactionItem[],
   subcategories: SubcategoryItem[],
-  filterBlock?: ExpenseBudgetBlock
+  filterBlock?: ExpenseBudgetBlock,
+  cycleRange?: { startDate: string; endDate: string; isNaturalMonth?: boolean }
 ): CalendarDayCell[][] => {
-  const [y, m] = (monthStr || "").split("-").map(Number);
-  if (!y || !m) return [];
+  const range = cycleRange || getCycleDateRange(monthStr);
+  const { startDate, endDate } = range;
+  const isCrossMonth = startDate.slice(0, 7) !== endDate.slice(0, 7);
+  const [sy, sm, sd] = startDate.split("-").map(Number);
+  const [ey, em, ed] = endDate.split("-").map(Number);
+  if (!sy || !sm || !sd || !ey || !em || !ed) return [];
 
-  const firstDay = new Date(y, m - 1, 1);
+  const firstCycleDate = new Date(sy, sm - 1, sd);
+  const lastCycleDate = new Date(ey, em - 1, ed);
   // 0=Lun, 1=Mar, ..., 6=Dom
-  const startOffset = (firstDay.getDay() + 6) % 7;
-  const daysInMonth = getDaysInMonth(monthStr);
+  const startOffset = (firstCycleDate.getDay() + 6) % 7;
+  const endOffset = 6 - ((lastCycleDate.getDay() + 6) % 7);
+
+  const gridStart = new Date(sy, sm - 1, sd - startOffset);
+  const gridEnd = new Date(ey, em - 1, ed + endOffset);
   const todayIso = getLocalDateString();
 
   const txByDate = new Map<string, HistoricalTransactionItem[]>();
@@ -374,13 +399,12 @@ export const buildCalendarMatrix = (
   }
 
   const cells: CalendarDayCell[] = [];
-  const totalSlots = Math.ceil((startOffset + daysInMonth) / 7) * 7;
-
-  for (let i = 0; i < totalSlots; i++) {
-    const dayNum = i - startOffset + 1;
-    const d = new Date(y, m - 1, dayNum);
-    const isoDate = getLocalDateString(d);
-    const inCurrentMonth = dayNum >= 1 && dayNum <= daysInMonth;
+  const cursor = new Date(gridStart);
+  let guard = 0;
+  while (cursor <= gridEnd && guard < 140) {
+    const isoDate = getLocalDateString(cursor);
+    const inCurrentMonth = isoDate >= startDate && isoDate <= endDate;
+    const dayNum = cursor.getDate();
     const dayTxs = inCurrentMonth ? txByDate.get(isoDate) || [] : [];
 
     const blockOrder: BudgetBlock[] = ["NEEDS", "WANTS", "SAVINGS", "INCOME"];
@@ -395,9 +419,15 @@ export const buildCalendarMatrix = (
       else totalExpense += Number(tx.amount) || 0;
     }
 
+    const monthTag =
+      isCrossMonth && inCurrentMonth && (isoDate === startDate || dayNum === 1)
+        ? formatShortDayMonthEs(isoDate)
+        : undefined;
+
     cells.push({
       isoDate,
-      day: d.getDate(),
+      day: dayNum,
+      monthTag,
       inCurrentMonth,
       isToday: isoDate === todayIso,
       transactions: dayTxs,
@@ -405,6 +435,9 @@ export const buildCalendarMatrix = (
       totalExpense: round2(totalExpense),
       totalIncome: round2(totalIncome),
     });
+
+    cursor.setDate(cursor.getDate() + 1);
+    guard++;
   }
 
   const weeks: CalendarDayCell[][] = [];
@@ -415,46 +448,42 @@ export const buildCalendarMatrix = (
 };
 
 /**
- * Construye la serie evolutiva del mes (Opción 2C):
- * - Acumulado: arranca en Día 1 con fixedBudget + txs del Día 1.
+ * Construye la serie evolutiva del ciclo (Opción 2C):
+ * - Acumulado: arranca en primer día del ciclo con fixedBudget + txs de ese día.
  * - Diario: suma de transacciones reales de cada día.
  */
 export const buildBlockEvolutionSeries = (
   monthStr: string,
   blockTxs: HistoricalTransactionItem[],
-  fixedBudget: number
+  fixedBudget: number,
+  cycleRange?: { startDate: string; endDate: string }
 ): EvolutionPoint[] => {
-  const daysInMonth = getDaysInMonth(monthStr);
-  const currentMonth = getLocalMonthString();
-  const todayDay = new Date().getDate();
-  const lastDay =
-    monthStr === currentMonth
-      ? Math.min(daysInMonth, todayDay)
-      : monthStr > currentMonth
-      ? 1
-      : daysInMonth;
+  const { startDate, endDate } = cycleRange || getCycleDateRange(monthStr);
+  const todayIso = getLocalDateString();
+  const effectiveEnd =
+    todayIso < startDate ? startDate : todayIso > endDate ? endDate : todayIso;
+  const dates = listIsoDatesInRange(startDate, effectiveEnd);
 
-  const dailyTotals = new Map<number, number>();
+  const dailyTotals = new Map<string, number>();
   for (const tx of blockTxs) {
-    const day = Number((tx.date || "").split("-")[2]);
-    if (Number.isFinite(day) && day >= 1 && day <= daysInMonth) {
-      dailyTotals.set(day, round2((dailyTotals.get(day) || 0) + (Number(tx.amount) || 0)));
+    if (tx.date) {
+      dailyTotals.set(tx.date, round2((dailyTotals.get(tx.date) || 0) + (Number(tx.amount) || 0)));
     }
   }
 
   const series: EvolutionPoint[] = [];
   let running = round2(Math.max(0, fixedBudget));
 
-  for (let d = 1; d <= lastDay; d++) {
-    const dayAmt = round2(dailyTotals.get(d) || 0);
+  dates.forEach((isoDate, idx) => {
+    const dayAmt = round2(dailyTotals.get(isoDate) || 0);
     running = round2(running + dayAmt);
     series.push({
-      day: d,
-      isoDate: `${monthStr}-${String(d).padStart(2, "0")}`,
+      day: idx + 1,
+      isoDate,
       dailyAmount: dayAmt,
       cumulativeAmount: running,
     });
-  }
+  });
 
   return series;
 };
@@ -517,7 +546,8 @@ export const computeBlockKPIs = (
   blockTxs: HistoricalTransactionItem[],
   fixedBudget: number,
   totalSpent: number,
-  prevSummary?: MobileMonthlySummary | null
+  prevSummary?: MobileMonthlySummary | null,
+  cycleRange?: { startDate: string; endDate: string }
 ): BlockKPIs => {
   const byDay = new Map<string, number>();
   for (const tx of blockTxs) {
@@ -534,10 +564,13 @@ export const computeBlockKPIs = (
     }
   });
 
-  const currentMonth = getLocalMonthString();
-  const daysInMonth = getDaysInMonth(monthStr);
-  const elapsedDays =
-    monthStr === currentMonth ? Math.max(1, new Date().getDate()) : daysInMonth;
+  const { startDate, endDate } = cycleRange || getCycleDateRange(monthStr);
+  const todayIso = getLocalDateString();
+  const isCurrentCycle = todayIso >= startDate && todayIso <= endDate;
+  const daysInCycle = getDaysBetweenInclusive(startDate, endDate);
+  const elapsedDays = isCurrentCycle
+    ? getDaysBetweenInclusive(startDate, todayIso)
+    : daysInCycle;
 
   const avgDaily = elapsedDays > 0 ? round2(totalSpent / elapsedDays) : 0;
 
@@ -549,11 +582,11 @@ export const computeBlockKPIs = (
     vsPrevMonthPct = prevSpent > 0 ? round2(((totalSpent - prevSpent) / prevSpent) * 100) : null;
   }
 
-  // Proyección solo en el mes actual: fijo + ritmo variable diario * días del mes
+  // Proyección solo en el ciclo actual: fijo + ritmo variable diario * días del ciclo
   let projectedEndOfMonth: number | null = null;
-  if (monthStr === currentMonth && elapsedDays > 0) {
+  if (isCurrentCycle && elapsedDays > 0) {
     const variableSpent = Math.max(0, totalSpent - fixedBudget);
-    projectedEndOfMonth = round2(fixedBudget + (variableSpent / elapsedDays) * daysInMonth);
+    projectedEndOfMonth = round2(fixedBudget + (variableSpent / elapsedDays) * daysInCycle);
   }
 
   return {

@@ -59,7 +59,7 @@ Ejecución estrictamente **fase a fase** en la rama `feat/spec-019-ciclo-financi
 
 ---
 
-## Fase 4: Paridad en Companion Móvil (PWA `v1.6.0` / `code: 17` / `sw.js v20`) (Pendiente)
+## Fase 4: Paridad en Companion Móvil (PWA `v1.6.0` / `code: 17` / `sw.js v20`) (Completada)
 
 - **Objetivo**: Garantizar que la app móvil (online y offline) calcule el ciclo actual, agrupe movimientos pendientes y renderice `Mi Mes`, calendarios multi-semana y gráfico lineal evolutivo exactamente alineados con el `cycle_start_day` y las reglas de ciclo del backend.
 - **Entregables**:

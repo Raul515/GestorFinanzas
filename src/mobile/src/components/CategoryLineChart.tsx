@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ANALYTICS_BLOCK_COLORS, EvolutionPoint } from "../utils/monthlyAnalytics";
 import { ExpenseBudgetBlock } from "../utils/categories";
+import { formatCompactDateAxisEs } from "../utils/financialCycle";
 import { formatDateDisplay, formatEuro } from "../utils/formatters";
 
 interface CategoryLineChartProps {
@@ -225,17 +226,24 @@ export const CategoryLineChart = ({
           {/* Eje X: inicio, mitad, fin */}
           {series.length > 0 &&
             Array.from(new Set([0, Math.floor((series.length - 1) / 2), series.length - 1])).map(
-              (idx) => (
-                <text
-                  key={idx}
-                  x={getX(idx)}
-                  y={HEIGHT - 6}
-                  textAnchor={idx === 0 ? "start" : idx === series.length - 1 ? "end" : "middle"}
-                  className="fill-slate-400 text-[9px] font-mono"
-                >
-                  Día {series[idx].day}
-                </text>
-              )
+              (idx) => {
+                const isCrossMonth =
+                  series[0].isoDate.slice(0, 7) !== series[series.length - 1].isoDate.slice(0, 7);
+                const axisLabel = isCrossMonth
+                  ? formatCompactDateAxisEs(series[idx].isoDate)
+                  : `Día ${series[idx].day}`;
+                return (
+                  <text
+                    key={idx}
+                    x={getX(idx)}
+                    y={HEIGHT - 6}
+                    textAnchor={idx === 0 ? "start" : idx === series.length - 1 ? "end" : "middle"}
+                    className="fill-slate-400 text-[9px] font-mono"
+                  >
+                    {axisLabel}
+                  </text>
+                );
+              }
             )}
         </svg>
       </div>

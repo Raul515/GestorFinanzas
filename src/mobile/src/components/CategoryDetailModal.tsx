@@ -22,6 +22,7 @@ interface CategoryDetailModalProps {
   block: ExpenseBudgetBlock;
   monthStr: string;
   monthLabel: string;
+  cycleRange?: { startDate: string; endDate: string; isNaturalMonth?: boolean };
   summary: MobileMonthlySummary;
   prevSummary?: MobileMonthlySummary | null;
   monthTransactions: HistoricalTransactionItem[];
@@ -39,6 +40,7 @@ export const CategoryDetailModal = ({
   block,
   monthStr,
   monthLabel,
+  cycleRange,
   summary,
   prevSummary,
   monthTransactions,
@@ -62,13 +64,13 @@ export const CategoryDetailModal = ({
   );
 
   const calendarWeeks = useMemo(
-    () => buildCalendarMatrix(monthStr, blockTxs, subcategories, block),
-    [monthStr, blockTxs, subcategories, block]
+    () => buildCalendarMatrix(monthStr, blockTxs, subcategories, block, cycleRange),
+    [monthStr, blockTxs, subcategories, block, cycleRange]
   );
 
   const evolutionSeries = useMemo(
-    () => buildBlockEvolutionSeries(monthStr, blockTxs, fixedBudget),
-    [monthStr, blockTxs, fixedBudget]
+    () => buildBlockEvolutionSeries(monthStr, blockTxs, fixedBudget, cycleRange),
+    [monthStr, blockTxs, fixedBudget, cycleRange]
   );
 
   const breakdown = useMemo(
@@ -77,8 +79,17 @@ export const CategoryDetailModal = ({
   );
 
   const kpis = useMemo(
-    () => computeBlockKPIs(monthStr, block, blockTxs, fixedBudget, blockSummary.spent, prevSummary),
-    [monthStr, block, blockTxs, fixedBudget, blockSummary.spent, prevSummary]
+    () =>
+      computeBlockKPIs(
+        monthStr,
+        block,
+        blockTxs,
+        fixedBudget,
+        blockSummary.spent,
+        prevSummary,
+        cycleRange
+      ),
+    [monthStr, block, blockTxs, fixedBudget, blockSummary.spent, prevSummary, cycleRange]
   );
 
   const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {

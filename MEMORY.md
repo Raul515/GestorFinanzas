@@ -30,7 +30,7 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 
 ### Companion Móvil (`src/mobile/`)
 - **Stack unificado**: React 19 + TypeScript + Tailwind CSS v3.4 + Vite 6 (`src/mobile/vite.config.ts`).
-- **Versión vigente**: **`1.5.2`** (`code: 16`) con Service Worker **`sw.js` `v19`** (sufijo de hash inyectado automáticamente por Vite al compilar).
+- **Versión vigente**: **`1.6.0`** (`code: 17`) con Service Worker **`sw.js` `v20`** (sufijo de hash inyectado automáticamente por Vite al compilar).
 - **Empaquetado dual**:
   - **PWA**: `npm run build:pwa` genera `src/mobile/dist/`, servido por FastAPI en `/mobile/` (sin edición manual de un `index.html` monolítico).
   - **APK Android**: Capacitor 7 (`npm run build` → `src/mobile/dist-apk/`), compilada en CI con `.github/workflows/build-mobile-apk.yml`.
@@ -137,13 +137,13 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 | **016** | Companion Móvil PWA/APK (Fases 1–24) | Completada | Fusionada en `develop` (Tailscale HTTPS, Huchas FIFO, selector jerárquico v1.5.1 y `Mi Mes` analítico v1.5.2 / `sw.js` `v19`). |
 | **017** | Unificación SSOT y Modularización (Fases 1–6) | Completada | Eliminación de duplicados PC/Backend/Móvil, mixins y desacoplamiento de vistas. |
 | **018** | Estado Fondos / Huchas y Ciclo `BASE` | Completada | Fusionada en `develop` (`aa1d4c1`) y rama `feat/spec-018-estado-fondos-huchas` eliminada. |
-| **019** | Ciclo Financiero Configurable (Nómina) | En desarrollo | Rama `feat/spec-019-ciclo-financiero-nomina` creada desde `develop`; spec y plan (4 fases) aprobados, pendiente de Fase 1. |
+| **019** | Ciclo Financiero Configurable (Nómina) | En validación | Fases 1–4 completadas en rama `feat/spec-019-ciclo-financiero-nomina` (PC + Móvil `v1.6.0` / `sw.js` `v20`), pendiente de prueba real y fusión a `develop`. |
 
 ---
 
 ## 5. Foco Actual y Próximos Pasos Activos
 
-1. **Spec 019 activa (`feat/spec-019-ciclo-financiero-nomina`)**: implementar secuencialmente las Fases 1–4 del Ciclo Financiero Configurable (Perfil Personal PC + Móvil `v1.6.0`).
+1. **Validación y fusión de Spec 019 (`feat/spec-019-ciclo-financiero-nomina`)**: probar el ciclo financiero configurable en PC y Móvil (`v1.6.0`) y fusionar a `develop`.
 2. **Siguiente evolución móvil ([BACKLOG.md](BACKLOG.md))**: Huchas conjuntas y gastos del hogar (`Personal | Hogar` con pagador, Spec 010 + Spec 016).
 3. **App móvil autónoma y consolidación a `main`**: evaluar persistencia local independiente del PC/Docker según [BACKLOG.md](BACKLOG.md) y promover `develop` → `main` tras validación real.
 

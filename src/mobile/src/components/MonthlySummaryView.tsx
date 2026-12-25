@@ -2,14 +2,19 @@ import { useState, useEffect, useCallback, useMemo, ChangeEvent } from "react";
 import { RefreshCw, ShieldCheck, AlertTriangle, TrendingUp, PieChart } from "lucide-react";
 import {
   HistoricalTransactionItem,
+  MobileCycleRuleItem,
   MobileMonthlySummary,
   MobileTransaction,
   SubcategoryItem,
 } from "../types";
 import { fetchMonthlySummary } from "../services/api";
-import { getLocalMonthString, getOfflineMonthlySummary } from "../services/storage";
+import { getOfflineMonthlySummary } from "../services/storage";
 import { ExpenseBudgetBlock } from "../utils/categories";
-import { formatEuro } from "../utils/formatters";
+import {
+  getCurrentFinancialMonthString,
+  getCycleDateRange,
+} from "../utils/financialCycle";
+import { formatDateDisplay, formatEuro } from "../utils/formatters";
 import {
   buildCalendarMatrix,
   buildDonutChartData,
@@ -28,6 +33,7 @@ interface MonthlySummaryViewProps {
   transactions: MobileTransaction[];
   historyCache: HistoricalTransactionItem[];
   subcategories: SubcategoryItem[];
+  cycleRules?: MobileCycleRuleItem[];
   cachedSummariesMap: Record<string, MobileMonthlySummary>;
   onSummaryLoaded: (summary: MobileMonthlySummary) => void;
   onRequestReconnect: () => Promise<boolean> | void;
@@ -50,16 +56,18 @@ export const MonthlySummaryView = ({
   transactions,
   historyCache,
   subcategories,
+  cycleRules,
   cachedSummariesMap,
   onSummaryLoaded,
   onRequestReconnect,
 }: MonthlySummaryViewProps) => {
-  const [currentMonth, setCurrentMonth] = useState(() => getLocalMonthString());
+  const initialCycleMonth = getCurrentFinancialMonthString(cycleRules);
+  const [currentMonth, setCurrentMonth] = useState(() => initialCycleMonth);
 
   const [summary, setSummary] = useState<MobileMonthlySummary | null>(
     () =>
-      cachedSummariesMap[getLocalMonthString()] ||
-      getOfflineMonthlySummary(getLocalMonthString(), transactions, subcategories)
+      cachedSummariesMap[initialCycleMonth] ||
+      getOfflineMonthlySummary(initialCycleMonth, transactions, subcategories)
   );
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -113,6 +121,21 @@ export const MonthlySummaryView = ({
   // Mantener sincronizada la vista si cambian las transacciones pendientes en el mes actual
   const effectiveSummary = cachedSummariesMap[currentMonth] || summary;
 
+  const activeCycleRange = useMemo(() => {
+    if (effectiveSummary?.cycle_start_date && effectiveSummary?.cycle_end_date) {
+      const nat = getCycleDateRange(currentMonth);
+      return {
+        startDate: effectiveSummary.cycle_start_date,
+        endDate: effectiveSummary.cycle_end_date,
+        cycleStartDay: effectiveSummary.cycle_start_day || 1,
+        isNaturalMonth:
+          effectiveSummary.cycle_start_date === nat.startDate &&
+          effectiveSummary.cycle_end_date === nat.endDate,
+      };
+    }
+    return getCycleDateRange(currentMonth, cycleRules);
+  }, [currentMonth, effectiveSummary, cycleRules]);
+
   const monthTransactions = useMemo(
     () =>
       mergeMonthTransactions(
@@ -120,9 +143,10 @@ export const MonthlySummaryView = ({
         effectiveSummary,
         historyCache,
         transactions,
-        subcategories
+        subcategories,
+        cycleRules
       ),
-    [currentMonth, effectiveSummary, historyCache, transactions, subcategories]
+    [currentMonth, effectiveSummary, historyCache, transactions, subcategories, cycleRules]
   );
 
   const donutData = useMemo(
@@ -131,8 +155,8 @@ export const MonthlySummaryView = ({
   );
 
   const globalCalendarWeeks = useMemo(
-    () => buildCalendarMatrix(currentMonth, monthTransactions, subcategories),
-    [currentMonth, monthTransactions, subcategories]
+    () => buildCalendarMatrix(currentMonth, monthTransactions, subcategories, undefined, activeCycleRange),
+    [currentMonth, monthTransactions, subcategories, activeCycleRange]
   );
 
   const totalFixedBudget = useMemo(() => {
@@ -182,7 +206,11 @@ export const MonthlySummaryView = ({
           </div>
           <div className="min-w-0">
             <h2 className="font-black text-sm tracking-tight text-slate-100">Mi Mes</h2>
-            <p className="text-[10px] text-slate-400 font-medium">Análisis, distribución y calendario</p>
+            <p className="text-[10px] text-slate-400 font-medium">
+              {!activeCycleRange.isNaturalMonth
+                ? `${formatDateDisplay(activeCycleRange.startDate)} – ${formatDateDisplay(activeCycleRange.endDate)}`
+                : "Análisis, distribución y calendario"}
+            </p>
           </div>
         </div>
 
@@ -463,6 +491,7 @@ export const MonthlySummaryView = ({
               block={detailBlock}
               monthStr={currentMonth}
               monthLabel={formatMonthLabelEs(currentMonth)}
+              cycleRange={activeCycleRange}
               summary={effectiveSummary}
               prevSummary={prevSummary}
               monthTransactions={monthTransactions}

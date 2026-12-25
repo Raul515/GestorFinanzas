@@ -1,6 +1,6 @@
 # Especificación 019: Ciclo Financiero Configurable (De Nómina a Nómina)
 
-- **Estado**: Aprobada (Pendiente de implementación fase a fase)
+- **Estado**: Completada (Implementada y verificada en las 4 fases, pendiente de prueba real y fusión a `develop`)
 - **Rama de trabajo**: `feat/spec-019-ciclo-financiero-nomina` (nacida de `develop`)
 - **Ámbito**: Exclusivo del **Perfil Personal** (Backend FastAPI/SQLite, Frontend PC Streamlit y Companion Móvil PWA/APK). La **Cuenta Conjunta (Spec 010)** queda explícitamente excluida y opera siempre en meses naturales (`día 1` a fin de mes) para garantizar la coherencia P2P en Syncthing.
 

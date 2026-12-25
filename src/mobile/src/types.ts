@@ -7,11 +7,19 @@ export interface SubcategoryItem {
   is_frequent: boolean;
 }
 
+export interface MobileCycleRuleItem {
+  effective_from_month: string;
+  cycle_start_day: number;
+  effective_start_date: string; // YYYY-MM-DD
+}
+
 export interface CatalogData {
   device_id: string;
   last_updated_utc: string;
   personal_subcategories: SubcategoryItem[];
   frequent_concepts: string[];
+  cycle_start_day?: number;
+  cycle_rules?: MobileCycleRuleItem[];
 }
 
 export interface MobileTransaction {
@@ -160,6 +168,9 @@ export interface MobileMonthlySummary {
   emergency_fund: EmergencyFundSummary;
   subcategories: MobileSubcategorySummary[];
   transactions?: HistoricalTransactionItem[];
+  cycle_start_day?: number;
+  cycle_start_date?: string | null;
+  cycle_end_date?: string | null;
 }
 
 export interface MobileVersionInfo {

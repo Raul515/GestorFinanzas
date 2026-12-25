@@ -83,7 +83,9 @@ export const MonthlyCalendar = ({
               }
             >
               <span
-                className={`text-[11px] font-bold leading-none ${
+                className={`font-bold leading-none ${
+                  cell.monthTag ? "text-[9px] tracking-tight" : "text-[11px]"
+                } ${
                   cell.isToday
                     ? "text-sky-400"
                     : hasActivity
@@ -91,7 +93,7 @@ export const MonthlyCalendar = ({
                     : "text-slate-500"
                 }`}
               >
-                {cell.day}
+                {cell.monthTag || cell.day}
               </span>
 
               {/* Indicadores por bloque (modificable a 🔴/🟢 simple en el futuro si se desea) */}

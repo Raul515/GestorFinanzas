@@ -1,5 +1,6 @@
 import {
   EmergencyFundSummary,
+  MobileCycleRuleItem,
   MobileMonthlySummary,
   MobileTransaction,
   PersonalFundItem,
@@ -8,6 +9,7 @@ import {
   SubcategoryItem,
 } from "../types";
 import { classifyBudgetBlock, isIncomeSubcategory } from "../utils/categories";
+import { getCycleDateRange } from "../utils/financialCycle";
 import { getLocalMonthString } from "../utils/formatters";
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
@@ -21,13 +23,17 @@ export const computeOfflineMonthlySummary = (
   monthStr: string,
   transactions: MobileTransaction[],
   subcategories: SubcategoryItem[],
-  emergencyFund?: EmergencyFundSummary
+  emergencyFund?: EmergencyFundSummary,
+  cycleRules?: MobileCycleRuleItem[]
 ): MobileMonthlySummary => {
   const targetMonth = monthStr || getLocalMonthString();
+  const { startDate, endDate, cycleStartDay } = getCycleDateRange(targetMonth, cycleRules);
   const subcatMap = new Map<number, SubcategoryItem>();
   subcategories.forEach((s) => subcatMap.set(s.id, s));
 
-  const monthTxs = (transactions || []).filter((t) => t.date && t.date.startsWith(targetMonth));
+  const monthTxs = (transactions || []).filter(
+    (t) => t.date && t.date >= startDate && t.date <= endDate
+  );
   let spent = 0;
   let income = 0;
   let needsSpent = 0;
@@ -105,6 +111,9 @@ export const computeOfflineMonthlySummary = (
         spent: round2(subcatSpentMap[s.id] || 0),
         budget: 0,
       })),
+    cycle_start_day: cycleStartDay,
+    cycle_start_date: startDate,
+    cycle_end_date: endDate,
   };
 };
 
@@ -114,10 +123,15 @@ export const computeOfflineMonthlySummary = (
 export const overlayPendingTransactionsOnSummary = (
   base: MobileMonthlySummary,
   pendingTxs: MobileTransaction[],
-  subcategories: SubcategoryItem[]
+  subcategories: SubcategoryItem[],
+  cycleRules?: MobileCycleRuleItem[]
 ): MobileMonthlySummary => {
+  const range =
+    base.cycle_start_date && base.cycle_end_date
+      ? { startDate: base.cycle_start_date, endDate: base.cycle_end_date }
+      : getCycleDateRange(base.month, cycleRules);
   const monthPending = (pendingTxs || []).filter(
-    (t) => t.status === "PENDING_SYNC" && t.date && t.date.startsWith(base.month)
+    (t) => t.status === "PENDING_SYNC" && t.date && t.date >= range.startDate && t.date <= range.endDate
   );
   if (monthPending.length === 0) return base;
 

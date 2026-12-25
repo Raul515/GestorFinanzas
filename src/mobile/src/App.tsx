@@ -56,7 +56,7 @@ import {
   overlayPendingTransactionsOnSummary,
   projectOfflinePersonalFundsOverview,
 } from "./services/offlineEngine";
-import { getLocalMonthString } from "./utils/formatters";
+import { getCurrentFinancialMonthString } from "./utils/financialCycle";
 import {
   getBaseApiUrl,
   fetchCatalog,
@@ -75,8 +75,8 @@ import {
 } from "./services/api";
 import { Settings } from "lucide-react";
 
-const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.5.2";
-const CURRENT_APP_VERSION = { code: 16, name: APP_VERSION_NAME };
+const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.6.0";
+const CURRENT_APP_VERSION = { code: 17, name: APP_VERSION_NAME };
 
 export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("capture");
@@ -97,27 +97,38 @@ export function App() {
   const [latestApkInfo, setLatestApkInfo] = useState<MobileVersionInfo | null>(null);
   const [otaBannerDismissed, setOtaBannerDismissed] = useState(false);
 
+  const activeCycleMonth = useMemo(
+    () => getCurrentFinancialMonthString(catalog.cycle_rules),
+    [catalog.cycle_rules]
+  );
+
   const monthlySummariesMap = useMemo(() => {
-    const currentMonth = getLocalMonthString();
     const baseCurrent =
-      rawSummariesMap[currentMonth] ||
-      computeOfflineMonthlySummary(currentMonth, [], catalog.personal_subcategories);
+      rawSummariesMap[activeCycleMonth] ||
+      computeOfflineMonthlySummary(
+        activeCycleMonth,
+        [],
+        catalog.personal_subcategories,
+        undefined,
+        catalog.cycle_rules
+      );
     const enriched: Record<string, typeof baseCurrent> = {
       ...rawSummariesMap,
-      [currentMonth]: baseCurrent,
+      [activeCycleMonth]: baseCurrent,
     };
     const result: Record<string, typeof baseCurrent> = {};
     Object.entries(enriched).forEach(([mKey, summary]) => {
       result[mKey] = overlayPendingTransactionsOnSummary(
         summary,
         transactions,
-        catalog.personal_subcategories
+        catalog.personal_subcategories,
+        catalog.cycle_rules
       );
     });
     return result;
-  }, [rawSummariesMap, transactions, catalog.personal_subcategories]);
+  }, [rawSummariesMap, transactions, catalog.personal_subcategories, catalog.cycle_rules, activeCycleMonth]);
 
-  const monthlySummary = monthlySummariesMap[getLocalMonthString()] || null;
+  const monthlySummary = monthlySummariesMap[activeCycleMonth] || null;
   const projectedFundsOverview = useMemo(
     () => projectOfflinePersonalFundsOverview(rawFundsOverview, transactions, fundMovementsQueue),
     [rawFundsOverview, transactions, fundMovementsQueue]
@@ -743,6 +754,7 @@ export function App() {
             transactions={transactions}
             historyCache={historyCache}
             subcategories={catalog.personal_subcategories}
+            cycleRules={catalog.cycle_rules}
             cachedSummariesMap={monthlySummariesMap}
             onSummaryLoaded={(loaded) => {
               const updatedMap = upsertStoredMonthlySummary(loaded);
