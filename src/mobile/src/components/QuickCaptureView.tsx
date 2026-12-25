@@ -7,7 +7,11 @@ import { QuickPresetChips } from "./QuickPresetChips";
 import { ManagePresetsModal } from "./ManagePresetsModal";
 import { SubcategoryItem, MobileTransaction, MobileMonthlySummary, QuickPresetItem } from "../types";
 import { formatDateDisplay, getLocalDateString } from "../utils/formatters";
-import { isIncomeSubcategory } from "../utils/categories";
+import {
+  ExpenseBudgetBlock,
+  classifyBudgetBlock,
+  isIncomeSubcategory,
+} from "../utils/categories";
 import {
   loadStoredQuickPresets,
   saveStoredQuickPresets,
@@ -34,11 +38,9 @@ export const QuickCaptureView = ({
   onCreateSubcategory,
 }: QuickCaptureViewProps) => {
   const [txType, setTxType] = useState<"EXPENSE" | "INCOME">("EXPENSE");
+  const [activeBlock, setActiveBlock] = useState<ExpenseBudgetBlock>("WANTS");
   const [amountStr, setAmountStr] = useState("0");
-  const [selectedSubcat, setSelectedSubcat] = useState<SubcategoryItem | null>(() => {
-    const expSubs = subcategories.filter((s) => !isIncomeSubcategory(s));
-    return expSubs.find((s) => s.is_frequent) || expSubs[0] || null;
-  });
+  const [selectedSubcat, setSelectedSubcat] = useState<SubcategoryItem | null>(null);
   const [concept, setConcept] = useState("");
   const [selectedDate, setSelectedDate] = useState(() => getLocalDateString());
   const [receiptBase64, setReceiptBase64] = useState<string | null>(null);
@@ -53,11 +55,13 @@ export const QuickCaptureView = ({
       txType === "INCOME" ? isIncomeSubcategory(s) : !isIncomeSubcategory(s)
     );
     setSelectedSubcat((prev) => {
-      if (prev) {
-        const refreshed = relevant.find((s) => s.id === prev.id) || relevant.find((s) => s.name === prev.name);
-        if (refreshed) return refreshed;
+      if (!prev) {
+        return null; // Respetar selección explícita vacía (Opción 2b)
       }
-      return relevant.find((s) => s.is_frequent) || relevant[0] || null;
+      const refreshed =
+        relevant.find((s) => s.id === prev.id) ||
+        relevant.find((s) => s.name === prev.name);
+      return refreshed || null;
     });
 
     if (subcategories.length > 0) {
@@ -82,10 +86,28 @@ export const QuickCaptureView = ({
 
   const handleTypeSwitch = (type: "EXPENSE" | "INCOME") => {
     setTxType(type);
-    const relevantSubcats = subcategories.filter((s) =>
-      type === "INCOME" ? isIncomeSubcategory(s) : !isIncomeSubcategory(s)
-    );
-    setSelectedSubcat(relevantSubcats.find((s) => s.is_frequent) || relevantSubcats[0] || null);
+    if (type === "INCOME") {
+      const relevantSubcats = subcategories.filter((s) => isIncomeSubcategory(s));
+      setSelectedSubcat(relevantSubcats.find((s) => s.is_frequent) || relevantSubcats[0] || null);
+    } else {
+      setSelectedSubcat(null);
+    }
+  };
+
+  const handleSelectBlock = (nextBlock: ExpenseBudgetBlock) => {
+    if (nextBlock === activeBlock) return;
+    setActiveBlock(nextBlock);
+    setSelectedSubcat(null);
+  };
+
+  const handleSelectSubcategory = (subcat: SubcategoryItem) => {
+    if (txType === "EXPENSE") {
+      const block = classifyBudgetBlock(subcat);
+      if (block !== "INCOME") {
+        setActiveBlock(block);
+      }
+    }
+    setSelectedSubcat(subcat);
   };
 
   // Captura y compresión client-side en Canvas HTML5 (< 200 KB)
@@ -225,6 +247,10 @@ export const QuickCaptureView = ({
     setAmountStr(preset.amount.toString().replace(".", ","));
     const matched = findMatchingSubcategory(preset, subcategories);
     if (matched) {
+      const block = classifyBudgetBlock(matched);
+      if (block !== "INCOME") {
+        setActiveBlock(block);
+      }
       setSelectedSubcat(matched);
     }
     setConcept(preset.concept || preset.name);
@@ -407,12 +433,20 @@ export const QuickCaptureView = ({
         )}
       </div>
 
-      {/* Indicador de Categoría Activa + Selector de Chips */}
+      {/* Selector jerárquico Categoría -> Subcategoría (RF-26) */}
       <div className="my-0.5 flex flex-col gap-1">
-        <div className="flex items-center justify-between text-[10.5px] text-slate-400 px-0.5">
-          <span className="font-bold uppercase tracking-wider">Categoría activa:</span>
-          <span className="font-extrabold text-emerald-400 bg-emerald-500/[0.12] border border-emerald-500/30 rounded-lg px-2 py-0.5 truncate max-w-[200px]">
-            {selectedSubcat ? `${getSubcategoryEmoji(selectedSubcat.name)} ${selectedSubcat.name}` : "Ninguna"}
+        <div className="flex items-center justify-between text-[10px] text-slate-400 px-0.5">
+          <span className="font-bold uppercase tracking-wider">
+            {txType === "INCOME" ? "Subcategoría de ingreso:" : "Categoría y subcategoría:"}
+          </span>
+          <span
+            className={`font-extrabold rounded-lg px-2 py-0.5 truncate max-w-[190px] border ${
+              selectedSubcat
+                ? "text-emerald-400 bg-emerald-500/[0.12] border-emerald-500/30"
+                : "text-slate-400 bg-slate-900 border-white/[0.06]"
+            }`}
+          >
+            {selectedSubcat ? `${getSubcategoryEmoji(selectedSubcat.name)} ${selectedSubcat.name}` : "Sin elegir"}
           </span>
         </div>
         <CategoryChips
@@ -420,9 +454,11 @@ export const QuickCaptureView = ({
             txType === "INCOME" ? isIncomeSubcategory(s) : !isIncomeSubcategory(s)
           )}
           selectedSubcategoryId={selectedSubcat?.id || null}
-          onSelectSubcategory={(subcat) => setSelectedSubcat(subcat)}
+          onSelectSubcategory={handleSelectSubcategory}
           onCreateSubcategory={onCreateSubcategory}
           txType={txType}
+          activeBlock={activeBlock}
+          onSelectBlock={handleSelectBlock}
         />
       </div>
 
@@ -494,11 +530,13 @@ export const QuickCaptureView = ({
         >
           <Zap className="w-4 h-4 fill-current" />
           <span>
-            {canSave
-              ? txType === "INCOME"
-                ? `Guardar Ingreso (+${amountStr} €)`
-                : `Guardar Gasto (${amountStr} €)`
-              : "Introduce un importe"}
+            {numericAmount <= 0
+              ? "Introduce un importe"
+              : !selectedSubcat
+              ? "Selecciona una subcategoría"
+              : txType === "INCOME"
+              ? `Guardar Ingreso (+${amountStr} €)`
+              : `Guardar Gasto (${amountStr} €)`}
           </span>
         </button>
       </div>

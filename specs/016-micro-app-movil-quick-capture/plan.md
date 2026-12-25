@@ -308,7 +308,7 @@ Fusión final: Merge en develop tras 100% de tests y validación completa
 ### Fase 21: Cliente Móvil — 5ª Pestaña `Huchas`, Motor Offline FIFO y Exportación JSON (Completada)
 - **Objetivo**: Implementar la interfaz móvil `PersonalFundsView.tsx`, el motor optimista de proyección offline en `offlineEngine.ts`, persistencia de caché/cola en `storage/funds.ts`, orden estricto de sincronización en `App.tsx`, exportación JSON conjunta en `exporter.ts` y compilación de la PWA (`sw.js` v17).
 
-### Fase 22: Selector Jerárquico Categoría → Subcategoría en Captura Rápida Móvil (Planificada)
+### Fase 22: Selector Jerárquico Categoría → Subcategoría en Captura Rápida Móvil (Completada)
 - **Objetivo**: Reemplazar la lista mezclada de subcategorías en captura de gastos por un flujo jerárquico de 2 niveles (`Categoría → Subcategoría`) con diseño híbrido (Propuesta C), evitando guardados accidentales y mejorando la rapidez y claridad visual sin tocar el backend.
 - **Decisiones de Diseño Aprobadas**:
   - Rama `feat/spec-016-micro-app-movil-quick-capture`, especificada en **RF-26**.

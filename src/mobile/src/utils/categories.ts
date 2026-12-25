@@ -1,6 +1,53 @@
 import { SubcategoryItem } from "../types";
 
 export type BudgetBlock = "NEEDS" | "WANTS" | "SAVINGS" | "INCOME";
+export type ExpenseBudgetBlock = "NEEDS" | "WANTS" | "SAVINGS";
+
+export const EXPENSE_BLOCK_ORDER: ExpenseBudgetBlock[] = ["NEEDS", "WANTS", "SAVINGS"];
+
+export const EXPENSE_BLOCK_META: Record<
+  ExpenseBudgetBlock,
+  {
+    shortLabel: string;
+    categoryName: string;
+    emoji: string;
+    activeClass: string;
+    badgeClass: string;
+  }
+> = {
+  NEEDS: {
+    shortLabel: "Necesidad",
+    categoryName: "Necesidades Básicas (50%)",
+    emoji: "🛒",
+    activeClass:
+      "bg-emerald-500/20 border-emerald-500/60 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.2)]",
+    badgeClass: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+  },
+  WANTS: {
+    shortLabel: "Deseo",
+    categoryName: "Deseos (30%)",
+    emoji: "☕",
+    activeClass:
+      "bg-amber-500/20 border-amber-500/60 text-amber-300 shadow-[0_0_10px_rgba(245,158,11,0.2)]",
+    badgeClass: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+  },
+  SAVINGS: {
+    shortLabel: "Ahorro",
+    categoryName: "Ahorro e Inversión (20%)",
+    emoji: "📈",
+    activeClass:
+      "bg-indigo-500/20 border-indigo-500/60 text-indigo-300 shadow-[0_0_10px_rgba(99,102,241,0.2)]",
+    badgeClass: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30",
+  },
+};
+
+export const sortSubcategoriesForBlock = (items: SubcategoryItem[]): SubcategoryItem[] =>
+  [...items].sort((a, b) => {
+    if (Boolean(a.is_frequent) !== Boolean(b.is_frequent)) {
+      return a.is_frequent ? -1 : 1;
+    }
+    return a.name.localeCompare(b.name, "es");
+  });
 
 export const isIncomeSubcategory = (
   sub?: Pick<SubcategoryItem, "category_type" | "category_name"> | null

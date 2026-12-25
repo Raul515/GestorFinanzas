@@ -1,7 +1,17 @@
 import { useState, useEffect, ChangeEvent, KeyboardEvent } from "react";
 import { X, Plus, Trash2, RotateCcw, Check, Sparkles } from "lucide-react";
 import { QuickPresetItem, SubcategoryItem } from "../types";
-import { resetStoredQuickPresets, isIncomeSubcategory, findMatchingSubcategory } from "../services/storage";
+import {
+  resetStoredQuickPresets,
+  isIncomeSubcategory,
+  findMatchingSubcategory,
+} from "../services/storage";
+import {
+  EXPENSE_BLOCK_META,
+  EXPENSE_BLOCK_ORDER,
+  classifyBudgetBlock,
+  sortSubcategoriesForBlock,
+} from "../utils/categories";
 
 interface ManagePresetsModalProps {
   isOpen: boolean;
@@ -102,6 +112,24 @@ export const ManagePresetsModal = ({
     onClose();
   };
 
+  const renderGroupedSubcategoryOptions = () =>
+    EXPENSE_BLOCK_ORDER.map((blockKey) => {
+      const meta = EXPENSE_BLOCK_META[blockKey];
+      const items = sortSubcategoriesForBlock(
+        expenseSubcategories.filter((s) => classifyBudgetBlock(s) === blockKey)
+      );
+      if (items.length === 0) return null;
+      return (
+        <optgroup key={blockKey} label={`${meta.emoji} ${meta.categoryName}`}>
+          {items.map((s) => (
+            <option key={s.id} value={s.name}>
+              {s.name}
+            </option>
+          ))}
+        </optgroup>
+      );
+    });
+
   return (
     <div className="fixed top-0 left-0 right-0 h-[var(--vvh,100dvh)] z-50 flex items-center justify-center p-3 bg-slate-950/80 backdrop-blur-sm animate-fade-in">
       <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-sm flex flex-col max-h-[calc(var(--vvh,100dvh)*0.85)] shadow-2xl overflow-hidden">
@@ -201,11 +229,7 @@ export const ManagePresetsModal = ({
                           onChange={(e: ChangeEvent<HTMLSelectElement>) => handleUpdateSubcategory(preset.id, e.target.value)}
                           className="bg-slate-900 text-[10px] text-slate-300 border border-slate-800 rounded px-1.5 py-0.5 max-w-[165px]"
                         >
-                          {expenseSubcategories.map((s) => (
-                            <option key={s.id} value={s.name}>
-                              {s.name}
-                            </option>
-                          ))}
+                          {renderGroupedSubcategoryOptions()}
                         </select>
                       </>
                     );
@@ -257,11 +281,7 @@ export const ManagePresetsModal = ({
                   onChange={(e: ChangeEvent<HTMLSelectElement>) => setNewSubcatName(e.target.value)}
                   className="bg-slate-900 border border-slate-700 rounded-lg p-1.5 text-xs text-slate-300 truncate"
                 >
-                  {expenseSubcategories.map((s) => (
-                    <option key={s.id} value={s.name}>
-                      {s.name}
-                    </option>
-                  ))}
+                  {renderGroupedSubcategoryOptions()}
                 </select>
               </div>
               <div className="flex items-center justify-end gap-2 pt-1">

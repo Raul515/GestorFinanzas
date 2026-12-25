@@ -75,7 +75,7 @@ import {
 } from "./services/api";
 import { Settings } from "lucide-react";
 
-const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.5.0";
+const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.5.1";
 const CURRENT_APP_VERSION = { code: 15, name: APP_VERSION_NAME };
 
 export function App() {
