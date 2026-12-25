@@ -7,7 +7,7 @@ Este repositorio sigue la metodología **Desarrollo Guiado por Especificaciones 
 ## 1. Ley Suprema: La Constitución
 
 Antes de planificar, diseñar o escribir una sola línea de código, lee y cumple íntegramente los principios arquitectónicos, financieros y de calidad definidos en:
-👉 **[docs/constitution.md](file:///c:/Users/Raul_515/Desktop/ProyectosAntigravity/GestorFinanzas/docs/constitution.md)**
+👉 **[docs/constitution.md](docs/constitution.md)**
 
 Si alguna tarea, instrucción o decisión entra en conflicto con la Constitución, **detente de inmediato** y consulta al usuario.
 
@@ -103,7 +103,9 @@ Verifica siempre los cambios utilizando el entorno virtual local oficial (`venv`
 
 ## 6. Mantenimiento de la Memoria Persistente
 
-Actualiza **[MEMORY.md](file:///c:/Users/Raul_515/Desktop/ProyectosAntigravity/GestorFinanzas/MEMORY.md)** siempre que:
-- Se tome o refine una decisión arquitectónica o de nomenclatura.
-- Se inicie o concluya una especificación o fase de desarrollo.
-- Se identifiquen deudas técnicas o restricciones críticas del sistema.
+Al iniciar una sesión, lee **[MEMORY.md](MEMORY.md)** para cargar el estado arquitectónico vigente y las invariantes activas; consulta **[CHANGELOG.md](CHANGELOG.md)** y **[BACKLOG.md](BACKLOG.md)** únicamente bajo demanda cuando necesites histórico cronológico o planificar nuevas mejoras.
+
+Actualiza estos ficheros siguiendo la separación de memoria caliente y fría:
+- **[MEMORY.md](MEMORY.md)** (*estado mutable*, mantener entre 150 y 250 líneas): sobrescribe la fila de la especificación al abrirla/cerrarla y añade únicamente nuevas invariantes o cambios de arquitectura vigentes.
+- **[CHANGELOG.md](CHANGELOG.md)** (*memoria fría histórica*): añade al principio de la tabla cronológica las fases cerradas, hitos técnicos y decisiones relevantes.
+- **[BACKLOG.md](BACKLOG.md)** (*pendientes priorizados*): registra nuevas ideas o deuda técnica real y retira los ítems en cuanto se completen.
