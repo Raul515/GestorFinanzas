@@ -23,7 +23,7 @@ Ejecución estrictamente **fase a fase** en la rama `feat/spec-019-ciclo-financi
 
 ---
 
-## Fase 2: Integración Contable Backend — Perfil Personal y API Móvil (Pendiente)
+## Fase 2: Integración Contable Backend — Perfil Personal y API Móvil (Completada)
 
 - **Objetivo**: Conectar todos los servicios contables del Perfil Personal y los endpoints del Companion Móvil al motor SSOT de ciclos, manteniendo la Cuenta Conjunta (`joint_*`) completamente intacta en meses naturales.
 - **Entregables**:

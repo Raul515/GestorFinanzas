@@ -15,12 +15,17 @@ from backend.domain.models.transactions import Transaction
 from backend.domain.schemas.mobile import (
     MobileCatalogResponse,
     MobileCatalogSubcategory,
+    MobileCycleRuleItem,
     MobilePersonalFundsSyncRequest,
     MobilePersonalFundsSyncResponse,
     MobileSyncRequest,
     MobileSyncResponse,
     MobileSyncStatusResponse,
     MobileTransactionPayload,
+)
+from backend.services.financial_cycle_service import (
+    get_active_cycle_start_day,
+    get_cycle_rules_orm,
 )
 from backend.services.sync_storage import (
     archive_processed_file,
@@ -188,6 +193,15 @@ def get_mobile_catalog(db: Session, local_device_id: Optional[str] = None) -> Mo
         last_updated_utc=now_utc,
         personal_subcategories=personal_subcategories,
         frequent_concepts=frequent_concepts,
+        cycle_start_day=get_active_cycle_start_day(db),
+        cycle_rules=[
+            MobileCycleRuleItem(
+                effective_from_month=r.effective_from_month,
+                cycle_start_day=r.cycle_start_day,
+                effective_start_date=r.effective_start_date.isoformat(),
+            )
+            for r in get_cycle_rules_orm(db)
+        ],
     )
 
 

@@ -159,3 +159,60 @@ def test_grace_window_blocked_by_applied_strategy_safeguard(db_session: Session)
 
     cfg = get_financial_cycle_config(db_session, target_date=datetime.date(2026, 12, 27))
     assert cfg.cycle_start_day == 1
+
+
+def test_cycle_25_integrates_repo_base_init_and_mobile_summary(db_session: Session):
+    """Con ciclo día 25 (desde 2026-12), verifica transacciones, BASE Día 1 del ciclo y resumen móvil."""
+    from backend.database.componentes.sqlite_crud import SQLiteRepository
+    from backend.domain.models.budgets import MonthlyBudget
+    from backend.services.mobile.summary_service import get_mobile_monthly_summary
+    from backend.services.safety_guard import ensure_current_month_initialized
+
+    # Regla activa para 2026-12 (25/11/2026 .. 24/12/2026)
+    db_session.add(
+        FinancialCycleRule(
+            effective_from_month="2026-12",
+            cycle_start_day=25,
+            effective_start_date=datetime.date(2026, 11, 25),
+        )
+    )
+    cat_inc = Category(name="Ingresos Netos", type="income")
+    cat_wants = Category(name="Deseos (30%)", type="expense")
+    db_session.add_all([cat_inc, cat_wants])
+    db_session.flush()
+    sub_nom = Subcategory(name="Salario NETO", category_id=cat_inc.id)
+    sub_ocio = Subcategory(name="Ocio", category_id=cat_wants.id)
+    db_session.add_all([sub_nom, sub_ocio])
+    db_session.flush()
+
+    db_session.add(MonthlyBudget(month="BASE", subcategory_id=sub_nom.id, amount=2000.0))
+    db_session.add_all([
+        Transaction(date=datetime.date(2026, 11, 24), amount=10.0, description="Ciclo anterior", subcategory_id=sub_ocio.id),
+        Transaction(date=datetime.date(2026, 11, 25), amount=30.0, description="Inicio dic", subcategory_id=sub_ocio.id),
+        Transaction(date=datetime.date(2026, 12, 24), amount=20.0, description="Fin dic", subcategory_id=sub_ocio.id),
+        Transaction(date=datetime.date(2026, 12, 25), amount=40.0, description="Inicio ene", subcategory_id=sub_ocio.id),
+    ])
+    db_session.commit()
+
+    # 1. Materialización BASE ocurre el 25/11/2026 sobre clave 2026-12
+    assert ensure_current_month_initialized(db_session, target_date=datetime.date(2026, 11, 25)) is True
+    nom_dec = (
+        db_session.query(MonthlyBudget)
+        .filter(MonthlyBudget.month == "2026-12", MonthlyBudget.subcategory_id == sub_nom.id)
+        .first()
+    )
+    assert nom_dec is not None and nom_dec.amount == 2000.0
+
+    # 2. Repositorio filtra exactamente 25/11 .. 24/12
+    repo = SQLiteRepository(db_session)
+    dec_txs = repo.get_transactions("2026-12")
+    assert sorted(t.description for t in dec_txs) == ["Fin dic", "Inicio dic"]
+
+    # 3. Resumen móvil devuelve metadatos de ciclo y mismas transacciones
+    summary = get_mobile_monthly_summary(db_session, month="2026-12")
+    assert summary.cycle_start_day == 25
+    assert summary.cycle_start_date == "2026-11-25"
+    assert summary.cycle_end_date == "2026-12-24"
+    assert summary.total_income == 2000.0
+    assert summary.total_spent == 50.0
+    assert sorted(t.description for t in summary.transactions) == ["Fin dic", "Inicio dic"]

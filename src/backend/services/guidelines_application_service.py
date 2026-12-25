@@ -44,6 +44,12 @@ from backend.domain.schemas.guidelines import (
 from backend.services.guidelines_service import evaluate_monthly_guidelines
 from backend.services.personal_funds_service import validate_no_negative_fund_impact
 from backend.services.safety_guard import resolve_monthly_needs, sync_fund_state
+from backend.services.financial_cycle_service import (
+    get_active_cycle_start_day,
+    get_cycle_rule_specs,
+    get_financial_cycle_range_for_month,
+)
+from backend.utils.dates import is_cycle_end_window
 
 logger = logging.getLogger(__name__)
 
@@ -73,9 +79,14 @@ def get_next_month_key(month_key: str) -> str:
         return month_key
 
 
-def _month_date_bounds(month_key: str) -> Optional[Tuple[datetime.date, datetime.date]]:
-    """Retorna (primer_dia, ultimo_dia) para una clave YYYY-MM válida."""
+def _month_date_bounds(
+    month_key: str,
+    db: Optional[Session] = None,
+) -> Optional[Tuple[datetime.date, datetime.date]]:
+    """Retorna `(start_date, end_date)` del ciclo financiero de `month_key` (o mes natural sin sesión)."""
     try:
+        if db is not None:
+            return get_financial_cycle_range_for_month(db, month_key)
         y_str, m_str = month_key.split("-")
         y, m = int(y_str), int(m_str)
         last_day = calendar.monthrange(y, m)[1]
@@ -382,7 +393,7 @@ def get_monthly_guidelines_report(
     safety_status: Optional[Dict[str, Any]] = None,
 ) -> MonthlyGuidelineReport:
     """Evalúa las pautas mensuales resolviendo estrategias aplicadas y huérfanas en BD."""
-    bounds = _month_date_bounds(month_key)
+    bounds = _month_date_bounds(month_key, db)
     applied_records = (
         db.query(guideline_models.AppliedGuidelineStrategy)
         .filter(guideline_models.AppliedGuidelineStrategy.month == month_key)
@@ -519,6 +530,15 @@ def get_monthly_guidelines_report(
     )
     report.applied_strategy = applied_strategy_dict
     report.applied_strategies = applied_strategies_map
+    cycle_specs = get_cycle_rule_specs(db)
+    cycle_bounds = _month_date_bounds(month_key, db)
+    if cycle_bounds is not None:
+        report.cycle_start_day = get_active_cycle_start_day(db, month_key=month_key)
+        report.cycle_start_date = cycle_bounds[0].isoformat()
+        report.cycle_end_date = cycle_bounds[1].isoformat()
+        report.is_cycle_end_window = is_cycle_end_window(
+            datetime.date.today(), month_key, cycle_specs
+        )
 
     # Poblar subcategorías elegibles (>= importe a compensar) para evitar recortes falsos sobre 0 €
     for g_item in report.guidelines:
@@ -722,7 +742,7 @@ def revert_guideline_strategy(db: Session, request: StrategyRevertRequest) -> St
     if not applied_entry:
         # Fallback para barridos previos sin applied_strategy_id
         if request.scenario_type == "MONTH_END_SWEEP":
-            bounds = _month_date_bounds(request.month_key)
+            bounds = _month_date_bounds(request.month_key, db)
             legacy_q = db.query(tx_models.Transaction).filter(
                 tx_models.Transaction.applied_strategy_id.is_(None),
                 tx_models.Transaction.description.like("[Pauta] Barrido%"),

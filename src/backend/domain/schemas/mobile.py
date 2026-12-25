@@ -20,12 +20,21 @@ class MobileCatalogSubcategory(BaseModel):
     is_frequent: bool = False
 
 
+class MobileCycleRuleItem(BaseModel):
+    """Lightweight cycle rule mirrored to mobile for offline date-range math (Spec 019)."""
+    effective_from_month: str
+    cycle_start_day: int
+    effective_start_date: str
+
+
 class MobileCatalogResponse(BaseModel):
     """Full offline catalog response containing subcategories and frequent concepts."""
     device_id: str
     last_updated_utc: str
     personal_subcategories: List[MobileCatalogSubcategory]
     frequent_concepts: List[str] = Field(default_factory=list)
+    cycle_start_day: int = 1
+    cycle_rules: List[MobileCycleRuleItem] = Field(default_factory=list)
 
 
 class MobileTransactionPayload(BaseModel):
@@ -169,6 +178,9 @@ class MobileMonthlySummaryResponse(BaseModel):
     savings: Optional[MobileCategorySummary] = None
     subcategories: List[Dict[str, Any]] = Field(default_factory=list)
     transactions: List[MobileHistoricalTransactionItem] = Field(default_factory=list)
+    cycle_start_day: int = 1
+    cycle_start_date: Optional[str] = None
+    cycle_end_date: Optional[str] = None
 
 
 class MobileVersionResponse(BaseModel):

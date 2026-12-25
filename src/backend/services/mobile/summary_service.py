@@ -33,7 +33,11 @@ from backend.services.safety_guard import (
     get_effective_monthly_budgets,
     resolve_monthly_needs,
 )
-from backend.utils.dates import month_date_range
+from backend.services.financial_cycle_service import (
+    get_active_cycle_start_day,
+    get_financial_cycle_range_for_month,
+    resolve_current_cycle_key,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -65,13 +69,14 @@ def get_mobile_monthly_summary(
     month: Optional[str] = None,
 ) -> MobileMonthlySummaryResponse:
     """Calcula el resumen de ejecución presupuestaria del mes (50/30/20) y fondo de seguridad."""
-    current_m = month_key or month or date.today().strftime("%Y-%m")
+    current_m = month_key or month or resolve_current_cycle_key(db)
     categories = db.query(Category).order_by(Category.id).all()
 
     effective_budgets = get_effective_monthly_budgets(db, current_m)
     effective_map = {b.subcategory_id: float(b.amount or 0.0) for b in effective_budgets}
 
-    start_d, end_d = month_date_range(current_m)
+    start_d, end_d = get_financial_cycle_range_for_month(db, current_m)
+    cycle_start_day = get_active_cycle_start_day(db, month_key=current_m)
     txs = (
         db.query(Transaction)
         .options(joinedload(Transaction.subcategory).joinedload(Subcategory.category))
@@ -289,6 +294,9 @@ def get_mobile_monthly_summary(
         savings=savings_summary,
         subcategories=subcat_summary_list,
         transactions=[_to_historical_transaction_item(tx) for tx in txs],
+        cycle_start_day=cycle_start_day,
+        cycle_start_date=start_d.isoformat(),
+        cycle_end_date=end_d.isoformat(),
     )
 
 
@@ -333,7 +341,7 @@ def update_mobile_budget(
         db.add(budget_entry)
     db.flush()
 
-    today_ym = date.today().strftime("%Y-%m")
+    today_ym = resolve_current_cycle_key(db)
     if target_month != "BASE" and target_month <= today_ym:
         subcat = db.query(Subcategory).filter(Subcategory.id == target_subcat_id).first()
         if subcat and is_emergency_fund_subcategory(subcat):

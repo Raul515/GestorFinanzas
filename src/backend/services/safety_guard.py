@@ -21,6 +21,10 @@ from backend.domain.models import categories as cat_models
 from backend.domain.models import transactions as tx_models
 from backend.domain.models.emergency_fund import EmergencyFund
 from backend.domain.schemas.emergency_fund import SafetyStatusResponse
+from backend.services.financial_cycle_service import (
+    get_financial_cycle_range_for_month,
+    resolve_current_cycle_key,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +62,7 @@ def ensure_current_month_initialized(
     únicamente para subcategorías que aún no tengan fila propia y nunca sobre meses
     personalizados completamente (CUSTOM_FULL) ni en meses futuros/pasados.
     """
-    current_ym = (target_date or datetime.date.today()).strftime("%Y-%m")
+    current_ym = resolve_current_cycle_key(db, target_date)
     init_row = (
         db.query(pres_models.BudgetMonthInitialization)
         .filter(pres_models.BudgetMonthInitialization.month == current_ym)
@@ -163,7 +167,7 @@ def get_effective_monthly_budgets(
             .all()
         )
 
-    current_ym = (target_date or datetime.date.today()).strftime("%Y-%m")
+    current_ym = resolve_current_cycle_key(db, target_date)
     if month == current_ym:
         ensure_current_month_initialized(db, target_date=target_date)
 
@@ -196,7 +200,7 @@ def resolve_monthly_needs(db: Session, mes: Optional[str] = None) -> float:
     if not subcat_ids:
         return 0.0
 
-    target_mes = mes or datetime.date.today().strftime("%Y-%m")
+    target_mes = mes or resolve_current_cycle_key(db)
     effective = get_effective_monthly_budgets(db, target_mes)
     val = sum(float(p.amount or 0.0) for p in effective if p.subcategory_id in subcat_ids)
     if val > 0:
@@ -241,10 +245,8 @@ def resolve_monthly_needs(db: Session, mes: Optional[str] = None) -> float:
         .first()
     )
     if recent_tx and recent_tx.date:
-        tx_date = recent_tx.date
-        last_day = calendar.monthrange(tx_date.year, tx_date.month)[1]
-        start_d = datetime.date(tx_date.year, tx_date.month, 1)
-        end_d = datetime.date(tx_date.year, tx_date.month, last_day)
+        tx_cycle_key = resolve_current_cycle_key(db, recent_tx.date)
+        start_d, end_d = get_financial_cycle_range_for_month(db, tx_cycle_key)
         month_txs = (
             db.query(tx_models.Transaction)
             .filter(

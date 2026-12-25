@@ -42,6 +42,7 @@ from backend.services.safety_guard import (
     evaluate_safety_status,
     resolve_monthly_needs,
 )
+from backend.services.financial_cycle_service import resolve_current_cycle_key
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +71,7 @@ def _build_fund_summaries(
 ) -> Tuple[List[PersonalFundSummaryItem], Dict[int, PersonalFundSummaryItem]]:
     """Calcula el estado acumulado de todas las huchas elegibles hasta la fecha actual real."""
     ref_date = target_date or datetime.date.today()
-    current_ym = ref_date.strftime("%Y-%m")
+    current_ym = resolve_current_cycle_key(db, ref_date)
     ensure_current_month_initialized(db, target_date=ref_date)
 
     eligible_pairs = _get_eligible_subcategories(db)
@@ -217,7 +218,7 @@ def get_personal_funds_overview(
 ) -> PersonalFundsOverviewResponse:
     """Retorna la vista consolidada de saldos, metas, historial de movimientos y estado del Fondo de Emergencia."""
     ref_date = target_date or datetime.date.today()
-    current_ym = ref_date.strftime("%Y-%m")
+    current_ym = resolve_current_cycle_key(db, ref_date)
     items, by_id = _build_fund_summaries(db, target_date=ref_date)
 
     total_available = round(sum(i.available_balance for i in items), 2)
@@ -280,7 +281,7 @@ def withdraw_from_fund(
 ) -> PersonalFundActionResponse:
     """Registra una retirada parcial de un fondo/hucha sin alterar el 50/30/20 mensual."""
     ref_date = target_date or datetime.date.today()
-    current_ym = ref_date.strftime("%Y-%m")
+    current_ym = resolve_current_cycle_key(db, ref_date)
     _, by_id = _build_fund_summaries(db, target_date=ref_date)
 
     fund = by_id.get(subcategory_id)
@@ -349,7 +350,7 @@ def reset_fund_to_zero(
 ) -> PersonalFundActionResponse:
     """Pone una hucha a 0,00 € registrando una retirada por su saldo disponible completo."""
     ref_date = target_date or datetime.date.today()
-    current_ym = ref_date.strftime("%Y-%m")
+    current_ym = resolve_current_cycle_key(db, ref_date)
     _, by_id = _build_fund_summaries(db, target_date=ref_date)
 
     fund = by_id.get(subcategory_id)
@@ -398,7 +399,7 @@ def transfer_between_funds(
         raise ValueError("La hucha origen y la hucha destino deben ser distintas.")
 
     ref_date = target_date or datetime.date.today()
-    current_ym = ref_date.strftime("%Y-%m")
+    current_ym = resolve_current_cycle_key(db, ref_date)
     _, by_id = _build_fund_summaries(db, target_date=ref_date)
 
     src = by_id.get(request.from_subcategory_id)
@@ -525,7 +526,7 @@ def delete_fund_movement(
         return False
 
     ref_date = target_date or datetime.date.today()
-    current_ym = ref_date.strftime("%Y-%m")
+    current_ym = resolve_current_cycle_key(db, ref_date)
     _, by_id = _build_fund_summaries(db, target_date=ref_date)
 
     if mov.transfer_group_id:

@@ -31,6 +31,10 @@ from backend.services.safety_guard import (
     apply_ef_budget_delta,
     get_effective_monthly_budgets,
 )
+from backend.services.financial_cycle_service import (
+    get_financial_cycle_range_for_month,
+    resolve_current_cycle_key,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -149,14 +153,14 @@ class PersonalFinanceMixin:
 
     # 2. Transacciones
     def get_transactions(self, month: Optional[str] = None) -> List[trans_model.Transaction]:
-        """Obtiene las transacciones registradas, filtrando opcionalmente por mes (YYYY-MM)."""
+        """Obtiene las transacciones registradas, filtrando opcionalmente por ciclo financiero (YYYY-MM)."""
         query = self.db.query(trans_model.Transaction)
         if month and month != "BASE" and "-" in month:
             try:
-                year, m = map(int, month.split("-"))
+                start_d, end_d = get_financial_cycle_range_for_month(self.db, month)
                 query = query.filter(
-                    trans_model.Transaction.date >= datetime.date(year, m, 1),
-                    trans_model.Transaction.date <= datetime.date(year, m, calendar.monthrange(year, m)[1]),
+                    trans_model.Transaction.date >= start_d,
+                    trans_model.Transaction.date <= end_d,
                 )
             except ValueError as exc:
                 logger.warning("Formato de mes no interpretable en get_transactions ('%s'): %s", month, exc)
@@ -325,7 +329,7 @@ class PersonalFinanceMixin:
         month_val = str(data.get("month", ""))
         sub_id = int(data.get("subcategory_id", 0))
         amt_val = round(float(data.get("amount", 0.0) or 0.0), 2)
-        current_ym = (target_date or datetime.date.today()).strftime("%Y-%m")
+        current_ym = resolve_current_cycle_key(self.db, target_date)
 
         db_item = (
             self.db.query(pres_model.MonthlyBudget)
@@ -373,7 +377,7 @@ class PersonalFinanceMixin:
         if not budgets:
             return []
 
-        current_ym = (target_date or datetime.date.today()).strftime("%Y-%m")
+        current_ym = resolve_current_cycle_key(self.db, target_date)
         months_set = set()
         parsed_items = []
         for p in budgets:

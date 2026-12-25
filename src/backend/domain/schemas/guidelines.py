@@ -122,6 +122,10 @@ class MonthlyGuidelineReport(BaseModel):
     is_empty_month: bool = False
     wants_target_adjustment: float = 0.0
     effective_target_wants: float = 0.0
+    cycle_start_day: int = 1
+    cycle_start_date: Optional[str] = None
+    cycle_end_date: Optional[str] = None
+    is_cycle_end_window: Optional[bool] = None
 
 
 class AnnualGuidelineItem(BaseModel):

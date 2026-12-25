@@ -40,7 +40,13 @@ def get_financial_profile(
     """
     logger.info("Ejecutando herramienta 'get_financial_profile' para mes: %s", month)
     try:
-        target_month = month or datetime.date.today().strftime("%Y-%m")
+        from backend.services.financial_cycle_service import resolve_current_cycle_key
+        db_sess = getattr(repo, "db", None)
+        target_month = month or (
+            resolve_current_cycle_key(db_sess)
+            if db_sess is not None
+            else datetime.date.today().strftime("%Y-%m")
+        )
 
         # 1. Recuperar categorías y subcategorías
         categories = repo.get_categories()
