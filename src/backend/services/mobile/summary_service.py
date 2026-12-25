@@ -40,8 +40,8 @@ logger = logging.getLogger(__name__)
 
 def _to_historical_transaction_item(tx: Transaction) -> MobileHistoricalTransactionItem:
     """Convierte un modelo Transaction ORM en MobileHistoricalTransactionItem."""
-    sub = tx.subcategory
-    cat_name = sub.category.name if sub and sub.category else "Sin Categoría"
+    sub = getattr(tx, "subcategory", None)
+    cat_name = sub.category.name if sub and getattr(sub, "category", None) else "General"
     r_fn = getattr(tx, "receipt_filename", None)
     tx_type = "INCOME" if is_income_cat_canonical(sub.category if sub else None) else "EXPENSE"
     return MobileHistoricalTransactionItem(
@@ -50,8 +50,8 @@ def _to_historical_transaction_item(tx: Transaction) -> MobileHistoricalTransact
         amount=float(tx.amount),
         description=tx.description or "",
         type=tx_type,
-        subcategory_id=tx.subcategory_id,
-        subcategory_name=sub.name if sub else "",
+        subcategory_id=int(tx.subcategory_id) if tx.subcategory_id is not None else -1,
+        subcategory_name=sub.name if sub else "Sin Subcategoría",
         category_name=cat_name,
         receipt_filename=r_fn,
         receipt_url=f"/api/mobile/receipts/{r_fn}" if r_fn else None,
@@ -72,7 +72,13 @@ def get_mobile_monthly_summary(
     effective_map = {b.subcategory_id: float(b.amount or 0.0) for b in effective_budgets}
 
     start_d, end_d = month_date_range(current_m)
-    txs = db.query(Transaction).filter(Transaction.date.between(start_d, end_d)).all()
+    txs = (
+        db.query(Transaction)
+        .options(joinedload(Transaction.subcategory).joinedload(Subcategory.category))
+        .filter(Transaction.date.between(start_d, end_d))
+        .order_by(Transaction.date.desc(), Transaction.id.desc())
+        .all()
+    )
 
     spent_by_subcat: Dict[int, float] = defaultdict(float)
     income_total = 0.0
@@ -282,6 +288,7 @@ def get_mobile_monthly_summary(
         wants=wants_summary,
         savings=savings_summary,
         subcategories=subcat_summary_list,
+        transactions=[_to_historical_transaction_item(tx) for tx in txs],
     )
 
 

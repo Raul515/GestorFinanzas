@@ -197,13 +197,27 @@ def test_get_monthly_summary_and_update_budget_api(client: TestClient, db_sessio
     assert resp_b.status_code == 200
     assert resp_b.json()["success"] is True
 
-    # 2. Consultar resumen
+    # 2. Insertar transacción de gasto y consultar resumen
+    tx = Transaction(
+        date=date(2026, 11, 12),
+        subcategory_id=sub.id,
+        amount=42.50,
+        description="Compra semanal",
+    )
+    db_session.add(tx)
+    db_session.commit()
+
     resp_s = client.get("/api/mobile/summary?month=2026-11", headers=auth_headers)
     assert resp_s.status_code == 200
     s_data = resp_s.json()
     assert s_data["month"] == "2026-11"
     assert s_data["needs"]["budget"] == 300.0
     assert any(item["subcategory_name"] == "Supermercado" for item in s_data["subcategories"])
+    assert len(s_data["transactions"]) == 1
+    assert s_data["transactions"][0]["description"] == "Compra semanal"
+    assert s_data["transactions"][0]["type"] == "EXPENSE"
+    assert s_data["transactions"][0]["date"] == "2026-11-12"
+    assert s_data["transactions"][0]["amount"] == 42.50
 
 
 def test_get_mobile_status_api(client: TestClient, db_session: Session):

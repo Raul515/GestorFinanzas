@@ -407,6 +407,13 @@ def test_get_mobile_monthly_summary_and_budget_update(populated_db: Session):
     assert summary.emergency_fund is not None
     assert summary.emergency_fund.target_amount > 0
     assert len(summary.subcategories) >= 1
+    assert len(summary.transactions) == 2
+    assert summary.transactions[0].description == "Desayunos semana"
+    assert summary.transactions[0].type == "EXPENSE"
+    assert summary.transactions[0].date == "2026-11-05"
+    assert summary.transactions[1].description == "Nómina Noviembre"
+    assert summary.transactions[1].type == "INCOME"
+    assert summary.transactions[1].date == "2026-11-01"
 
 
 def test_mobile_monthly_summary_zero_income_503020_and_month_switch(populated_db: Session):
@@ -446,6 +453,7 @@ def test_mobile_monthly_summary_zero_income_503020_and_month_switch(populated_db
     assert sum_sep.total_income == 0.0
     assert sum_sep.total_spent == 0.0
     assert sum_sep.remaining_budget == 0.0
+    assert sum_sep.transactions == []
 
 
 def test_mobile_apk_ota_version_and_publish(tmp_path: Path):

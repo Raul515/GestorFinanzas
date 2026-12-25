@@ -136,6 +136,21 @@ class MobileEmergencyFundSummary(BaseModel):
     is_funded: bool
 
 
+class MobileHistoricalTransactionItem(BaseModel):
+    """Historical transaction record for fast mobile search."""
+    id: int
+    date: str
+    amount: float
+    description: str
+    type: Optional[str] = "EXPENSE"
+    subcategory_id: int
+    subcategory_name: str
+    category_name: str
+    receipt_filename: Optional[str] = None
+    receipt_url: Optional[str] = None
+    mobile_event_id: Optional[str] = None
+
+
 class MobileMonthlySummaryResponse(BaseModel):
     """Full monthly budget summary for mobile 'Mi Mes' view."""
     month: str
@@ -153,6 +168,7 @@ class MobileMonthlySummaryResponse(BaseModel):
     wants: Optional[MobileCategorySummary] = None
     savings: Optional[MobileCategorySummary] = None
     subcategories: List[Dict[str, Any]] = Field(default_factory=list)
+    transactions: List[MobileHistoricalTransactionItem] = Field(default_factory=list)
 
 
 class MobileVersionResponse(BaseModel):
@@ -165,21 +181,6 @@ class MobileVersionResponse(BaseModel):
     apk_size_bytes: Optional[int] = Field(None, description="File size in bytes")
     release_notes: Optional[str] = Field(None, description="Release changelog notes")
     released_at_utc: Optional[str] = None
-
-
-class MobileHistoricalTransactionItem(BaseModel):
-    """Historical transaction record for fast mobile search."""
-    id: int
-    date: str
-    amount: float
-    description: str
-    type: Optional[str] = "EXPENSE"
-    subcategory_id: int
-    subcategory_name: str
-    category_name: str
-    receipt_filename: Optional[str] = None
-    receipt_url: Optional[str] = None
-    mobile_event_id: Optional[str] = None
 
 
 class MobileSearchResponse(BaseModel):
