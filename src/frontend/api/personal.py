@@ -555,3 +555,38 @@ def revert_guideline_strategy(month_key: str, scenario_type: str = "NEEDS_SURPLU
     if res is not None:
         http.clear_cache_hook("clear_annual_cache")
     return res
+
+
+def get_financial_cycle_config() -> Optional[Dict[str, Any]]:
+    """Obtiene la configuración e historial de vigencias del ciclo financiero personal."""
+    return http.request(
+        "GET",
+        "/settings/financial-cycle",
+        default=None,
+        log_context="get_financial_cycle_config",
+    )
+
+
+def preview_financial_cycle_change(cycle_start_day: int) -> Optional[Dict[str, Any]]:
+    """Calcula la vista previa determinista de cambiar el día de inicio del mes financiero."""
+    return http.request(
+        "GET",
+        "/settings/financial-cycle/preview",
+        params={"cycle_start_day": int(cycle_start_day)},
+        default=None,
+        log_context=f"preview_financial_cycle_change({cycle_start_day})",
+    )
+
+
+def update_financial_cycle_day(cycle_start_day: int) -> Optional[Dict[str, Any]]:
+    """Actualiza el día de inicio del mes financiero personal e invalida cachés relacionadas."""
+    res = http.request(
+        "PUT",
+        "/settings/financial-cycle",
+        json={"cycle_start_day": int(cycle_start_day)},
+        default=None,
+        log_context=f"update_financial_cycle_day({cycle_start_day})",
+    )
+    if res is not None:
+        http.clear_cache_hook("clear_annual_cache")
+    return res

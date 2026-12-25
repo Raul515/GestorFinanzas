@@ -111,6 +111,65 @@ def render_base_budget_settings_view(categorias: List[Dict[str, Any]], todas_sub
 
         # SEPARADOR Y EXPLICACIÓN DEL ADMINISTRADOR DE SUBCATEGORÍAS
         st.markdown("<br>", unsafe_allow_html=True)
+        st.caption("Define qué día del mes comienza tu ciclo financiero personal (por ejemplo, el día de cobro de tu nómina). La Cuenta Conjunta permanece siempre en meses naturales.")
+
+        # 1B. EXPANDER: CICLO FINANCIERO MENSUAL (SPEC 019)
+        cycle_cfg = api_client.get_financial_cycle_config()
+        with st.expander("📅 Ciclo Financiero Mensual (Perfil Personal)", expanded=False):
+            if not cycle_cfg:
+                st.warning("No se pudo cargar la configuración del ciclo financiero desde el backend.")
+            else:
+                active_day = int(cycle_cfg.get("cycle_start_day", 1) or 1)
+                cur_m_key = str(cycle_cfg.get("current_month_key", ""))
+                cur_start = _format_datetime_es(cycle_cfg.get("current_cycle_start"))
+                cur_end = _format_datetime_es(cycle_cfg.get("current_cycle_end"))
+                st.info(
+                    f"**Ciclo actual ({cur_m_key})**: inicia el día **{active_day}** "
+                    f"({cur_start} – {cur_end}). "
+                    f"Los meses pasados nunca se alteran al cambiar este ajuste."
+                )
+
+                pending_rule = cycle_cfg.get("pending_rule")
+                if pending_rule:
+                    st.warning(
+                        f"Cambio programado pendiente: día **{pending_rule.get('cycle_start_day')}** "
+                        f"a partir de **{pending_rule.get('effective_from_month')}** "
+                        f"(desde el {_format_datetime_es(pending_rule.get('effective_start_date'))})."
+                    )
+
+                new_day = st.selectbox(
+                    "Día de inicio del mes financiero (1–28)",
+                    options=list(range(1, 29)),
+                    index=max(0, min(27, active_day - 1)),
+                    key="sel_financial_cycle_start_day",
+                    help="Días 1–15 financian el propio mes; días 16–28 financian el mes siguiente (regla de mayoría de días).",
+                )
+
+                if int(new_day) != active_day:
+                    preview = api_client.preview_financial_cycle_change(int(new_day))
+                    if preview:
+                        msg = str(preview.get("message", ""))
+                        if preview.get("uses_grace_window"):
+                            st.success(f"✅ {msg}")
+                        elif preview.get("scenario") == "DEFERRED_STRATEGY_SAFEGUARD":
+                            st.warning(f"⚠️ {msg}")
+                        else:
+                            st.info(f"ℹ️ {msg}")
+                    if st.button(
+                        f"💾 Guardar inicio en día {new_day}",
+                        width="stretch",
+                        key="btn_save_financial_cycle_day",
+                    ):
+                        saved = api_client.update_financial_cycle_day(int(new_day))
+                        if saved is not None:
+                            st.cache_data.clear()
+                            st.success(f"Ciclo financiero actualizado (día {new_day}).")
+                            st.session_state.pop("personal_active_month_idx", None)
+                            st.rerun()
+                        else:
+                            st.error("No se pudo actualizar el ciclo financiero.")
+
+        st.markdown("<br>", unsafe_allow_html=True)
         st.caption("Personaliza y organiza los conceptos de gasto y ahorro de tu presupuesto. Añade nuevas subcategorías a tu medida o renombra y elimina aquellas personalizadas que hayas creado y ya no utilices.")
 
         # 2. EXPANDER: GESTIÓN DE SUBCATEGORÍAS PERSONALIZADAS (DEBAJO)

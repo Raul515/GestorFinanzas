@@ -48,6 +48,23 @@ def _format_datetime_es(raw: Any) -> str:
 def render_personal_annual_view(year_selected: int, categorias: List[Dict[str, Any]], todas_subcats: List[Dict[str, Any]], colores_cabecera: Dict[str, str], ingresos_name: str, necesidades_name: str, deseos_name: str, ahorro_name: str) -> None:
     """Renderiza la pestaña de Resumen Anual personal."""
     st.header(f"Resumen Anual - Año: {year_selected}")
+    cycle_cfg = api_client.get_financial_cycle_config() or {}
+    if int(cycle_cfg.get("cycle_start_day", 1) or 1) != 1 or (cycle_cfg.get("rules") or []):
+        from backend.utils.dates import CycleRuleSpec, cycle_date_range
+        rule_specs = [
+            CycleRuleSpec(
+                effective_from_month=str(r["effective_from_month"]),
+                cycle_start_day=int(r["cycle_start_day"]),
+                effective_start_date=date.fromisoformat(str(r["effective_start_date"])),
+            )
+            for r in (cycle_cfg.get("rules") or [])
+        ]
+        y_start, _ = cycle_date_range(f"{year_selected}-01", rule_specs)
+        _, y_end = cycle_date_range(f"{year_selected}-12", rule_specs)
+        if y_start != date(year_selected, 1, 1) or y_end != date(year_selected, 12, 31):
+            st.caption(
+                f"📅 Ciclos financieros {year_selected}: del **{y_start.strftime('%d/%m/%Y')}** al **{y_end.strftime('%d/%m/%Y')}**"
+            )
 
     if not categorias:
         st.info("La base de datos está vacía o el backend no está corriendo. Revisa que FastAPI esté funcionando.")

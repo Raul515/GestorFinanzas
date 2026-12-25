@@ -213,7 +213,11 @@ def render_monthly_guidelines_expander(
         # 3. Detalle de Pautas y Estrategias Activas
         today = datetime.date.today()
         current_ym = today.strftime("%Y-%m")
-        is_month_end_window = (today.day >= 26 and m_key == current_ym) or (m_key < current_ym)
+        backend_sweep_flag = getattr(report, "is_cycle_end_window", None)
+        if isinstance(backend_sweep_flag, bool):
+            is_month_end_window = backend_sweep_flag
+        else:
+            is_month_end_window = (today.day >= 26 and m_key == current_ym) or (m_key < current_ym)
         unassigned_cash = float(report.unassigned_amount or 0.0)
         is_sweep_active = is_month_end_window and unassigned_cash > 5.0 and bool(savings_subcats)
 

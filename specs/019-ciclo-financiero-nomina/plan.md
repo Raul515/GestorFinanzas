@@ -41,7 +41,7 @@ Ejecución estrictamente **fase a fase** en la rama `feat/spec-019-ciclo-financi
 
 ---
 
-## Fase 3: Interfaz PC (Streamlit) — Ajustes, Gestión Mensual, Pautas y Resumen Anual (Pendiente)
+## Fase 3: Interfaz PC (Streamlit) — Ajustes, Gestión Mensual, Pautas y Resumen Anual (Completada)
 
 - **Objetivo**: Permitir configurar el día de inicio del mes financiero en Ajustes con vista previa en vivo, mostrar el rango real de cada ciclo en Gestión Mensual y Resumen Anual, y activar el Barrido según el cierre real del ciclo.
 - **Entregables**:
