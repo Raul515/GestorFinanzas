@@ -327,6 +327,34 @@ Fusión final: Merge en develop tras 100% de tests y validación completa
   5. `src/mobile/public-pwa/sw.js` (`v18`), `src/mobile/package.json` (`1.5.1`), `src/mobile/src/App.tsx` (`"1.5.1"`), build `src/mobile/dist/` (`npm run build:pwa`).
 - **Verificación Prevista**: `npx tsc --noEmit`, `npm run build:pwa` y `pytest -v tests/integration/test_mobile_api.py`.
 
+### Fase 23: Backend SSOT — Transacciones Mensuales en `/api/mobile/summary` (Pendiente)
+- **Objetivo**: Enriquecer la respuesta de `GET /api/mobile/summary?month=YYYY-MM` con el listado completo de transacciones reales del mes (`transactions`) para alimentar calendarios y gráficos evolutivos de cualquier mes histórico con 0 consultas SQL adicionales, preservando retrocompatibilidad total (incluido `POST /api/mobile/budget`).
+- **Entregables Previstos**:
+  1. `src/backend/domain/schemas/mobile.py`: añadir `transactions: List[MobileHistoricalTransactionItem] = Field(default_factory=list)` a `MobileMonthlySummaryResponse`.
+  2. `src/backend/services/mobile/summary_service.py`: cargar `joinedload(Transaction.subcategory).joinedload(Subcategory.category)` en `get_mobile_monthly_summary()`, ordenar las transacciones del mes por fecha descendente e `id` descendente y devolver `transactions=[_to_historical_transaction_item(tx) for tx in txs]`.
+  3. Tests unitarios y de integración en `tests/unit/test_mobile_sync_service.py` y `tests/integration/test_mobile_api.py` validando la presencia, orden, tipos (`EXPENSE`/`INCOME`), retrocompatibilidad y meses vacíos en `/api/mobile/summary`.
+- **Verificación Prevista**: `.\venv\Scripts\pytest -v tests/unit/test_mobile_sync_service.py tests/integration/test_mobile_api.py` y `.\venv\Scripts\python -m compileall src tests`.
+
+### Fase 24: Cliente Móvil — Rediseño Analítico de `Mi Mes`, Calendarios y Detalle con *Swipe* (Pendiente)
+- **Objetivo**: Retirar la lista editable de presupuestos en `MonthlySummaryView.tsx` y construir el nuevo panel analítico móvil con Donut SVG interactivo, Calendario Mensual Global con popover, Vista Multi-Pantalla de Detalle por Categoría con *swipe* (Calendario + Gráfico Lineal + Desglose/KPIs), soporte offline completo y actualización automática PWA (`v1.5.2` / `sw.js v19`).
+- **Decisiones de Diseño Aprobadas (RF-27)**:
+  - **Orden de `Mi Mes` (Opción 1B)**: Tarjetas Balance → Barras 50/30/20 (conservadas por ahora) → Donut Interactivo → Calendario Mensual Global → Fondo de Seguridad. Se retira la lista editable de presupuestos (exclusiva de PC).
+  - **Partidas Fijas vs Transacciones**:
+    - Calendarios (Opción 2A): solo transacciones con fecha real (`DD/MM/AAAA`) + nota informativa `📌 +X,XX € en partidas fijas presupuestadas este mes` si `budgeted_amount > 0`.
+    - Gráfico lineal evolutivo (Opción 2C): curva acumulada día a día arrancando en Día 1 desde el fijo presupuestado (`MonthlyBudget`) + línea punteada de objetivo 50/30/20 + selector `Acumulado | Diario`.
+  - **Casos borde del Donut**: en déficit o sin ingresos, `Sin Asignar` = `0 €` (oculto), reparto 100 % sobre `total_spent` con aviso central; pulsar `Sin Asignar` muestra resumen libre sin botón de detalle.
+  - **Calendario Global**: puntos coloreados por bloque (Esmeralda Necesidad, Ámbar Deseo, Índigo Ahorro, Sky Ingreso), dejando abierta la posibilidad de conmutar a puntos simples (`🔴 Gasto` / `🟢 Ingreso`) tras pruebas reales; popover `DayTransactionsSheet` con formato `DD/MM/AAAA` y visor de tickets.
+  - **Detalle con *Swipe***: 3 pantallas (`Calendario` ↔ `Evolución` ↔ `Desglose y Métricas`) con gesto horizontal y pestañas clicables.
+  - **Versión y PWA**: versión **`1.5.2`** (`code: 16`) y `CACHE_NAME` `gestor-finanzas-mobile-v19` en `public-pwa/sw.js`, compilando `src/mobile/dist/` con `npm run build:pwa`.
+- **Entregables Previstos**:
+  1. `src/mobile/src/types.ts`: añadir `transactions?: HistoricalTransactionItem[]` a `MobileMonthlySummary`.
+  2. `src/mobile/src/utils/monthlyAnalytics.ts`: motor puro de fusión/deduplicación (`summary.transactions` + `historyCache` + `PENDING_SYNC`), segmentos del Donut, matriz de calendario L–D, serie evolutiva acumulada/diaria y KPIs/ranking por subcategoría.
+  3. `src/mobile/src/components/MonthlyDonutChart.tsx`: Donut SVG interactivo + tarjeta resumen contextual + casos borde.
+  4. `src/mobile/src/components/MonthlyCalendar.tsx` y `DayTransactionsSheet.tsx`: calendario reutilizable (global y por bloque) y popover del día con `ReceiptViewerModal`.
+  5. `src/mobile/src/components/CategoryLineChart.tsx` y `CategoryDetailModal.tsx`: gráfico lineal SVG interactivo + modal de 3 pantallas con *swipe* horizontal y pestañas.
+  6. `src/mobile/src/components/MonthlySummaryView.tsx` y `src/mobile/src/App.tsx`: integración de los nuevos componentes, paso de `historyCache`, retirada de la lista editable de presupuestos, bump a `1.5.2` (`code: 16`), `public-pwa/sw.js` (`v19`), `package.json` (`1.5.2`) y build `src/mobile/dist/`.
+- **Verificación Prevista**: `npx tsc --noEmit`, `npm run build:pwa` y `.\venv\Scripts\pytest -v tests/integration/test_mobile_api.py`.
+
 ### Incidencias Detectadas en Pruebas Reales con Xiaomi / Android (HyperOS/MIUI) — Plan para Próxima Sesión
 - **Fecha**: 2026-11-23.
 - **Contexto**: Pruebas de campo con usuario en dispositivo Xiaomi real (Android con HyperOS/MIUI) conectado vía red local Wi-Fi al servidor FastAPI.

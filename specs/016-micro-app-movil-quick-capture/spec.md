@@ -238,6 +238,40 @@ El objetivo de la **Especificación 016** es desarrollar una **micro-aplicación
   - Sincronización con Atajos 1-Tap y Agrupación en `ManagePresetsModal`: Al precargar un atajo rápido en `QuickCaptureView` se sincroniza `activeBlock` con la categoría de su subcategoría; en `ManagePresetsModal.tsx`, los desplegables de subcategoría (edición y alta de nuevo atajo) se agrupan con `<optgroup>` por los 3 bloques de gasto.
   - Actualización Automática PWA: Versión de la app actualizada a **`1.5.1`** (`code: 15`) y `CACHE_NAME` en `public-pwa/sw.js` incrementado a **`gestor-finanzas-mobile-v18`**, recompilando `src/mobile/dist/` (`npm run build:pwa`). Sin cambios requeridos en backend.
 
+- **RF-27 (Rediseño Analítico de `Mi Mes` y Calendarios en App Móvil — Fases 23 y 24)**:
+  - **Contrato Backend SSOT de Transacciones Mensuales (Fase 23)**:
+    - `MobileMonthlySummaryResponse` (`GET /api/mobile/summary?month=YYYY-MM`) incorpora el campo retrocompatible `transactions: List[MobileHistoricalTransactionItem] = Field(default_factory=list)` con todas las transacciones reales del mes consultado (tanto de PC como de móvil), cargadas mediante `joinedload` en la misma consulta ya existente (0 queries adicionales en SQLite) y ordenadas por fecha descendente e `id` descendente.
+    - Se mantiene operativo `POST /api/mobile/budget` en el backend por retrocompatibilidad con APKs anteriores, retirándose únicamente su exposición y edición en la interfaz móvil.
+  - **Estructura de la Vista `Mi Mes` (Opción 1B — Fase 24)**:
+    - Se retira de `MonthlySummaryView.tsx` la lista editable `"Presupuestos por Categoría"` (la edición de presupuestos queda exclusivamente en PC).
+    - Orden vertical confirmado de `Mi Mes`:
+      1. Cabecera con selector de mes (`◀`, `<select>`, `▶`, recarga).
+      2. Tarjetas gemelas compactas (*Gastado Total / Ingresos* y *Disponible*).
+      3. Bloque **Presupuesto 50/30/20** (3 barras horizontales conservadas por ahora encima del gráfico circular).
+      4. **Gráfico Circular Interactivo (Donut)** por bloque (`Necesidades`, `Deseos`, `Ahorro`, `Sin Asignar`) + tarjeta contextual del sector seleccionado.
+      5. **Calendario Mensual Global** con popover al pulsar un día marcado.
+      6. Tarjeta del **Fondo de Seguridad**.
+  - **Gráfico Circular Interactivo (Donut SVG) y Casos Borde**:
+    - Representa el **Real Total del mes** (`MonthlyBudget + ∑ Transacciones`) con paleta móvil consistente: `Necesidades (50%)` Esmeralda (`#10B981`), `Deseos (30%)` Ámbar (`#F59E0B`), `Ahorro e Inversión (20%)` Índigo (`#6366F1`) y `Sin Asignar` Gris pizarra (`#64748B`).
+    - Cuando `total_income > 0` y `total_spent <= total_income`, el 100 % equivale a los ingresos netos reales (`Necesidades + Deseos + Ahorro + Sin Asignar = 100 %`).
+    - **Caso borde Déficit / Sin ingresos** (`total_spent > total_income` o `total_income == 0`): `Sin Asignar` desaparece (`0 €`, nunca negativo), el Donut reparte el 100 % proporcionalmente sobre `total_spent` y muestra un aviso en el centro (`Déficit: -X,XX €` o `Sin ingresos aún`). En meses vacíos (`0 €` ingresos y `0 €` gastos), anillo vacío con mensaje *"Sin movimientos en este mes"*.
+    - **Interacción al pulsar un sector**:
+      - `Necesidades`, `Deseos` o `Ahorro`: muestra tarjeta resumen debajo con importe real (€), % real sobre ingresos (vs objetivo 50 % / 30 % / 20 %) y botón **`Ver detalle →`**.
+      - `Sin Asignar`: muestra resumen debajo con importe libre disponible, % sobre ingresos netos y recordatorio *"Disponible para ahorro o pautas en PC"*, **sin botón de detalle**.
+  - **Calendario Mensual Global y Regla de Partidas Fijas (Opción 2A)**:
+    - Cuadrícula mensual estándar **Lunes a Domingo** (`L M X J V S D`) sincronizada con el mes seleccionado.
+    - Marca únicamente **transacciones reales con fecha** (`DD/MM/AAAA`); las partidas fijas presupuestadas en `MonthlyBudget > 0` sin fecha se reflejan mediante nota informativa clara (`📌 +X,XX € en partidas fijas presupuestadas este mes`) para garantizar cuadre exacto con el Donut.
+    - **Indicadores visuales por día**: puntos coloreados por bloque (**Esmeralda** Necesidad, **Ámbar** Deseo, **Índigo** Ahorro, **Sky** Ingreso). *(Nota de diseño modificable: si tras uso real resulta más limpio visualmente, podrá conmutarse a puntos simples `🔴 Gasto` / `🟢 Ingreso`).*
+    - Al pulsar un día con movimientos, se abre un popover / *bottom-sheet* (`DayTransactionsSheet`) con fecha en formato español **`DD/MM/AAAA`** (Principio 13), resumen del día (`+Ingresos`, `-Gastos`), listado completo de movimientos y acceso al visor de foto del ticket (`ReceiptViewerModal`) si existe.
+  - **Vista Multi-Pantalla de Detalle por Categoría con *Swipe* (3 Pantallas)**:
+    - Accesible desde **`Ver detalle →`** del sector pulsado (`Necesidades`, `Deseos` o `Ahorro`), con cabecera (`← Volver`, bloque y mes), gesto horizontal táctil (*swipe*) y pestañas superiores clicables:
+      1. **📅 Calendario del Bloque**: calendario mensual (L–D) marcando los días con gastos de esa categoría (Opción 2A: aviso de partidas fijas presupuestadas si `budgeted_amount > 0`) y listado de movimientos del día pulsado con visor de ticket.
+      2. **📈 Evolución del Mes (Gráfico Lineal SVG — Opción 2C)**: curva **acumulada día a día** del 1 al día actual (o fin de mes en meses pasados), arrancando en el Día 1 desde el importe fijo presupuestado (`MonthlyBudget`) para coincidir al céntimo con el Donut, con **línea horizontal punteada de referencia** en el objetivo del bloque (50 % / 30 % / 20 %), tooltip táctil (`DD/MM/AAAA` e importe) y selector rápido **`Acumulado | Diario`**.
+      3. **🧩 Desglose y Métricas**: ranking de subcategorías del bloque ordenadas por importe real (diferenciando fijo presupuestado vs transacciones) y KPIs complementarios (nº de movimientos, gasto medio diario, día de mayor gasto, comparativa vs mes anterior si hay caché y proyección a fin de mes en el mes en curso).
+  - **Motor Offline, Deduplicación y Actualización PWA**:
+    - Funciones puras en `src/mobile/src/utils/monthlyAnalytics.ts` que combinan `summary.transactions` (caché mensual) con fallback a `historyCache` + `transactions` (`PENDING_SYNC`), deduplicando por `mobile_event_id`.
+    - Versión de la app actualizada a **`1.5.2`** (`code: 16`) y `CACHE_NAME` en `public-pwa/sw.js` incrementado a **`gestor-finanzas-mobile-v19`**, recompilando `src/mobile/dist/` (`npm run build:pwa`).
+
 ---
 
 ## 4. Requerimientos No Funcionales y Restricciones Técnicas
