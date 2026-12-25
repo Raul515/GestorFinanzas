@@ -44,7 +44,7 @@ def nominal_cycle_start_date(month_str: str, cycle_start_day: int) -> date:
     - Si `cycle_start_day <= 15`: empieza en el mismo mes (`YYYY-MM-DD`).
     - Si `cycle_start_day >= 16`: empieza en el mes natural anterior (`prev(YYYY-MM)-DD`).
     """
-    day = max(1, min(28, int(cycle_start_day)))
+    day = max(1, min(28, cycle_start_day))
     start_month_key = month_str if day <= 15 else get_prev_month_key(month_str)
     year, month = map(int, start_month_key.split("-"))
     return date(year, month, day)
@@ -52,7 +52,7 @@ def nominal_cycle_start_date(month_str: str, cycle_start_day: int) -> date:
 
 def nominal_cycle_key_for_start(start_date: date, cycle_start_day: int) -> str:
     """Dado un inicio nominal `start_date`, retorna la clave YYYY-MM del periodo que financia."""
-    day = max(1, min(28, int(cycle_start_day)))
+    day = max(1, min(28, cycle_start_day))
     start_ym = f"{start_date.year}-{start_date.month:02d}"
     return start_ym if day <= 15 else get_next_month_key(start_ym)
 
@@ -93,7 +93,7 @@ def get_active_day_for_month(
     active_day = 1
     for rule in sorted_rules:
         if rule.effective_from_month <= month_str:
-            active_day = max(1, min(28, int(rule.cycle_start_day)))
+            active_day = max(1, min(28, rule.cycle_start_day))
         else:
             break
     return active_day

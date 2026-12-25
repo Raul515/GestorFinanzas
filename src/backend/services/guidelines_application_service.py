@@ -54,17 +54,23 @@ from backend.utils.dates import is_cycle_end_window
 logger = logging.getLogger(__name__)
 
 
-def resolve_tx_date(month_key: str) -> datetime.date:
-    """Calcula una fecha válida dentro del mes indicado."""
+def resolve_tx_date(month_key: str, db: Optional[Session] = None) -> datetime.date:
+    """Calcula una fecha válida dentro del ciclo financiero (o mes natural) indicado."""
+    today = datetime.date.today()
+    bounds = _month_date_bounds(month_key, db)
+    if bounds is not None:
+        start_d, end_d = bounds
+        if start_d <= today <= end_d:
+            return today
+        return end_d
     try:
         parts = month_key.split("-")
         year, month = int(parts[0]), int(parts[1])
-        today = datetime.date.today()
         if today.year == year and today.month == month:
             return today
         return datetime.date(year, month, 28)
     except Exception:
-        return datetime.date.today()
+        return today
 
 
 def get_next_month_key(month_key: str) -> str:
@@ -586,7 +592,7 @@ def apply_guideline_strategy(db: Session, request: StrategyApplyRequest) -> Stra
                     "(p. ej. 'Fondo para Viajes y Vacaciones' o 'Hucha de Ocio')."
                 )
 
-    tx_date = resolve_tx_date(request.month_key)
+    tx_date = resolve_tx_date(request.month_key, db)
     created_txs = 0
     ef_updated = False
     new_ef_balance = None
@@ -814,7 +820,7 @@ def revert_guideline_strategy(db: Session, request: StrategyRevertRequest) -> St
 
 def sweep_month_surplus(db: Session, request: SweepRequest) -> SweepResponse:
     """Ejecuta el barrido de fin de mes como entidad consolidada reversible (MONTH_END_SWEEP)."""
-    tx_date = resolve_tx_date(request.month_key)
+    tx_date = resolve_tx_date(request.month_key, db)
     ef_updated = False
     new_ef_balance = None
     created_txs = 0

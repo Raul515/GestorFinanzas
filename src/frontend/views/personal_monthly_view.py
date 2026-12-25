@@ -89,18 +89,18 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
             st.rerun()
 
     st.header(f"Gestión de Finanzas - {nombre_mes} {year_selected}")
+    from backend.utils.dates import CycleRuleSpec, cycle_date_range
+    rule_specs = [
+        CycleRuleSpec(
+            effective_from_month=str(r["effective_from_month"]),
+            cycle_start_day=int(r["cycle_start_day"]),
+            effective_start_date=date.fromisoformat(str(r["effective_start_date"])),
+        )
+        for r in (cycle_cfg.get("rules") or [])
+    ]
+    c_start, c_end = cycle_date_range(mes_key, rule_specs)
     cycle_start_day = int(cycle_cfg.get("cycle_start_day", 1) or 1)
     if cycle_start_day != 1 or not cycle_cfg.get("is_natural_month", True):
-        from backend.utils.dates import CycleRuleSpec, cycle_date_range
-        rule_specs = [
-            CycleRuleSpec(
-                effective_from_month=str(r["effective_from_month"]),
-                cycle_start_day=int(r["cycle_start_day"]),
-                effective_start_date=date.fromisoformat(str(r["effective_start_date"])),
-            )
-            for r in (cycle_cfg.get("rules") or [])
-        ]
-        c_start, c_end = cycle_date_range(mes_key, rule_specs)
         st.caption(
             f"📅 Ciclo financiero ({mes_key}): del **{c_start.strftime('%d/%m/%Y')}** al **{c_end.strftime('%d/%m/%Y')}**"
         )
@@ -235,9 +235,11 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
     f_col1, f_col2, f_col3, f_col4, f_col5, f_col6 = st.columns([1.8, 2, 2, 2.5, 1.5, 1.2])
 
     with f_col1:
+        today_local = date.today()
+        default_tx_date = today_local if c_start <= today_local <= c_end else c_end
         fecha_val = st.date_input(
             "Fecha",
-            value=date(year_selected, idx, min(date.today().day, 28)),
+            value=default_tx_date,
             key=f"dt_{mes_key}",
             format="DD/MM/YYYY",
         )
@@ -381,7 +383,7 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
     # Personalizar Presupuesto del Mes (Opcional)
     with st.expander(f"✏️ Personalizar Presupuesto de {nombre_mes} (Opcional)"):
         st.caption("Personaliza la columna Presupuesto de este mes (incluidos los 0,00 €). El Presupuesto Personalizado tiene prioridad total sobre BASE y no modifica tus transacciones reales.")
-        current_ym_today = date.today().strftime("%Y-%m")
+        current_ym_today = str(cycle_cfg.get("current_month_key") or date.today().strftime("%Y-%m"))
         is_empty_future_month = (mes_key > current_ym_today) and not presupuestos_m
         if is_empty_future_month:
             pre_c1, pre_c2 = st.columns([2.2, 1.8])

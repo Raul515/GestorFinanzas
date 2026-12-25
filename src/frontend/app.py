@@ -96,7 +96,24 @@ if context_mode == "👤 Mi Perfil Personal":
 st.sidebar.markdown("---")
 st.sidebar.header("Configuración Temporal")
 year_today = date.today().year
-year_selected = st.sidebar.number_input("Año", min_value=2000, max_value=2100, value=year_today, step=1)
+if context_mode == "👤 Mi Perfil Personal":
+    _cycle_cfg_sidebar = api_client.get_financial_cycle_config() or {}
+    _cur_cycle_m = str(_cycle_cfg_sidebar.get("current_month_key") or "")
+    if "-" in _cur_cycle_m:
+        try:
+            year_today = int(_cur_cycle_m.split("-")[0])
+        except ValueError:
+            pass
+    if st.session_state.pop("_sync_sidebar_year_from_cycle", False):
+        st.session_state["sidebar_year_selector"] = year_today
+year_selected = st.sidebar.number_input(
+    "Año",
+    min_value=2000,
+    max_value=2100,
+    value=year_today,
+    step=1,
+    key="sidebar_year_selector",
+)
 
 if context_mode == "👥 Economía del Hogar (Cuenta Conjunta)":
     st.title("Economía del Hogar (Cuenta Conjunta)")

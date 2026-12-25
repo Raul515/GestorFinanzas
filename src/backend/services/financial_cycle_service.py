@@ -114,7 +114,7 @@ def _candidate_starts_for_day(
     new_day: int,
 ) -> Tuple[datetime.date, datetime.date]:
     """Devuelve `(recent_start <= today, upcoming_start > today)` para `new_day` (1..28)."""
-    day = max(1, min(28, int(new_day)))
+    day = max(1, min(28, new_day))
     cur_month_start = datetime.date(today.year, today.month, day)
     if cur_month_start <= today:
         recent_start = cur_month_start
@@ -149,7 +149,7 @@ def _compute_transition_plan(
 ) -> FinancialCyclePreviewResponse:
     """Calcula de forma determinista el efecto de cambiar a `new_day` sin mutar la BD."""
     today = target_date or datetime.date.today()
-    clean_day = int(new_day)
+    clean_day = new_day
     if clean_day < 1 or clean_day > 28:
         raise ValueError("El día de inicio del mes financiero debe estar entre 1 y 28.")
 
@@ -388,6 +388,10 @@ def update_cycle_start_day(
                 )
             )
         db.commit()
+        if preview.uses_grace_window:
+            from backend.services.safety_guard import ensure_current_month_initialized
+
+            ensure_current_month_initialized(db, target_date=today)
     else:
         db.commit()
 

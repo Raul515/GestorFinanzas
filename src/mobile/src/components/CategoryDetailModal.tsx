@@ -198,6 +198,7 @@ export const CategoryDetailModal = ({
               series={evolutionSeries}
               targetAmount={blockSummary.budget}
               fixedBudget={fixedBudget}
+              useDateAxisLabels={cycleRange ? cycleRange.isNaturalMonth === false : false}
             />
             <div className="grid grid-cols-2 gap-2">
               <div className="rounded-2xl bg-[#0F172A] border border-white/[0.08] p-3">

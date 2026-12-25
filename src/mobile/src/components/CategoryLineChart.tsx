@@ -9,6 +9,7 @@ interface CategoryLineChartProps {
   series: EvolutionPoint[];
   targetAmount: number;
   fixedBudget: number;
+  useDateAxisLabels?: boolean;
 }
 
 const WIDTH = 320;
@@ -23,6 +24,7 @@ export const CategoryLineChart = ({
   series,
   targetAmount,
   fixedBudget,
+  useDateAxisLabels = false,
 }: CategoryLineChartProps) => {
   const [mode, setMode] = useState<"CUMULATIVE" | "DAILY">("CUMULATIVE");
   const [activeIndex, setActiveIndex] = useState<number | null>(
@@ -228,6 +230,7 @@ export const CategoryLineChart = ({
             Array.from(new Set([0, Math.floor((series.length - 1) / 2), series.length - 1])).map(
               (idx) => {
                 const isCrossMonth =
+                  useDateAxisLabels ||
                   series[0].isoDate.slice(0, 7) !== series[series.length - 1].isoDate.slice(0, 7);
                 const axisLabel = isCrossMonth
                   ? formatCompactDateAxisEs(series[idx].isoDate)

@@ -45,6 +45,16 @@ def _format_datetime_es(raw: Any) -> str:
     return _shared_format_datetime_es(raw, fallback="")
 
 
+def _format_date_only_es(raw: Any) -> str:
+    if not raw:
+        return ""
+    s = str(raw).strip().split("T")[0].split(" ")[0]
+    try:
+        return date.fromisoformat(s).strftime("%d/%m/%Y")
+    except ValueError:
+        return _format_datetime_es(raw)
+
+
 def render_base_budget_settings_view(categorias: List[Dict[str, Any]], todas_subcats: List[Dict[str, Any]], colores_cabecera: Dict[str, str]) -> None:
     """Renderiza la pestaña de Plantilla BASE y Subcategorías."""
     st.header("⚙️ Configuración del Presupuesto Base (Plantilla)")
@@ -54,6 +64,7 @@ def render_base_budget_settings_view(categorias: List[Dict[str, Any]], todas_sub
         st.info("La base de datos está vacía.")
     else:
         presupuestos_base = api_client.get_presupuestos("BASE")
+        cycle_cfg = api_client.get_financial_cycle_config()
         base_map = {(p.get('subcategoria_id') if p.get('subcategoria_id') is not None else p.get('subcategory_id')): (p.get('cantidad') if p.get('cantidad') is not None else p.get('amount', 0.0)) for p in presupuestos_base} if presupuestos_base else {}
     
         # 1. EXPANDER: FORMULARIO DE CONFIGURACIÓN DEL PRESUPUESTO BASE (ARRIBA)
@@ -90,7 +101,7 @@ def render_base_budget_settings_view(categorias: List[Dict[str, Any]], todas_sub
                             })
             
                 st.markdown("<br>", unsafe_allow_html=True)
-                curr_ym_str = date.today().strftime("%Y-%m")
+                curr_ym_str = str((cycle_cfg or {}).get("current_month_key") or date.today().strftime("%Y-%m"))
                 apply_diff_current = st.checkbox(
                     f"Aplicar las partidas modificadas aquí al Presupuesto del mes en curso ({curr_ym_str})",
                     value=True,
@@ -114,15 +125,14 @@ def render_base_budget_settings_view(categorias: List[Dict[str, Any]], todas_sub
         st.caption("Define qué día del mes comienza tu ciclo financiero personal (por ejemplo, el día de cobro de tu nómina). La Cuenta Conjunta permanece siempre en meses naturales.")
 
         # 1B. EXPANDER: CICLO FINANCIERO MENSUAL (SPEC 019)
-        cycle_cfg = api_client.get_financial_cycle_config()
         with st.expander("📅 Ciclo Financiero Mensual (Perfil Personal)", expanded=False):
             if not cycle_cfg:
                 st.warning("No se pudo cargar la configuración del ciclo financiero desde el backend.")
             else:
                 active_day = int(cycle_cfg.get("cycle_start_day", 1) or 1)
                 cur_m_key = str(cycle_cfg.get("current_month_key", ""))
-                cur_start = _format_datetime_es(cycle_cfg.get("current_cycle_start"))
-                cur_end = _format_datetime_es(cycle_cfg.get("current_cycle_end"))
+                cur_start = _format_date_only_es(cycle_cfg.get("current_cycle_start"))
+                cur_end = _format_date_only_es(cycle_cfg.get("current_cycle_end"))
                 st.info(
                     f"**Ciclo actual ({cur_m_key})**: inicia el día **{active_day}** "
                     f"({cur_start} – {cur_end}). "
@@ -134,7 +144,7 @@ def render_base_budget_settings_view(categorias: List[Dict[str, Any]], todas_sub
                     st.warning(
                         f"Cambio programado pendiente: día **{pending_rule.get('cycle_start_day')}** "
                         f"a partir de **{pending_rule.get('effective_from_month')}** "
-                        f"(desde el {_format_datetime_es(pending_rule.get('effective_start_date'))})."
+                        f"(desde el {_format_date_only_es(pending_rule.get('effective_start_date'))})."
                     )
 
                 new_day = st.selectbox(
@@ -165,6 +175,7 @@ def render_base_budget_settings_view(categorias: List[Dict[str, Any]], todas_sub
                             st.cache_data.clear()
                             st.success(f"Ciclo financiero actualizado (día {new_day}).")
                             st.session_state.pop("personal_active_month_idx", None)
+                            st.session_state["_sync_sidebar_year_from_cycle"] = True
                             st.rerun()
                         else:
                             st.error("No se pudo actualizar el ciclo financiero.")
