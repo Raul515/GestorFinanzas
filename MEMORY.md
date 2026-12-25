@@ -137,14 +137,15 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 | **016** | Companion Móvil PWA/APK (Fases 1–24) | Completada | Fusionada en `develop` (Tailscale HTTPS, Huchas FIFO, selector jerárquico v1.5.1 y `Mi Mes` analítico v1.5.2 / `sw.js` `v19`). |
 | **017** | Unificación SSOT y Modularización (Fases 1–6) | Completada | Eliminación de duplicados PC/Backend/Móvil, mixins y desacoplamiento de vistas. |
 | **018** | Estado Fondos / Huchas y Ciclo `BASE` | Completada | Fusionada en `develop` (`aa1d4c1`) y rama `feat/spec-018-estado-fondos-huchas` eliminada. |
+| **019** | Ciclo Financiero Configurable (Nómina) | En desarrollo | Rama `feat/spec-019-ciclo-financiero-nomina` creada desde `develop`; spec y plan (4 fases) aprobados, pendiente de Fase 1. |
 
 ---
 
 ## 5. Foco Actual y Próximos Pasos Activos
 
-1. **Siguiente evolución móvil ([BACKLOG.md](BACKLOG.md))**: Huchas conjuntas y gastos del hogar (`Personal | Hogar` con pagador, Spec 010 + Spec 016).
-2. **App móvil autónoma**: evaluar persistencia local completa independiente del PC/Docker según [BACKLOG.md](BACKLOG.md).
-3. **Consolidación a producción (`develop` → `main`)**: promover `develop` a `main` tras validación real en PC y Mac.
+1. **Spec 019 activa (`feat/spec-019-ciclo-financiero-nomina`)**: implementar secuencialmente las Fases 1–4 del Ciclo Financiero Configurable (Perfil Personal PC + Móvil `v1.6.0`).
+2. **Siguiente evolución móvil ([BACKLOG.md](BACKLOG.md))**: Huchas conjuntas y gastos del hogar (`Personal | Hogar` con pagador, Spec 010 + Spec 016).
+3. **App móvil autónoma y consolidación a `main`**: evaluar persistencia local independiente del PC/Docker según [BACKLOG.md](BACKLOG.md) y promover `develop` → `main` tras validación real.
 
 ---
 
