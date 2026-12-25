@@ -134,7 +134,7 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 | **013** | Reestructuración UX/UI PC | Completada | Sidebar en 3 módulos, visibilidad condicional y navegación mensual 1-clic. |
 | **014** | Optimización de Rendimiento | Completada | Keep-Alive pool, índices B-Tree, `@st.cache_data` TTL, lazy load y `joinedload`. |
 | **015** | Subcategorías Personalizadas (Fases 1–5) | Completada | CRUD protegido (`HTTP 409`), sembrado idempotente OTA y tolerancia P2P. |
-| **016** | Companion Móvil PWA/APK (Fases 1–24) | En validación | Fases 1–22 en `develop` (`02074b0`); Fases 23–24 (`RF-27`: `Mi Mes` analítico v1.5.2 / `sw.js` `v19`) en rama `feat/spec-016-micro-app-movil-quick-capture` pendientes de prueba real y fusión a `develop`. |
+| **016** | Companion Móvil PWA/APK (Fases 1–24) | Completada | Fusionada en `develop` (Tailscale HTTPS, Huchas FIFO, selector jerárquico v1.5.1 y `Mi Mes` analítico v1.5.2 / `sw.js` `v19`). |
 | **017** | Unificación SSOT y Modularización (Fases 1–6) | Completada | Eliminación de duplicados PC/Backend/Móvil, mixins y desacoplamiento de vistas. |
 | **018** | Estado Fondos / Huchas y Ciclo `BASE` | Completada | Fusionada en `develop` (`aa1d4c1`) y rama `feat/spec-018-estado-fondos-huchas` eliminada. |
 
@@ -142,9 +142,9 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 
 ## 5. Foco Actual y Próximos Pasos Activos
 
-1. **Validación y fusión de Spec 016 Fases 23–24 (`RF-27`)**: probar en móvil el rediseño analítico de `'Mi Mes'` (`v1.5.2` / `sw.js` `v19`) y fusionar `feat/spec-016-micro-app-movil-quick-capture` a `develop`.
-2. **Siguiente evolución móvil ([BACKLOG.md](BACKLOG.md))**: Huchas conjuntas y gastos del hogar (`Personal | Hogar` con pagador, Spec 010 + Spec 016).
-3. **App móvil autónoma y consolidación a `main`**: evaluar persistencia local independiente del PC/Docker según [BACKLOG.md](BACKLOG.md) y promover `develop` → `main` tras validación real.
+1. **Siguiente evolución móvil ([BACKLOG.md](BACKLOG.md))**: Huchas conjuntas y gastos del hogar (`Personal | Hogar` con pagador, Spec 010 + Spec 016).
+2. **App móvil autónoma**: evaluar persistencia local completa independiente del PC/Docker según [BACKLOG.md](BACKLOG.md).
+3. **Consolidación a producción (`develop` → `main`)**: promover `develop` a `main` tras validación real en PC y Mac.
 
 ---
 

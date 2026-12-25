@@ -341,6 +341,7 @@ export const CategoryDetailModal = ({
       <DayTransactionsSheet
         dayCell={selectedDay}
         subcategories={subcategories}
+        showIncomeSummary={false}
         onClose={() => setSelectedDay(null)}
       />
     </div>

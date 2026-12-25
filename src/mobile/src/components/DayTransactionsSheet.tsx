@@ -10,12 +10,14 @@ import { ReceiptViewerModal } from "./ReceiptViewerModal";
 interface DayTransactionsSheetProps {
   dayCell: CalendarDayCell | null;
   subcategories: SubcategoryItem[];
+  showIncomeSummary?: boolean;
   onClose: () => void;
 }
 
 export const DayTransactionsSheet = ({
   dayCell,
   subcategories,
+  showIncomeSummary = true,
   onClose,
 }: DayTransactionsSheetProps) => {
   const [viewingReceipt, setViewingReceipt] = useState<string | null>(null);
@@ -52,24 +54,35 @@ export const DayTransactionsSheet = ({
         </div>
 
         {/* Resumen del día */}
-        <div className="grid grid-cols-2 gap-2">
-          <div className="rounded-xl bg-[#070B12] border border-white/[0.06] px-3 py-2 flex flex-col">
-            <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
-              Gastos
+        {showIncomeSummary ? (
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-xl bg-[#070B12] border border-white/[0.06] px-3 py-2 flex flex-col">
+              <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+                Gastos
+              </span>
+              <span className="text-sm font-black font-mono text-rose-400">
+                -{formatEuro(dayCell.totalExpense)}
+              </span>
+            </div>
+            <div className="rounded-xl bg-[#070B12] border border-white/[0.06] px-3 py-2 flex flex-col">
+              <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+                Ingresos
+              </span>
+              <span className="text-sm font-black font-mono text-sky-400">
+                +{formatEuro(dayCell.totalIncome)}
+              </span>
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-xl bg-[#070B12] border border-white/[0.06] px-3 py-2.5 flex items-center justify-between">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Total gastos del día
             </span>
             <span className="text-sm font-black font-mono text-rose-400">
               -{formatEuro(dayCell.totalExpense)}
             </span>
           </div>
-          <div className="rounded-xl bg-[#070B12] border border-white/[0.06] px-3 py-2 flex flex-col">
-            <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
-              Ingresos
-            </span>
-            <span className="text-sm font-black font-mono text-sky-400">
-              +{formatEuro(dayCell.totalIncome)}
-            </span>
-          </div>
-        </div>
+        )}
 
         {/* Listado de movimientos */}
         <div className="flex-1 overflow-y-auto flex flex-col gap-2 pr-0.5">
