@@ -75,8 +75,8 @@ import {
 } from "./services/api";
 import { Settings } from "lucide-react";
 
-const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.5.1";
-const CURRENT_APP_VERSION = { code: 15, name: APP_VERSION_NAME };
+const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.5.2";
+const CURRENT_APP_VERSION = { code: 16, name: APP_VERSION_NAME };
 
 export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("capture");
@@ -741,6 +741,7 @@ export function App() {
           <MonthlySummaryView
             isServerOnline={isServerOnline}
             transactions={transactions}
+            historyCache={historyCache}
             subcategories={catalog.personal_subcategories}
             cachedSummariesMap={monthlySummariesMap}
             onSummaryLoaded={(loaded) => {

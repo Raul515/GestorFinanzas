@@ -9,7 +9,7 @@ const DEFAULT_ASSETS = [
   "/mobile/icon-192.svg",
   "/mobile/icon-512.svg"
 ];
-const CACHE_NAME = "gestor-finanzas-mobile-v18"; // __SW_CACHE_NAME_MARKER__
+const CACHE_NAME = "gestor-finanzas-mobile-v19"; // __SW_CACHE_NAME_MARKER__
 const ASSETS_TO_CACHE = DEFAULT_ASSETS; // __SW_ASSETS_MARKER__
 
 function fetchWithTimeout(request, options = {}, timeoutMs = NETWORK_TIMEOUT_MS) {

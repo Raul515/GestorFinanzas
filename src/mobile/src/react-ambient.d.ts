@@ -129,6 +129,8 @@ declare module "lucide-react" {
   export const Server: any;
   export const PiggyBank: any;
   export const ArrowRightLeft: any;
+  export const ArrowLeft: any;
+  export const ChevronRight: any;
   export const Target: any;
   export const AlertCircle: any;
 }

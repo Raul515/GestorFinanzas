@@ -1,23 +1,54 @@
-import { useState, useEffect, useCallback, ChangeEvent } from "react";
-import { RefreshCw, ShieldCheck, AlertTriangle, Edit3, Check, X, TrendingUp, PieChart } from "lucide-react";
-import { MobileMonthlySummary, MobileSubcategorySummary, MobileTransaction, SubcategoryItem } from "../types";
-import { fetchMonthlySummary, updateMonthlyBudget } from "../services/api";
+import { useState, useEffect, useCallback, useMemo, ChangeEvent } from "react";
+import { RefreshCw, ShieldCheck, AlertTriangle, TrendingUp, PieChart } from "lucide-react";
+import {
+  HistoricalTransactionItem,
+  MobileMonthlySummary,
+  MobileTransaction,
+  SubcategoryItem,
+} from "../types";
+import { fetchMonthlySummary } from "../services/api";
 import { getLocalMonthString, getOfflineMonthlySummary } from "../services/storage";
-import { getSubcategoryEmoji } from "../utils/categories";
+import { ExpenseBudgetBlock } from "../utils/categories";
 import { formatEuro } from "../utils/formatters";
+import {
+  buildCalendarMatrix,
+  buildDonutChartData,
+  CalendarDayCell,
+  getBlockFixedBudget,
+  getPreviousMonthString,
+  mergeMonthTransactions,
+} from "../utils/monthlyAnalytics";
+import { CategoryDetailModal } from "./CategoryDetailModal";
+import { DayTransactionsSheet } from "./DayTransactionsSheet";
+import { MonthlyCalendar } from "./MonthlyCalendar";
+import { MonthlyDonutChart } from "./MonthlyDonutChart";
 
 interface MonthlySummaryViewProps {
   isServerOnline: boolean;
   transactions: MobileTransaction[];
+  historyCache: HistoricalTransactionItem[];
   subcategories: SubcategoryItem[];
   cachedSummariesMap: Record<string, MobileMonthlySummary>;
   onSummaryLoaded: (summary: MobileMonthlySummary) => void;
   onRequestReconnect: () => Promise<boolean> | void;
 }
 
+const MONTH_NAMES_ES = [
+  "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+  "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
+];
+
+const formatMonthLabelEs = (monthStr: string) => {
+  const parts = (monthStr || "").split("-");
+  if (parts.length !== 2) return monthStr;
+  const idx = parseInt(parts[1], 10) - 1;
+  return `${MONTH_NAMES_ES[idx] || parts[1]} ${parts[0]}`;
+};
+
 export const MonthlySummaryView = ({
   isServerOnline,
   transactions,
+  historyCache,
   subcategories,
   cachedSummariesMap,
   onSummaryLoaded,
@@ -26,13 +57,14 @@ export const MonthlySummaryView = ({
   const [currentMonth, setCurrentMonth] = useState(() => getLocalMonthString());
 
   const [summary, setSummary] = useState<MobileMonthlySummary | null>(
-    () => cachedSummariesMap[getLocalMonthString()] || getOfflineMonthlySummary(getLocalMonthString(), transactions, subcategories)
+    () =>
+      cachedSummariesMap[getLocalMonthString()] ||
+      getOfflineMonthlySummary(getLocalMonthString(), transactions, subcategories)
   );
   const [loading, setLoading] = useState(false);
-  const [editingSubcatId, setEditingSubcatId] = useState<number | null>(null);
-  const [editAmountStr, setEditAmountStr] = useState("");
-  const [savingBudget, setSavingBudget] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [selectedDayCell, setSelectedDayCell] = useState<CalendarDayCell | null>(null);
+  const [detailBlock, setDetailBlock] = useState<ExpenseBudgetBlock | null>(null);
 
   const loadData = useCallback(
     async (monthStr: string, forceReconnect = false) => {
@@ -74,41 +106,45 @@ export const MonthlySummaryView = ({
 
   useEffect(() => {
     loadData(currentMonth, false);
+    setSelectedDayCell(null);
+    setDetailBlock(null);
   }, [currentMonth, isServerOnline]);
 
-  const handleStartEdit = (subcat: MobileSubcategorySummary) => {
-    setEditingSubcatId(subcat.subcategory_id);
-    setEditAmountStr(String(subcat.budget || 0));
-  };
+  // Mantener sincronizada la vista si cambian las transacciones pendientes en el mes actual
+  const effectiveSummary = cachedSummariesMap[currentMonth] || summary;
 
-  const handleSaveBudget = async (subcategoryId: number) => {
-    const num = parseFloat(editAmountStr.replace(",", ".")) || 0;
-    setSavingBudget(true);
-    setErrorMessage(null);
-    try {
-      const ok = await updateMonthlyBudget(subcategoryId, num, currentMonth);
-      if (ok) {
-        setEditingSubcatId(null);
-        await loadData(currentMonth, false);
-      } else {
-        setErrorMessage("No se pudo actualizar el presupuesto. Comprueba la conexión.");
-      }
-    } finally {
-      setSavingBudget(false);
-    }
-  };
+  const monthTransactions = useMemo(
+    () =>
+      mergeMonthTransactions(
+        currentMonth,
+        effectiveSummary,
+        historyCache,
+        transactions,
+        subcategories
+      ),
+    [currentMonth, effectiveSummary, historyCache, transactions, subcategories]
+  );
 
-  const MONTH_NAMES_ES = [
-    "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
-    "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
-  ];
+  const donutData = useMemo(
+    () => (effectiveSummary ? buildDonutChartData(effectiveSummary) : null),
+    [effectiveSummary]
+  );
 
-  const formatMonthLabelEs = (monthStr: string) => {
-    const parts = (monthStr || "").split("-");
-    if (parts.length !== 2) return monthStr;
-    const idx = parseInt(parts[1], 10) - 1;
-    return `${MONTH_NAMES_ES[idx] || parts[1]} ${parts[0]}`;
-  };
+  const globalCalendarWeeks = useMemo(
+    () => buildCalendarMatrix(currentMonth, monthTransactions, subcategories),
+    [currentMonth, monthTransactions, subcategories]
+  );
+
+  const totalFixedBudget = useMemo(() => {
+    if (!effectiveSummary) return 0;
+    const sum =
+      getBlockFixedBudget(effectiveSummary, "NEEDS", subcategories) +
+      getBlockFixedBudget(effectiveSummary, "WANTS", subcategories) +
+      getBlockFixedBudget(effectiveSummary, "SAVINGS", subcategories);
+    return Math.round(sum * 100) / 100;
+  }, [effectiveSummary, subcategories]);
+
+  const prevSummary = cachedSummariesMap[getPreviousMonthString(currentMonth)] || null;
 
   const getMonthOptions = (activeMonth: string) => {
     const now = new Date();
@@ -138,7 +174,7 @@ export const MonthlySummaryView = ({
 
   return (
     <div className="flex-1 flex flex-col max-w-sm mx-auto w-full px-3 py-2 overflow-y-auto overflow-x-hidden no-scrollbar gap-2.5 text-slate-100">
-      {/* Cabecera apilada con selector de mes universal (compatible iOS/Android) y botón de refresco */}
+      {/* 1. Cabecera apilada con selector de mes universal (compatible iOS/Android) y botón de refresco */}
       <div className="flex flex-col pt-0.5 gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <div className="p-1.5 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 shrink-0">
@@ -146,7 +182,7 @@ export const MonthlySummaryView = ({
           </div>
           <div className="min-w-0">
             <h2 className="font-black text-sm tracking-tight text-slate-100">Mi Mes</h2>
-            <p className="text-[10px] text-slate-400 font-medium">Ejecución y presupuestos</p>
+            <p className="text-[10px] text-slate-400 font-medium">Análisis, distribución y calendario</p>
           </div>
         </div>
 
@@ -213,24 +249,24 @@ export const MonthlySummaryView = ({
         </div>
       )}
 
-      {loading && !summary && (
+      {loading && !effectiveSummary && (
         <div className="py-14 flex flex-col items-center justify-center gap-2 text-slate-500 text-xs">
           <RefreshCw className="w-6 h-6 animate-spin text-emerald-400" />
           <span className="font-medium">Calculando métricas del mes...</span>
         </div>
       )}
 
-      {summary && (
+      {effectiveSummary && (
         <>
-          {/* Tarjetas Gemelas de Balance Financiero */}
+          {/* 2. Tarjetas Gemelas de Balance Financiero */}
           <div className="grid grid-cols-2 gap-2">
             <div className="bg-[#0F172A] border border-white/[0.08] rounded-2xl p-3 flex flex-col justify-between shadow-sm">
               <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Gastado Total</span>
               <span className="text-xl font-black text-rose-400 mt-1 font-mono tracking-tight">
-                {formatEuro(summary.total_spent)}
+                {formatEuro(effectiveSummary.total_spent)}
               </span>
               <span className="text-[10px] text-slate-500 font-medium mt-1 truncate">
-                Ingresos: {formatEuro(summary.total_income)}
+                Ingresos: {formatEuro(effectiveSummary.total_income)}
               </span>
             </div>
 
@@ -238,18 +274,18 @@ export const MonthlySummaryView = ({
               <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Disponible</span>
               <span
                 className={`text-xl font-black mt-1 font-mono tracking-tight ${
-                  summary.remaining_budget >= 0 ? "text-emerald-400" : "text-amber-400"
+                  effectiveSummary.remaining_budget >= 0 ? "text-emerald-400" : "text-amber-400"
                 }`}
               >
-                {formatEuro(summary.remaining_budget)}
+                {formatEuro(effectiveSummary.remaining_budget)}
               </span>
               <span className="text-[10px] text-slate-500 font-medium mt-1">
-                {summary.remaining_budget >= 0 ? "✓ Margen positivo" : "⚠️ Presupuesto excedido"}
+                {effectiveSummary.remaining_budget >= 0 ? "✓ Margen positivo" : "⚠️ Presupuesto excedido"}
               </span>
             </div>
           </div>
 
-          {/* Bloque Regla 50/30/20 */}
+          {/* 3. Bloque Regla 50/30/20 (Conservado por Opción 1B encima del Donut) */}
           <div className="bg-[#0F172A] border border-white/[0.08] rounded-2xl p-3.5 flex flex-col gap-3 shadow-sm">
             <div className="flex items-center justify-between pb-2 border-b border-white/[0.06]">
               <div className="flex items-center gap-1.5">
@@ -269,22 +305,22 @@ export const MonthlySummaryView = ({
                   <span className="font-bold text-slate-200 text-[11.5px]">Necesidades (50%)</span>
                 </div>
                 <span className="text-slate-300 font-mono text-[11px] font-semibold">
-                  {formatEuro(summary.needs.spent)} <span className="text-slate-600 font-normal">/</span> {formatEuro(summary.needs.budget)}
+                  {formatEuro(effectiveSummary.needs.spent)} <span className="text-slate-600 font-normal">/</span> {formatEuro(effectiveSummary.needs.budget)}
                 </span>
               </div>
               <div className="w-full bg-[#070B12] h-2 rounded-full overflow-hidden border border-white/[0.06]">
                 <div
                   className={`h-full rounded-full transition-all duration-500 ${
-                    summary.needs.progress_percentage > 100
+                    effectiveSummary.needs.progress_percentage > 100
                       ? "bg-rose-500"
-                      : "bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.4)]"
+                      : "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.4)]"
                   }`}
-                  style={{ width: `${Math.min(summary.needs.progress_percentage, 100)}%` }}
+                  style={{ width: `${Math.min(effectiveSummary.needs.progress_percentage, 100)}%` }}
                 />
               </div>
               <div className="flex justify-between text-[10px] text-slate-400 font-medium">
-                <span>{summary.needs.progress_percentage.toFixed(0)}% consumido</span>
-                <span>Restante: {formatEuro(summary.needs.remaining)}</span>
+                <span>{effectiveSummary.needs.progress_percentage.toFixed(0)}% consumido</span>
+                <span>Restante: {formatEuro(effectiveSummary.needs.remaining)}</span>
               </div>
             </div>
 
@@ -296,24 +332,22 @@ export const MonthlySummaryView = ({
                   <span className="font-bold text-slate-200 text-[11.5px]">Deseos (30%)</span>
                 </div>
                 <span className="text-slate-300 font-mono text-[11px] font-semibold">
-                  {formatEuro(summary.wants.spent)} <span className="text-slate-600 font-normal">/</span> {formatEuro(summary.wants.budget)}
+                  {formatEuro(effectiveSummary.wants.spent)} <span className="text-slate-600 font-normal">/</span> {formatEuro(effectiveSummary.wants.budget)}
                 </span>
               </div>
               <div className="w-full bg-[#070B12] h-2 rounded-full overflow-hidden border border-white/[0.06]">
                 <div
                   className={`h-full rounded-full transition-all duration-500 ${
-                    summary.wants.progress_percentage >= 100
+                    effectiveSummary.wants.progress_percentage >= 100
                       ? "bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.4)]"
-                      : summary.wants.progress_percentage >= 80
-                      ? "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.4)]"
-                      : "bg-violet-400 shadow-[0_0_8px_rgba(167,139,250,0.4)]"
+                      : "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.4)]"
                   }`}
-                  style={{ width: `${Math.min(summary.wants.progress_percentage, 100)}%` }}
+                  style={{ width: `${Math.min(effectiveSummary.wants.progress_percentage, 100)}%` }}
                 />
               </div>
               <div className="flex justify-between text-[10px] text-slate-400 font-medium">
-                <span>{summary.wants.progress_percentage.toFixed(0)}% consumido</span>
-                <span>Restante: {formatEuro(summary.wants.remaining)}</span>
+                <span>{effectiveSummary.wants.progress_percentage.toFixed(0)}% consumido</span>
+                <span>Restante: {formatEuro(effectiveSummary.wants.remaining)}</span>
               </div>
             </div>
 
@@ -325,31 +359,50 @@ export const MonthlySummaryView = ({
                   <span className="font-bold text-slate-200 text-[11.5px]">Ahorro e Inversión (20%)</span>
                 </div>
                 <span className="text-slate-300 font-mono text-[11px] font-semibold">
-                  {formatEuro(summary.savings.spent)} <span className="text-slate-600 font-normal">/</span> {formatEuro(summary.savings.budget)}
+                  {formatEuro(effectiveSummary.savings.spent)} <span className="text-slate-600 font-normal">/</span> {formatEuro(effectiveSummary.savings.budget)}
                 </span>
               </div>
               <div className="w-full bg-[#070B12] h-2 rounded-full overflow-hidden border border-white/[0.06]">
                 <div
-                  className="h-full bg-emerald-400 rounded-full transition-all duration-500 shadow-[0_0_8px_rgba(52,211,153,0.4)]"
-                  style={{ width: `${Math.min(summary.savings.progress_percentage, 100)}%` }}
+                  className="h-full bg-indigo-400 rounded-full transition-all duration-500 shadow-[0_0_8px_rgba(129,140,248,0.4)]"
+                  style={{ width: `${Math.min(effectiveSummary.savings.progress_percentage, 100)}%` }}
                 />
               </div>
               <div className="flex justify-between text-[10px] text-slate-400 font-medium">
-                <span>{summary.savings.progress_percentage.toFixed(0)}% alcanzado</span>
-                <span>Meta mensual: {formatEuro(summary.savings.budget)}</span>
+                <span>{effectiveSummary.savings.progress_percentage.toFixed(0)}% alcanzado</span>
+                <span>Meta mensual: {formatEuro(effectiveSummary.savings.budget)}</span>
               </div>
             </div>
           </div>
 
-          {/* Tarjeta Acorazada del Fondo de Emergencia (Salvaguarda Constitucional) */}
-          <div className="bg-[#0F172A] border border-white/[0.08] rounded-2xl p-3.5 flex flex-col gap-2.5 shadow-sm">
+          {/* 4. Gráfico Circular Interactivo (Donut SVG) */}
+          {donutData && (
+            <MonthlyDonutChart
+              data={donutData}
+              onOpenBlockDetail={(block) => setDetailBlock(block)}
+            />
+          )}
+
+          {/* 5. Calendario Mensual Global (Opción 2A) */}
+          <MonthlyCalendar
+            title="Calendario Mensual Global"
+            weeks={globalCalendarWeeks}
+            fixedBudgetNoticeAmount={totalFixedBudget}
+            selectedDate={selectedDayCell?.isoDate || null}
+            onSelectDay={(cell) => setSelectedDayCell(cell)}
+          />
+
+          {/* 6. Tarjeta Acorazada del Fondo de Emergencia (Salvaguarda Constitucional) */}
+          <div className="bg-[#0F172A] border border-white/[0.08] rounded-2xl p-3.5 flex flex-col gap-2.5 shadow-sm mb-2">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <div className={`p-1.5 rounded-xl border ${
-                  summary.emergency_fund.is_funded
-                    ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                    : "bg-amber-500/10 text-amber-400 border-amber-500/20"
-                }`}>
+                <div
+                  className={`p-1.5 rounded-xl border ${
+                    effectiveSummary.emergency_fund.is_funded
+                      ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                      : "bg-amber-500/10 text-amber-400 border-amber-500/20"
+                  }`}
+                >
                   <ShieldCheck className="w-4 h-4" />
                 </div>
                 <div>
@@ -360,36 +413,35 @@ export const MonthlySummaryView = ({
 
               <span
                 className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full border ${
-                  summary.emergency_fund.is_funded
+                  effectiveSummary.emergency_fund.is_funded
                     ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
                     : "bg-amber-500/10 text-amber-400 border-amber-500/30"
                 }`}
               >
-                {summary.emergency_fund.months_covered.toFixed(1)} meses
+                {effectiveSummary.emergency_fund.months_covered.toFixed(1)} meses
               </span>
             </div>
 
             <div className="flex items-baseline justify-between pt-1">
               <span className="text-base font-black text-slate-100 font-mono tracking-tight">
-                {formatEuro(summary.emergency_fund.current_amount)}
+                {formatEuro(effectiveSummary.emergency_fund.current_amount)}
               </span>
               <span className="text-[11px] text-slate-400 font-medium">
-                Meta (3 meses): {formatEuro(summary.emergency_fund.target_amount)}
+                Meta (3 meses): {formatEuro(effectiveSummary.emergency_fund.target_amount)}
               </span>
             </div>
 
-            {/* Barra de progreso de la reserva */}
             <div className="w-full bg-[#070B12] h-1.5 rounded-full overflow-hidden border border-white/[0.06]">
               <div
                 className={`h-full rounded-full transition-all duration-500 ${
-                  summary.emergency_fund.is_funded
+                  effectiveSummary.emergency_fund.is_funded
                     ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.4)]"
                     : "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.4)]"
                 }`}
                 style={{
                   width: `${Math.min(
-                    summary.emergency_fund.target_amount > 0
-                      ? (summary.emergency_fund.current_amount / summary.emergency_fund.target_amount) * 100
+                    effectiveSummary.emergency_fund.target_amount > 0
+                      ? (effectiveSummary.emergency_fund.current_amount / effectiveSummary.emergency_fund.target_amount) * 100
                       : 0,
                     100
                   )}%`,
@@ -398,103 +450,26 @@ export const MonthlySummaryView = ({
             </div>
           </div>
 
-          {/* Ajuste de Presupuesto por Subcategoría */}
-          <div className="bg-[#0F172A] border border-white/[0.08] rounded-2xl p-3.5 flex flex-col gap-2 shadow-sm mb-2">
-            <div className="flex items-center justify-between pb-1.5 border-b border-white/[0.06]">
-              <div className="flex items-center gap-1.5">
-                <PieChart className="w-4 h-4 text-emerald-400" />
-                <span className="text-xs font-black text-slate-200">Presupuestos por Categoría</span>
-              </div>
-              <span className="text-[10px] text-slate-400 font-medium">Toca ✏️ para editar</span>
-            </div>
+          {/* Popover de movimientos del día (Calendario Global) */}
+          <DayTransactionsSheet
+            dayCell={selectedDayCell}
+            subcategories={subcategories}
+            onClose={() => setSelectedDayCell(null)}
+          />
 
-            <div className="flex flex-col gap-1.5 divide-y divide-white/[0.04]">
-              {summary.subcategories.map((subcat) => {
-                const isEditing = editingSubcatId === subcat.subcategory_id;
-                const emoji = getSubcategoryEmoji(subcat.subcategory_name);
-                const progressPct = subcat.budget > 0 ? (subcat.spent / subcat.budget) * 100 : 0;
-
-                return (
-                  <div
-                    key={subcat.subcategory_id}
-                    className="pt-2 flex flex-col gap-1"
-                  >
-                    <div className="flex items-center justify-between text-xs">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-sm shrink-0">{emoji}</span>
-                        <div className="min-w-0">
-                          <span className="font-bold text-slate-200 text-xs truncate block">{subcat.subcategory_name}</span>
-                          <span className="text-[10px] text-slate-400 font-medium">
-                            Gastado: {formatEuro(subcat.spent)}
-                          </span>
-                        </div>
-                      </div>
-
-                      {isEditing ? (
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <input
-                            type="number"
-                            step="1"
-                            value={editAmountStr}
-                            onChange={(e: ChangeEvent<HTMLInputElement>) => setEditAmountStr(e.target.value)}
-                            className="w-[72px] bg-[#070B12] border border-emerald-500 rounded-lg px-2 py-1 text-xs text-slate-100 font-mono text-right focus:outline-none"
-                            autoFocus
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleSaveBudget(subcat.subcategory_id)}
-                            disabled={savingBudget}
-                            className="p-1 rounded-lg bg-emerald-500 text-slate-950 font-bold active:scale-95 shadow-sm"
-                            title="Guardar"
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingSubcatId(null)}
-                            className="p-1 rounded-lg bg-slate-800 text-slate-400 active:scale-95"
-                            title="Cancelar"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="font-mono text-slate-200 font-bold text-xs">
-                            {formatEuro(subcat.budget)}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleStartEdit(subcat)}
-                            className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-emerald-400 active:scale-95 transition-all"
-                            title="Modificar presupuesto"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Micro barra de avance por subcategoría */}
-                    {subcat.budget > 0 && (
-                      <div className="w-full bg-[#070B12] h-1 rounded-full overflow-hidden border border-white/[0.04]">
-                        <div
-                          className={`h-full rounded-full transition-all duration-300 ${
-                            progressPct >= 100
-                              ? "bg-rose-500"
-                              : progressPct >= 80
-                              ? "bg-amber-400"
-                              : "bg-emerald-400/80"
-                          }`}
-                          style={{ width: `${Math.min(progressPct, 100)}%` }}
-                        />
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          {/* Modal de detalle multi-pantalla con swipe por categoría */}
+          {detailBlock && (
+            <CategoryDetailModal
+              block={detailBlock}
+              monthStr={currentMonth}
+              monthLabel={formatMonthLabelEs(currentMonth)}
+              summary={effectiveSummary}
+              prevSummary={prevSummary}
+              monthTransactions={monthTransactions}
+              subcategories={subcategories}
+              onClose={() => setDetailBlock(null)}
+            />
+          )}
         </>
       )}
     </div>

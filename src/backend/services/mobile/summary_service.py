@@ -50,7 +50,7 @@ def _to_historical_transaction_item(tx: Transaction) -> MobileHistoricalTransact
         amount=float(tx.amount),
         description=tx.description or "",
         type=tx_type,
-        subcategory_id=int(tx.subcategory_id) if tx.subcategory_id is not None else -1,
+        subcategory_id=tx.subcategory_id if tx.subcategory_id is not None else -1,
         subcategory_name=sub.name if sub else "Sin Subcategoría",
         category_name=cat_name,
         receipt_filename=r_fn,

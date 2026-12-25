@@ -129,6 +129,7 @@ export interface MobileCategorySummary {
   rule_percentage: number;
   spent: number;
   budget: number;
+  budgeted_amount?: number;
   remaining: number;
   progress_percentage: number;
 }
@@ -158,6 +159,7 @@ export interface MobileMonthlySummary {
   savings: MobileCategorySummary;
   emergency_fund: EmergencyFundSummary;
   subcategories: MobileSubcategorySummary[];
+  transactions?: HistoricalTransactionItem[];
 }
 
 export interface MobileVersionInfo {

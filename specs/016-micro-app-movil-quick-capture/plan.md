@@ -327,7 +327,7 @@ Fusión final: Merge en develop tras 100% de tests y validación completa
   5. `src/mobile/public-pwa/sw.js` (`v18`), `src/mobile/package.json` (`1.5.1`), `src/mobile/src/App.tsx` (`"1.5.1"`), build `src/mobile/dist/` (`npm run build:pwa`).
 - **Verificación Prevista**: `npx tsc --noEmit`, `npm run build:pwa` y `pytest -v tests/integration/test_mobile_api.py`.
 
-### Fase 23: Backend SSOT — Transacciones Mensuales en `/api/mobile/summary` (Pendiente)
+### Fase 23: Backend SSOT — Transacciones Mensuales en `/api/mobile/summary` (Completada)
 - **Objetivo**: Enriquecer la respuesta de `GET /api/mobile/summary?month=YYYY-MM` con el listado completo de transacciones reales del mes (`transactions`) para alimentar calendarios y gráficos evolutivos de cualquier mes histórico con 0 consultas SQL adicionales, preservando retrocompatibilidad total (incluido `POST /api/mobile/budget`).
 - **Entregables Previstos**:
   1. `src/backend/domain/schemas/mobile.py`: añadir `transactions: List[MobileHistoricalTransactionItem] = Field(default_factory=list)` a `MobileMonthlySummaryResponse`.
@@ -335,7 +335,7 @@ Fusión final: Merge en develop tras 100% de tests y validación completa
   3. Tests unitarios y de integración en `tests/unit/test_mobile_sync_service.py` y `tests/integration/test_mobile_api.py` validando la presencia, orden, tipos (`EXPENSE`/`INCOME`), retrocompatibilidad y meses vacíos en `/api/mobile/summary`.
 - **Verificación Prevista**: `.\venv\Scripts\pytest -v tests/unit/test_mobile_sync_service.py tests/integration/test_mobile_api.py` y `.\venv\Scripts\python -m compileall src tests`.
 
-### Fase 24: Cliente Móvil — Rediseño Analítico de `Mi Mes`, Calendarios y Detalle con *Swipe* (Pendiente)
+### Fase 24: Cliente Móvil — Rediseño Analítico de `Mi Mes`, Calendarios y Detalle con *Swipe* (Completada)
 - **Objetivo**: Retirar la lista editable de presupuestos en `MonthlySummaryView.tsx` y construir el nuevo panel analítico móvil con Donut SVG interactivo, Calendario Mensual Global con popover, Vista Multi-Pantalla de Detalle por Categoría con *swipe* (Calendario + Gráfico Lineal + Desglose/KPIs), soporte offline completo y actualización automática PWA (`v1.5.2` / `sw.js v19`).
 - **Decisiones de Diseño Aprobadas (RF-27)**:
   - **Orden de `Mi Mes` (Opción 1B)**: Tarjetas Balance → Barras 50/30/20 (conservadas por ahora) → Donut Interactivo → Calendario Mensual Global → Fondo de Seguridad. Se retira la lista editable de presupuestos (exclusiva de PC).
