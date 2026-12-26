@@ -19,12 +19,57 @@ export const formatDateDisplay = (isoDate?: string | null): string => {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 };
 
-export const formatEuro = (val: number): string => {
+export const PRIVACY_STORAGE_KEY = "gestor_mobile_privacy_mode";
+export const MASKED_EURO_TEXT = "•••• €";
+export const MASKED_COMPACT_EURO_TEXT = "••€";
+
+export const getStoredPrivacyMode = (): boolean => {
+  if (typeof window === "undefined" || !window.localStorage) return false;
+  try {
+    return window.localStorage.getItem(PRIVACY_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+};
+
+let activePrivacyMode: boolean = getStoredPrivacyMode();
+
+export const setStoredPrivacyMode = (hidden: boolean): void => {
+  activePrivacyMode = Boolean(hidden);
+  if (typeof window === "undefined" || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(PRIVACY_STORAGE_KEY, activePrivacyMode ? "true" : "false");
+  } catch {
+    // Ignorar fallo de cuota o modo privado del navegador
+  }
+};
+
+export const isPrivacyModeActive = (): boolean => activePrivacyMode;
+
+const formatRawEuro = (val: number): string => {
   const num = Number.isFinite(val) ? val : 0;
   return `${num.toLocaleString("es-ES", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })} €`;
+};
+
+export const formatEuroPrivacy = (val: number, hidden: boolean): string => {
+  if (hidden) return MASKED_EURO_TEXT;
+  return formatRawEuro(val);
+};
+
+export const formatEuro = (val: number, options?: { forceVisible?: boolean }): string => {
+  if (activePrivacyMode && !options?.forceVisible) {
+    return MASKED_EURO_TEXT;
+  }
+  return formatRawEuro(val);
+};
+
+export const formatCompactEuro = (val: number, hidden: boolean = activePrivacyMode): string => {
+  if (hidden) return MASKED_COMPACT_EURO_TEXT;
+  const num = Number.isFinite(val) ? val : 0;
+  return num >= 100 ? `${Math.round(num)}€` : `${num.toFixed(0)}€`;
 };
 
 export const parseDecimalInput = (raw: string): number => {

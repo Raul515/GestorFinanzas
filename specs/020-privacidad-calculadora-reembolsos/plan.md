@@ -4,7 +4,7 @@ Ejecución estrictamente **fase a fase** en la rama `feat/spec-020-privacidad-ca
 
 ---
 
-## Fase 1: Frontend Móvil — Modo Privacidad (`👁️`) y Calculadora Integrada en Teclado (`+, -, ÷2, =`) (Pendiente)
+## Fase 1: Frontend Móvil — Modo Privacidad (`👁️`) y Calculadora Integrada en Teclado (`+, -, ÷2, =`) (Completada)
 
 - **Objetivo**: Entregar de inmediato las dos mejoras de UX diaria 100 % frontend sin riesgo contable (`RF-1` y `RF-2`), dejando el terreno listo para la Fase 3.
 - **Entregables**:

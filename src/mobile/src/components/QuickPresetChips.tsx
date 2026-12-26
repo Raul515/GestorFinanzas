@@ -1,6 +1,8 @@
 import { useState, useRef, TouchEvent, MouseEvent } from "react";
 import { Settings2, Sparkles } from "lucide-react";
 import { QuickPresetItem } from "../types";
+import { formatEuro } from "../utils/formatters";
+import { usePrivacyMode } from "../context/PrivacyContext";
 
 interface QuickPresetChipsProps {
   presets: QuickPresetItem[];
@@ -15,6 +17,7 @@ export const QuickPresetChips = ({
   onDirectSave,
   onOpenManageModal,
 }: QuickPresetChipsProps) => {
+  usePrivacyMode();
   const [activeLongPressId, setActiveLongPressId] = useState<string | null>(null);
   const [pressProgress, setPressProgress] = useState(0);
 
@@ -147,7 +150,7 @@ export const QuickPresetChips = ({
                 <span className="text-sm shrink-0 relative z-10">{p.emoji}</span>
                 <span className="font-bold relative z-10">{p.name}</span>
                 <span className="font-mono text-emerald-400 font-bold ml-0.5 relative z-10">
-                  {p.amount.toFixed(2).replace(".", ",")} €
+                  {formatEuro(p.amount)}
                 </span>
               </button>
             );

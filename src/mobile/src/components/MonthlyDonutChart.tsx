@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronRight, PieChart } from "lucide-react";
 import { ExpenseBudgetBlock } from "../utils/categories";
 import { formatEuro } from "../utils/formatters";
+import { usePrivacyMode } from "../context/PrivacyContext";
 import { DonutChartData, DonutSegment, DonutSegmentKey } from "../utils/monthlyAnalytics";
 
 interface MonthlyDonutChartProps {
@@ -16,6 +17,7 @@ const STROKE = 24;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
 export const MonthlyDonutChart = ({ data, onOpenBlockDetail }: MonthlyDonutChartProps) => {
+  usePrivacyMode();
   const [selectedKey, setSelectedKey] = useState<DonutSegmentKey | null>(null);
 
   const activeSegment: DonutSegment | null =

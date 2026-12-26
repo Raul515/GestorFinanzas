@@ -6,7 +6,14 @@ import { ConceptSuggestions } from "./ConceptSuggestions";
 import { QuickPresetChips } from "./QuickPresetChips";
 import { ManagePresetsModal } from "./ManagePresetsModal";
 import { SubcategoryItem, MobileTransaction, MobileMonthlySummary, QuickPresetItem } from "../types";
-import { formatDateDisplay, getLocalDateString } from "../utils/formatters";
+import { formatDateDisplay, formatEuro, getLocalDateString } from "../utils/formatters";
+import {
+  evaluateExpression,
+  formatCalculatedAmount,
+  formatExpressionDisplay,
+  hasArithmeticOperator,
+} from "../utils/calculator";
+import { usePrivacyMode } from "../context/PrivacyContext";
 import {
   ExpenseBudgetBlock,
   classifyBudgetBlock,
@@ -37,9 +44,11 @@ export const QuickCaptureView = ({
   onDeleteExpense,
   onCreateSubcategory,
 }: QuickCaptureViewProps) => {
+  const { isPrivacyMode } = usePrivacyMode();
   const [txType, setTxType] = useState<"EXPENSE" | "INCOME">("EXPENSE");
   const [activeBlock, setActiveBlock] = useState<ExpenseBudgetBlock>("WANTS");
   const [amountStr, setAmountStr] = useState("0");
+  const [expressionPreview, setExpressionPreview] = useState("");
   const [selectedSubcat, setSelectedSubcat] = useState<SubcategoryItem | null>(null);
   const [concept, setConcept] = useState("");
   const [selectedDate, setSelectedDate] = useState(() => getLocalDateString());
@@ -148,8 +157,12 @@ export const QuickCaptureView = ({
     e.target.value = "";
   };
 
-  // Parsear importe numérico
-  const numericAmount = parseFloat(amountStr.replace(",", ".")) || 0;
+  // Evaluar importe numérico de forma determinista (soporta expresiones aritméticas activas sin eval)
+  const numericAmount = evaluateExpression(amountStr);
+  const isExpressionActive = hasArithmeticOperator(amountStr);
+  const resolvedAmountLabel = isExpressionActive
+    ? formatCalculatedAmount(numericAmount)
+    : amountStr;
   const canSave = numericAmount > 0 && selectedSubcat !== null;
 
   // Lógica predictiva del semáforo de Deseos (30%) - solo aplica en modo Gasto
@@ -175,7 +188,7 @@ export const QuickCaptureView = ({
       wantsAlert = {
         level: "OVER_LIMIT" as const,
         title: "🚨 Techo de Deseos Superado",
-        desc: `Excederás tu presupuesto de ocio en ${Math.abs(remainingAfter).toFixed(2)} € (Proyectado: ${projectedSpent.toFixed(2)} € / ${wantsBudget.toFixed(2)} €)`,
+        desc: `Excederás tu presupuesto de ocio en ${formatEuro(Math.abs(remainingAfter))} (Proyectado: ${formatEuro(projectedSpent)} / ${formatEuro(wantsBudget)})`,
         bgColor: "bg-rose-950/40",
         borderColor: "border-rose-500/60",
         textColor: "text-rose-400",
@@ -186,7 +199,7 @@ export const QuickCaptureView = ({
       wantsAlert = {
         level: "WARNING" as const,
         title: "⚠️ Atención: Cerca del Límite",
-        desc: `Quedarán solo ${remainingAfter.toFixed(2)} € disponibles de ocio este mes (${Math.round(projectedRatio * 100)}% consumido)`,
+        desc: `Quedarán solo ${formatEuro(remainingAfter)} disponibles de ocio este mes (${Math.round(projectedRatio * 100)}% consumido)`,
         bgColor: "bg-amber-950/40",
         borderColor: "border-amber-500/50",
         textColor: "text-amber-400",
@@ -197,7 +210,7 @@ export const QuickCaptureView = ({
       wantsAlert = {
         level: "OPTIMAL" as const,
         title: "🟢 Margen de Ocio Saludable",
-        desc: `Quedarán ${remainingAfter.toFixed(2)} € disponibles en Deseos (${Math.round(projectedRatio * 100)}% consumido)`,
+        desc: `Quedarán ${formatEuro(remainingAfter)} disponibles en Deseos (${Math.round(projectedRatio * 100)}% consumido)`,
         bgColor: "bg-emerald-950/20",
         borderColor: "border-emerald-500/30",
         textColor: "text-emerald-400",
@@ -232,6 +245,7 @@ export const QuickCaptureView = ({
 
     // Resetear formulario inmediatamente (< 100 ms)
     setAmountStr("0");
+    setExpressionPreview("");
     setConcept("");
     setReceiptBase64(null);
     setToastInfo({
@@ -244,6 +258,7 @@ export const QuickCaptureView = ({
   // Atajos Rápidos: Tap corto (precarga de formulario)
   const handleSelectPreset = (preset: QuickPresetItem) => {
     setTxType("EXPENSE");
+    setExpressionPreview("");
     setAmountStr(preset.amount.toString().replace(".", ","));
     const matched = findMatchingSubcategory(preset, subcategories);
     if (matched) {
@@ -302,7 +317,7 @@ export const QuickCaptureView = ({
     onSaveExpense(newTx);
 
     setToastInfo({
-      message: `¡${preset.emoji} ${preset.name} (${preset.amount.toFixed(2).replace(".", ",")} €) guardado!`,
+      message: `¡${preset.emoji} ${preset.name} (${isPrivacyMode ? formatEuro(preset.amount) : `${preset.amount.toFixed(2).replace(".", ",")} €`}) guardado!`,
       eventId: newTx.event_id,
     });
     setTimeout(() => {
@@ -397,11 +412,24 @@ export const QuickCaptureView = ({
         />
       )}
 
-      {/* Display Hero del Importe */}
-      <div className="flex flex-col items-center justify-center my-0.5 py-1">
-        <div className="flex items-baseline justify-center gap-1 text-slate-100 font-mono select-none">
+      {/* Display Hero del Importe (permanece visible en Modo Privacidad según RF-1) */}
+      <div className="flex flex-col items-center justify-center my-0.5 py-0.5">
+        {(isExpressionActive || expressionPreview) && (
+          <div className="text-[11px] font-mono font-semibold text-sky-300/90 bg-sky-500/10 border border-sky-500/20 rounded-full px-2.5 py-0.5 mb-0.5">
+            {isExpressionActive
+              ? `${formatExpressionDisplay(amountStr)} = ${resolvedAmountLabel} €`
+              : expressionPreview}
+          </div>
+        )}
+        <div className="flex items-baseline justify-center gap-1 text-slate-100 font-mono select-none max-w-full px-2">
           <span className="text-2xl font-light text-slate-500">€</span>
-          <span className={`text-4xl sm:text-5xl font-black tracking-tight ${
+          <span className={`${
+            amountStr.length > 10
+              ? "text-2xl sm:text-3xl"
+              : amountStr.length > 7
+              ? "text-3xl sm:text-4xl"
+              : "text-4xl sm:text-5xl"
+          } font-black tracking-tight truncate ${
             txType === "INCOME"
               ? "text-emerald-400"
               : wantsAlert?.level === "OVER_LIMIT"
@@ -410,7 +438,11 @@ export const QuickCaptureView = ({
               ? "text-amber-400"
               : "text-emerald-400"
           }`}>
-            {txType === "INCOME" ? `+${amountStr}` : amountStr}
+            {txType === "INCOME"
+              ? `+${isExpressionActive ? formatExpressionDisplay(amountStr) : amountStr}`
+              : isExpressionActive
+              ? formatExpressionDisplay(amountStr)
+              : amountStr}
           </span>
         </div>
 
@@ -508,11 +540,12 @@ export const QuickCaptureView = ({
         )}
       </div>
 
-      {/* Teclado Numérico Ergonómico */}
+      {/* Teclado Numérico Ergonómico con Calculadora Integrada */}
       <div className="my-0.5">
         <NumericKeypad
           amountString={amountStr}
           onChangeAmount={(val) => setAmountStr(val)}
+          onExpressionResolved={(preview) => setExpressionPreview(preview)}
         />
       </div>
 
@@ -535,8 +568,8 @@ export const QuickCaptureView = ({
               : !selectedSubcat
               ? "Selecciona una subcategoría"
               : txType === "INCOME"
-              ? `Guardar Ingreso (+${amountStr} €)`
-              : `Guardar Gasto (${amountStr} €)`}
+              ? `Guardar Ingreso (+${resolvedAmountLabel} €)`
+              : `Guardar Gasto (${resolvedAmountLabel} €)`}
           </span>
         </button>
       </div>

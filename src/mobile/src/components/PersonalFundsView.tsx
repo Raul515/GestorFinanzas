@@ -25,6 +25,7 @@ import {
   parseDecimalInput,
   triggerHaptic,
 } from "../utils/formatters";
+import { usePrivacyMode } from "../context/PrivacyContext";
 
 interface PersonalFundsViewProps {
   overview: PersonalFundsOverviewData;
@@ -87,6 +88,7 @@ export const PersonalFundsView = ({
   onDismissQueueItem,
   onDeleteServerMovement,
 }: PersonalFundsViewProps) => {
+  usePrivacyMode();
   const [modal, setModal] = useState<ModalMode>(null);
   const [amountInput, setAmountInput] = useState("");
   const [dateInput, setDateInput] = useState(() => getLocalDateString());

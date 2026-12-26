@@ -4,6 +4,7 @@ import { HistoricalTransactionItem, SubcategoryItem } from "../types";
 import { getReceiptImageUrl } from "../services/api";
 import { getSubcategoryEmoji } from "../utils/categories";
 import { formatDateDisplay, formatEuro } from "../utils/formatters";
+import { usePrivacyMode } from "../context/PrivacyContext";
 import { ANALYTICS_BLOCK_COLORS, CalendarDayCell, getTransactionBlock } from "../utils/monthlyAnalytics";
 import { ReceiptViewerModal } from "./ReceiptViewerModal";
 
@@ -20,6 +21,7 @@ export const DayTransactionsSheet = ({
   showIncomeSummary = true,
   onClose,
 }: DayTransactionsSheetProps) => {
+  usePrivacyMode();
   const [viewingReceipt, setViewingReceipt] = useState<string | null>(null);
 
   if (!dayCell) return null;

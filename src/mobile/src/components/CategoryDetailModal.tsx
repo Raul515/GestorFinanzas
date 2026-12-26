@@ -3,6 +3,7 @@ import { ArrowLeft, BarChart3, Calendar, TrendingUp } from "lucide-react";
 import { HistoricalTransactionItem, MobileMonthlySummary, SubcategoryItem } from "../types";
 import { ExpenseBudgetBlock, getSubcategoryEmoji } from "../utils/categories";
 import { formatDateDisplay, formatEuro } from "../utils/formatters";
+import { usePrivacyMode } from "../context/PrivacyContext";
 import {
   ANALYTICS_BLOCK_COLORS,
   buildBlockEvolutionSeries,
@@ -47,6 +48,7 @@ export const CategoryDetailModal = ({
   subcategories,
   onClose,
 }: CategoryDetailModalProps) => {
+  usePrivacyMode();
   const [paneIndex, setPaneIndex] = useState(0);
   const [selectedDay, setSelectedDay] = useState<CalendarDayCell | null>(null);
   const touchStartXRef = useRef<number | null>(null);

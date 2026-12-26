@@ -15,6 +15,7 @@ import {
   getCycleDateRange,
 } from "../utils/financialCycle";
 import { formatDateDisplay, formatEuro } from "../utils/formatters";
+import { usePrivacyMode } from "../context/PrivacyContext";
 import {
   buildCalendarMatrix,
   buildDonutChartData,
@@ -61,6 +62,7 @@ export const MonthlySummaryView = ({
   onSummaryLoaded,
   onRequestReconnect,
 }: MonthlySummaryViewProps) => {
+  usePrivacyMode();
   const initialCycleMonth = getCurrentFinancialMonthString(cycleRules);
   const [currentMonth, setCurrentMonth] = useState(() => initialCycleMonth);
 

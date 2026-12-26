@@ -2,7 +2,8 @@ import { useState } from "react";
 import { RefreshCw, Trash2, CheckCircle2, Clock, Download, ArrowUpRight, AlertTriangle, Camera } from "lucide-react";
 import { MobileTransaction } from "../types";
 import { getSubcategoryEmoji } from "../utils/categories";
-import { formatDateDisplay } from "../utils/formatters";
+import { formatDateDisplay, formatEuro } from "../utils/formatters";
+import { usePrivacyMode } from "../context/PrivacyContext";
 import { getReceiptImageUrl } from "../services/api";
 import { ReceiptViewerModal } from "./ReceiptViewerModal";
 
@@ -21,6 +22,7 @@ export const HistoryView = ({
   onDeleteTransaction,
   onExportJson,
 }: HistoryViewProps) => {
+  usePrivacyMode();
   const [txToDelete, setTxToDelete] = useState<MobileTransaction | null>(null);
   const [viewingReceipt, setViewingReceipt] = useState<string | null>(null);
 
@@ -49,11 +51,11 @@ export const HistoryView = ({
           <div>
             <div className="text-[11px] text-slate-400 font-medium">Gastos en Memoria Local</div>
             <div className="text-xl font-black text-slate-100 font-mono tracking-tight mt-0.5">
-              -{totalExpenses.toFixed(2)} €
+              -{formatEuro(totalExpenses)}
             </div>
             {totalIncome > 0 && (
               <div className="text-[10.5px] font-bold text-emerald-400 font-mono mt-0.5">
-                Ingresos: +{totalIncome.toFixed(2)} €
+                Ingresos: +{formatEuro(totalIncome)}
               </div>
             )}
           </div>
@@ -146,7 +148,7 @@ export const HistoryView = ({
                       </button>
                     )}
                     <span className={`font-mono font-black text-sm ${tx.type === "INCOME" ? "text-emerald-400" : "text-amber-300"}`}>
-                      {tx.type === "INCOME" ? "+" : "-"}{tx.amount.toFixed(2)} €
+                      {tx.type === "INCOME" ? "+" : "-"}{formatEuro(tx.amount)}
                     </span>
                     <button
                       type="button"
@@ -196,7 +198,7 @@ export const HistoryView = ({
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <span className="font-mono font-black text-sm text-rose-400">
-                      {tx.type === "INCOME" ? "+" : "-"}{tx.amount.toFixed(2)} €
+                      {tx.type === "INCOME" ? "+" : "-"}{formatEuro(tx.amount)}
                     </span>
                     <button
                       type="button"
@@ -267,7 +269,7 @@ export const HistoryView = ({
                     )}
                     <div className="flex items-center gap-1 font-mono font-black text-sm">
                       <span className={tx.type === "INCOME" ? "text-emerald-400" : "text-slate-200"}>
-                        {tx.type === "INCOME" ? "+" : "-"}{tx.amount.toFixed(2)} €
+                        {tx.type === "INCOME" ? "+" : "-"}{formatEuro(tx.amount)}
                       </span>
                       <ArrowUpRight className={`w-3 h-3 ${tx.type === "INCOME" ? "text-emerald-400" : "text-emerald-500"}`} />
                     </div>
@@ -311,7 +313,7 @@ export const HistoryView = ({
                 <div className="text-[10px] text-slate-400">{txToDelete.subcategory_name} • {formatDateDisplay(txToDelete.date)}</div>
               </div>
               <div className="text-sm font-black font-mono text-rose-400 shrink-0">
-                -{txToDelete.amount.toFixed(2)} €
+                {txToDelete.type === "INCOME" ? "+" : "-"}{formatEuro(txToDelete.amount)}
               </div>
             </div>
 

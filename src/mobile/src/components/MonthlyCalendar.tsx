@@ -1,7 +1,8 @@
 import { Calendar } from "lucide-react";
 import { ANALYTICS_BLOCK_COLORS, CalendarDayCell } from "../utils/monthlyAnalytics";
 import { ExpenseBudgetBlock } from "../utils/categories";
-import { formatEuro } from "../utils/formatters";
+import { formatCompactEuro, formatEuro } from "../utils/formatters";
+import { usePrivacyMode } from "../context/PrivacyContext";
 
 interface MonthlyCalendarProps {
   title?: string;
@@ -22,6 +23,7 @@ export const MonthlyCalendar = ({
   highlightBlock,
   onSelectDay,
 }: MonthlyCalendarProps) => {
+  const { isPrivacyMode } = usePrivacyMode();
   const showGlobalLegend = !highlightBlock;
 
   return (
@@ -100,9 +102,7 @@ export const MonthlyCalendar = ({
               {hasActivity ? (
                 highlightBlock && blockColor ? (
                   <span className={`text-[8.5px] font-mono font-bold leading-none ${blockColor.textClass}`}>
-                    {cell.totalExpense >= 100
-                      ? `${Math.round(cell.totalExpense)}€`
-                      : `${cell.totalExpense.toFixed(0)}€`}
+                    {formatCompactEuro(cell.totalExpense, isPrivacyMode)}
                   </span>
                 ) : (
                   <div className="flex items-center justify-center gap-0.5 flex-wrap px-0.5">

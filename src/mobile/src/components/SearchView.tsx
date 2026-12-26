@@ -2,7 +2,8 @@ import { useState, useMemo, ChangeEvent, KeyboardEvent } from "react";
 import { Search, X, Tag, Calendar, Camera, Sparkles } from "lucide-react";
 import { HistoricalTransactionItem, MobileTransaction } from "../types";
 import { getSubcategoryEmoji } from "../utils/categories";
-import { formatDateDisplay } from "../utils/formatters";
+import { formatDateDisplay, formatEuro } from "../utils/formatters";
+import { usePrivacyMode } from "../context/PrivacyContext";
 import { getReceiptImageUrl } from "../services/api";
 import { ReceiptViewerModal } from "./ReceiptViewerModal";
 
@@ -21,6 +22,7 @@ export const SearchView = ({
   historyCache,
   onSearchServer,
 }: SearchViewProps) => {
+  usePrivacyMode();
   const [query, setQuery] = useState("");
   const [serverResults, setServerResults] = useState<HistoricalTransactionItem[] | null>(null);
   const [isSearchingServer, setIsSearchingServer] = useState(false);
@@ -233,7 +235,7 @@ export const SearchView = ({
                       )}
                       <div className="text-right shrink-0">
                         <div className={`font-mono font-black text-sm tracking-tight ${item.type === "INCOME" ? "text-emerald-400" : "text-slate-100"}`}>
-                          {item.type === "INCOME" ? "+" : "-"}{item.amount.toFixed(2)} €
+                          {item.type === "INCOME" ? "+" : "-"}{formatEuro(item.amount)}
                         </div>
                       </div>
                     </div>

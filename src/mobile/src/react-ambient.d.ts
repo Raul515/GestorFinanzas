@@ -43,6 +43,12 @@ declare module "react" {
   export function useRef<T>(initialValue: T): { current: T };
   export function useRef<T>(initialValue: T | null): { current: T | null };
   export function useRef<T>(initialValue?: T): { current: T | undefined };
+  export interface Context<T> {
+    Provider: FC<{ value: T; children?: any }>;
+    Consumer: FC<{ children: (value: T) => any }>;
+  }
+  export function createContext<T>(defaultValue: T): Context<T>;
+  export function useContext<T>(context: Context<T>): T;
   export const StrictMode: FC<{ children?: any }>;
   const React: any;
   export default React;
@@ -133,6 +139,14 @@ declare module "lucide-react" {
   export const ChevronRight: any;
   export const Target: any;
   export const AlertCircle: any;
+  export const Eye: any;
+  export const EyeOff: any;
+  export const Users: any;
+  export const Link2: any;
+  export const Calculator: any;
+  export const Divide: any;
+  export const Equal: any;
+  export const Minus: any;
 }
 
 declare namespace NodeJS {

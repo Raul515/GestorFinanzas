@@ -73,12 +73,14 @@ import {
   syncMobileFundMovements,
   deleteMobileFundMovement,
 } from "./services/api";
-import { Settings } from "lucide-react";
+import { Eye, EyeOff, Settings } from "lucide-react";
+import { PrivacyProvider, usePrivacyMode } from "./context/PrivacyContext";
 
 const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.6.0";
 const CURRENT_APP_VERSION = { code: 17, name: APP_VERSION_NAME };
 
-export function App() {
+function AppContent() {
+  const { isPrivacyMode, togglePrivacyMode } = usePrivacyMode();
   const [activeTab, setActiveTab] = useState<ActiveTab>("capture");
   const [catalog, setCatalog] = useState(loadStoredCatalog);
   const [transactions, setTransactions] = useState<MobileTransaction[]>(loadStoredTransactions);
@@ -657,7 +659,25 @@ export function App() {
           </span>
         </div>
 
-        <div className="flex items-center gap-2 text-[11px] font-medium">
+        <div className="flex items-center gap-1.5 text-[11px] font-medium">
+          <button
+            type="button"
+            onClick={togglePrivacyMode}
+            aria-label={isPrivacyMode ? "Mostrar importes" : "Ocultar importes (Modo Privacidad)"}
+            title={isPrivacyMode ? "Modo Privacidad activo (pulsa para mostrar importes)" : "Ocultar importes en pantalla"}
+            className={`p-1.5 rounded-full border active:scale-95 transition-all shadow-sm flex items-center justify-center ${
+              isPrivacyMode
+                ? "bg-amber-500/15 border-amber-500/40 text-amber-300 shadow-[0_0_8px_rgba(251,191,36,0.2)]"
+                : "bg-slate-900/90 border-white/[0.08] hover:border-slate-700 text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            {isPrivacyMode ? (
+              <EyeOff className="w-3.5 h-3.5" />
+            ) : (
+              <Eye className="w-3.5 h-3.5" />
+            )}
+          </button>
+
           <button
             type="button"
             onClick={() => setShowServerConfigModal(true)}
@@ -786,6 +806,14 @@ export function App() {
         onDownloadApk={handleOpenOtaDownload}
       />
     </div>
+  );
+}
+
+export function App() {
+  return (
+    <PrivacyProvider>
+      <AppContent />
+    </PrivacyProvider>
   );
 }
 

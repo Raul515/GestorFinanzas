@@ -2,7 +2,8 @@ import { useState } from "react";
 import { ANALYTICS_BLOCK_COLORS, EvolutionPoint } from "../utils/monthlyAnalytics";
 import { ExpenseBudgetBlock } from "../utils/categories";
 import { formatCompactDateAxisEs } from "../utils/financialCycle";
-import { formatDateDisplay, formatEuro } from "../utils/formatters";
+import { formatCompactEuro, formatDateDisplay, formatEuro } from "../utils/formatters";
+import { usePrivacyMode } from "../context/PrivacyContext";
 
 interface CategoryLineChartProps {
   block: ExpenseBudgetBlock;
@@ -26,6 +27,7 @@ export const CategoryLineChart = ({
   fixedBudget,
   useDateAxisLabels = false,
 }: CategoryLineChartProps) => {
+  const { isPrivacyMode } = usePrivacyMode();
   const [mode, setMode] = useState<"CUMULATIVE" | "DAILY">("CUMULATIVE");
   const [activeIndex, setActiveIndex] = useState<number | null>(
     series.length > 0 ? series.length - 1 : null
@@ -146,7 +148,7 @@ export const CategoryLineChart = ({
                   textAnchor="end"
                   className="fill-slate-500 text-[9px] font-mono"
                 >
-                  {Math.round(val)}€
+                  {formatCompactEuro(val, isPrivacyMode)}
                 </text>
               </g>
             );
