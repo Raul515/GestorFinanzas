@@ -35,6 +35,9 @@ export interface MobileTransaction {
   status: "PENDING_SYNC" | "SYNCED" | "SYNC_ERROR";
   receipt_base64?: string | null;
   receipt_filename?: string | null;
+  is_reimbursable?: boolean;
+  reimburses_transaction_id?: number | null;
+  reimburses_mobile_event_id?: string | null;
 }
 
 export type ActiveTab = "capture" | "search" | "funds" | "history" | "summary";
@@ -196,6 +199,11 @@ export interface HistoricalTransactionItem {
   category_name: string;
   receipt_filename?: string | null;
   receipt_url?: string | null;
+  is_reimbursable?: boolean;
+  reimburses_transaction_id?: number | null;
+  reimburses_mobile_event_id?: string | null;
+  reimbursed_amount?: number;
+  net_amount?: number | null;
 }
 
 export interface SearchResponse {

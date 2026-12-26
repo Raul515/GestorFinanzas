@@ -3,6 +3,8 @@ import { Search, X, Tag, Calendar, Camera, Sparkles } from "lucide-react";
 import { HistoricalTransactionItem, MobileTransaction } from "../types";
 import { getSubcategoryEmoji } from "../utils/categories";
 import { formatDateDisplay, formatEuro } from "../utils/formatters";
+import { getEffectiveNetAmount, isHistoricalReimbursement } from "../utils/monthlyAnalytics";
+import { isLinkedMobileReimbursement } from "../services/offlineEngine";
 import { usePrivacyMode } from "../context/PrivacyContext";
 import { getReceiptImageUrl } from "../services/api";
 import { ReceiptViewerModal } from "./ReceiptViewerModal";
@@ -38,20 +40,38 @@ export const SearchView = ({
       (item) => !item.mobile_event_id || !seenEventIds.has(item.mobile_event_id)
     );
 
+    const localReimbByEvt = new Map<string, number>();
+    for (const lt of localTransactions) {
+      if (lt.status === "SYNC_ERROR" || !isLinkedMobileReimbursement(lt)) continue;
+      if (lt.reimburses_mobile_event_id) {
+        const k = lt.reimburses_mobile_event_id.trim();
+        localReimbByEvt.set(k, (localReimbByEvt.get(k) || 0) + (Number(lt.amount) || 0));
+      }
+    }
+
     const combined: HistoricalTransactionItem[] = [
-      ...localTransactions.map((t, idx) => ({
-        id: -1 * (idx + 1),
-        mobile_event_id: t.event_id,
-        date: t.date,
-        amount: t.amount,
-        description: t.description,
-        type: t.type || "EXPENSE",
-        subcategory_id: t.subcategory_id || 0,
-        subcategory_name: t.subcategory_name || "",
-        category_name: "Cuenta Personal",
-        receipt_filename: t.receipt_filename || undefined,
-        receipt_url: t.receipt_base64 || getReceiptImageUrl(t.receipt_filename),
-      })),
+      ...localTransactions.map((t, idx) => {
+        const isReimb = isLinkedMobileReimbursement(t);
+        const reimb = !isReimb && t.type !== "INCOME" ? localReimbByEvt.get(t.event_id) || 0 : 0;
+        return {
+          id: -1 * (idx + 1),
+          mobile_event_id: t.event_id,
+          date: t.date,
+          amount: t.amount,
+          description: t.description,
+          type: isReimb || t.type === "INCOME" ? ("INCOME" as const) : ("EXPENSE" as const),
+          subcategory_id: t.subcategory_id || 0,
+          subcategory_name: t.subcategory_name || "",
+          category_name: "Cuenta Personal",
+          receipt_filename: t.receipt_filename || undefined,
+          receipt_url: t.receipt_base64 || getReceiptImageUrl(t.receipt_filename),
+          is_reimbursable: Boolean(t.is_reimbursable),
+          reimburses_transaction_id: t.reimburses_transaction_id ?? null,
+          reimburses_mobile_event_id: t.reimburses_mobile_event_id ?? null,
+          reimbursed_amount: reimb,
+          net_amount: isReimb ? t.amount : Math.max(0, t.amount - reimb),
+        };
+      }),
       ...dedupedHistory,
     ];
 
@@ -205,6 +225,11 @@ export const SearchView = ({
                           <span className="text-xs font-bold text-slate-100 truncate">
                             {item.description}
                           </span>
+                          {isHistoricalReimbursement(item) && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-sky-500/15 text-sky-300 text-[9px] font-extrabold shrink-0 border border-sky-500/30">
+                              💸 Reembolso
+                            </span>
+                          )}
                           {isLatest && (
                             <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[9px] font-extrabold uppercase shrink-0 border border-emerald-500/25">
                               Último
@@ -234,9 +259,23 @@ export const SearchView = ({
                         </button>
                       )}
                       <div className="text-right shrink-0">
-                        <div className={`font-mono font-black text-sm tracking-tight ${item.type === "INCOME" ? "text-emerald-400" : "text-slate-100"}`}>
-                          {item.type === "INCOME" ? "+" : "-"}{formatEuro(item.amount)}
-                        </div>
+                        {(() => {
+                          const isReimb = isHistoricalReimbursement(item);
+                          const reimbAmt = Number(item.reimbursed_amount) || 0;
+                          const displayAmt = isReimb || item.type === "INCOME" ? item.amount : getEffectiveNetAmount(item);
+                          return (
+                            <>
+                              <div className={`font-mono font-black text-sm tracking-tight ${isReimb ? "text-sky-400" : item.type === "INCOME" ? "text-emerald-400" : "text-slate-100"}`}>
+                                {item.type === "INCOME" || isReimb ? "+" : "-"}{formatEuro(displayAmt)}
+                              </div>
+                              {!isReimb && reimbAmt > 0 && (
+                                <div className="text-[9.5px] text-slate-400 font-mono">
+                                  Pagado: {formatEuro(item.amount)}
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
                       </div>
                     </div>
                   </div>

@@ -38,7 +38,7 @@ Ejecución estrictamente **fase a fase** en la rama `feat/spec-020-privacidad-ca
 
 ---
 
-## Fase 3: UI PC (Streamlit) y Companion Móvil (`v1.7.0` / `code: 18` / `sw.js v21`) para Reembolsos (Pendiente)
+## Fase 3: UI PC (Streamlit) y Companion Móvil (`v1.7.0` / `code: 18` / `sw.js v21`) para Reembolsos (Completada)
 
 - **Objetivo**: Exponer el flujo completo de gastos compartidos y vinculación de reembolsos Bizum tanto en PC (Streamlit) como en la App Móvil (online y offline), compilando la PWA `v1.7.0`.
 - **Entregables**:

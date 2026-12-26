@@ -172,17 +172,30 @@ def get_annual_summary_data(year: int) -> Dict[int, Dict[str, Any]]:
     return annual_data
 
 
-def create_transaccion(fecha: Any, subcategoria_id: int, cantidad: float, concepto: str) -> Optional[Dict[str, Any]]:
-    """Registra una nueva transacción personal e invalida la caché anual."""
+def create_transaccion(
+    fecha: Any,
+    subcategoria_id: int,
+    cantidad: float,
+    concepto: str,
+    is_reimbursable: bool = False,
+    reimburses_transaction_id: Optional[int] = None,
+) -> Optional[Dict[str, Any]]:
+    """Registra una nueva transacción personal (o reembolso vinculado) e invalida la caché anual."""
+    payload: Dict[str, Any] = {
+        "date": fecha.isoformat() if hasattr(fecha, "isoformat") else str(fecha),
+        "subcategory_id": subcategoria_id,
+        "amount": cantidad,
+        "description": concepto,
+    }
+    if is_reimbursable:
+        payload["is_reimbursable"] = True
+    if reimburses_transaction_id is not None:
+        payload["reimburses_transaction_id"] = reimburses_transaction_id
+
     res = http.request(
         "POST",
         "/transactions/",
-        json={
-            "date": fecha.isoformat() if hasattr(fecha, "isoformat") else str(fecha),
-            "subcategory_id": subcategoria_id,
-            "amount": cantidad,
-            "description": concepto,
-        },
+        json=payload,
         default=None,
         log_context="create_transaccion",
     )
@@ -190,6 +203,37 @@ def create_transaccion(fecha: Any, subcategoria_id: int, cantidad: float, concep
         http.clear_cache_hook("clear_annual_cache")
         http.normalize_bidirectional(res, _TX_KEY_PAIRS)
     return res
+
+
+def create_reembolso_vinculado(
+    fecha: Any,
+    subcategoria_id: int,
+    cantidad: float,
+    concepto: str,
+    reimburses_transaction_id: int,
+) -> Tuple[bool, str]:
+    """Registra un reembolso/Bizum vinculado devolviendo (ok, mensaje) con detalle HTTP 400 si falla."""
+    resp = http.request(
+        "POST",
+        "/transactions/",
+        json={
+            "date": fecha.isoformat() if hasattr(fecha, "isoformat") else str(fecha),
+            "subcategory_id": subcategoria_id,
+            "amount": float(cantidad),
+            "description": concepto,
+            "reimburses_transaction_id": reimburses_transaction_id,
+        },
+        raw_response=True,
+        default=None,
+        log_context=f"create_reembolso_vinculado({reimburses_transaction_id})",
+    )
+    if resp is None:
+        return False, "No se pudo conectar con el servidor backend."
+    if resp.status_code in (200, 201):
+        http.clear_cache_hook("clear_annual_cache")
+        return True, "Reembolso vinculado correctamente."
+    detail = http.safe_error_detail(resp, "No se pudo vincular el reembolso.")
+    return False, detail
 
 
 def delete_transaction(transaction_id: int) -> bool:
@@ -572,7 +616,7 @@ def preview_financial_cycle_change(cycle_start_day: int) -> Optional[Dict[str, A
     return http.request(
         "GET",
         "/settings/financial-cycle/preview",
-        params={"cycle_start_day": int(cycle_start_day)},
+        params={"cycle_start_day": cycle_start_day},
         default=None,
         log_context=f"preview_financial_cycle_change({cycle_start_day})",
     )
@@ -583,7 +627,7 @@ def update_financial_cycle_day(cycle_start_day: int) -> Optional[Dict[str, Any]]
     res = http.request(
         "PUT",
         "/settings/financial-cycle",
-        json={"cycle_start_day": int(cycle_start_day)},
+        json={"cycle_start_day": cycle_start_day},
         default=None,
         log_context=f"update_financial_cycle_day({cycle_start_day})",
     )

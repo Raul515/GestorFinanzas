@@ -76,8 +76,8 @@ import {
 import { Eye, EyeOff, Settings } from "lucide-react";
 import { PrivacyProvider, usePrivacyMode } from "./context/PrivacyContext";
 
-const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.6.0";
-const CURRENT_APP_VERSION = { code: 17, name: APP_VERSION_NAME };
+const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.7.0";
+const CURRENT_APP_VERSION = { code: 18, name: APP_VERSION_NAME };
 
 function AppContent() {
   const { isPrivacyMode, togglePrivacyMode } = usePrivacyMode();
@@ -471,9 +471,15 @@ function AppContent() {
     // Buscar la versión actual en memoria (puede haber pasado a SYNCED antes de pulsar Deshacer)
     const liveTx = transactions.find((t) => t.event_id === tx.event_id) || tx;
 
-    // 1. Eliminar inmediatamente del estado y almacenamiento local
+    // 1. Eliminar inmediatamente del estado y almacenamiento local (desvinculando reembolsos locales pendientes si apuntaban a este gasto)
     setTransactions((prev) => {
-      const updated = prev.filter((t) => t.event_id !== liveTx.event_id);
+      const updated = prev
+        .filter((t) => t.event_id !== liveTx.event_id)
+        .map((t) =>
+          t.status === "PENDING_SYNC" && t.reimburses_mobile_event_id === liveTx.event_id
+            ? { ...t, reimburses_mobile_event_id: null, reimburses_transaction_id: null }
+            : t
+        );
       saveStoredTransactions(updated);
       return updated;
     });
@@ -736,6 +742,8 @@ function AppContent() {
             frequentConcepts={catalog.frequent_concepts}
             monthlySummary={monthlySummary}
             monthlySummariesMap={monthlySummariesMap}
+            localTransactions={transactions}
+            historyCache={historyCache}
             onSaveExpense={handleSaveExpense}
             onDeleteExpense={(eventId) => handleDeleteTransaction({ event_id: eventId } as MobileTransaction)}
             onCreateSubcategory={handleCreateSubcategory}

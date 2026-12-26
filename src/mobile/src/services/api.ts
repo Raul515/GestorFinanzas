@@ -216,6 +216,9 @@ export const syncTransactionsWithBackend = async (
       created_at_utc: t.created_at_utc,
       receipt_base64: t.receipt_base64,
       receipt_filename: t.receipt_filename,
+      is_reimbursable: Boolean(t.is_reimbursable),
+      reimburses_transaction_id: t.reimburses_transaction_id ?? null,
+      reimburses_mobile_event_id: t.reimburses_mobile_event_id ?? null,
     })),
   };
 
@@ -237,9 +240,9 @@ export const syncTransactionsWithBackend = async (
       return { success: false, processedCount: 0, ignoredCount: 0, isUnauthorized: true };
     }
 
-    if (res.status === 422) {
+    if (res.status === 400 || res.status === 422) {
       const errBody = await res.json().catch(() => null);
-      let detail = "Error de validación de datos (422)";
+      let detail = `Error de validación de datos (${res.status})`;
       if (errBody?.detail) {
         if (Array.isArray(errBody.detail)) {
           detail = errBody.detail

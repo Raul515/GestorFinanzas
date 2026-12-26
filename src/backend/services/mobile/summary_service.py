@@ -71,7 +71,7 @@ def _to_historical_transaction_item(tx: Transaction) -> MobileHistoricalTransact
         receipt_filename=r_fn,
         receipt_url=f"/api/mobile/receipts/{r_fn}" if r_fn else None,
         mobile_event_id=getattr(tx, "mobile_event_id", None),
-        is_reimbursable=bool(getattr(tx, "is_reimbursable", False)),
+        is_reimbursable=getattr(tx, "is_reimbursable", False),
         reimburses_transaction_id=getattr(tx, "reimburses_transaction_id", None),
         reimburses_mobile_event_id=getattr(tx, "reimburses_mobile_event_id", None),
         reimbursed_amount=reimb_amt,

@@ -5,7 +5,13 @@ import { getReceiptImageUrl } from "../services/api";
 import { getSubcategoryEmoji } from "../utils/categories";
 import { formatDateDisplay, formatEuro } from "../utils/formatters";
 import { usePrivacyMode } from "../context/PrivacyContext";
-import { ANALYTICS_BLOCK_COLORS, CalendarDayCell, getTransactionBlock } from "../utils/monthlyAnalytics";
+import {
+  ANALYTICS_BLOCK_COLORS,
+  CalendarDayCell,
+  getEffectiveNetAmount,
+  getTransactionBlock,
+  isHistoricalReimbursement,
+} from "../utils/monthlyAnalytics";
 import { ReceiptViewerModal } from "./ReceiptViewerModal";
 
 interface DayTransactionsSheetProps {
@@ -92,7 +98,10 @@ export const DayTransactionsSheet = ({
             const block = getTransactionBlock(tx, subcategories);
             const blockMeta = ANALYTICS_BLOCK_COLORS[block];
             const emoji = getSubcategoryEmoji(tx.subcategory_name);
-            const isIncome = block === "INCOME";
+            const isReimb = isHistoricalReimbursement(tx);
+            const isIncome = isReimb || block === "INCOME";
+            const reimbAmt = Number(tx.reimbursed_amount) || 0;
+            const displayAmt = isIncome ? tx.amount : getEffectiveNetAmount(tx);
             const receiptSrc = tx.receipt_filename || tx.receipt_url;
 
             return (
@@ -105,8 +114,13 @@ export const DayTransactionsSheet = ({
                     {emoji}
                   </div>
                   <div className="min-w-0">
-                    <div className="text-xs font-bold text-slate-100 truncate">
-                      {tx.description || tx.subcategory_name}
+                    <div className="text-xs font-bold text-slate-100 truncate flex items-center gap-1.5">
+                      <span className="truncate">{tx.description || tx.subcategory_name}</span>
+                      {isReimb && (
+                        <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/30 text-sky-300 shrink-0">
+                          💸 Reembolso
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center gap-1.5 mt-0.5">
                       <span className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-md border ${blockMeta.bgSoftClass} ${blockMeta.textClass} ${blockMeta.borderClass}`}>
@@ -130,14 +144,21 @@ export const DayTransactionsSheet = ({
                       <Camera className="w-3.5 h-3.5" />
                     </button>
                   )}
-                  <span
-                    className={`font-mono font-black text-xs ${
-                      isIncome ? "text-sky-400" : "text-slate-100"
-                    }`}
-                  >
-                    {isIncome ? "+" : "-"}
-                    {formatEuro(tx.amount)}
-                  </span>
+                  <div className="text-right">
+                    <span
+                      className={`font-mono font-black text-xs ${
+                        isIncome ? "text-sky-400" : "text-slate-100"
+                      }`}
+                    >
+                      {isIncome ? "+" : "-"}
+                      {formatEuro(displayAmt)}
+                    </span>
+                    {!isReimb && reimbAmt > 0 && (
+                      <div className="text-[9px] text-slate-400 font-mono">
+                        Pagado: {formatEuro(tx.amount)}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             );

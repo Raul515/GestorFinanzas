@@ -1,12 +1,19 @@
-import { useState, useEffect, useRef, ChangeEvent } from "react";
-import { Zap, Calendar, CheckCircle2, AlertTriangle, Sparkles, Camera, X } from "lucide-react";
+import { useState, useEffect, useMemo, useRef, ChangeEvent } from "react";
+import { Zap, Calendar, CheckCircle2, AlertTriangle, Sparkles, Camera, X, Users, Link2 } from "lucide-react";
 import { NumericKeypad } from "./NumericKeypad";
 import { CategoryChips, getSubcategoryEmoji } from "./CategoryChips";
 import { ConceptSuggestions } from "./ConceptSuggestions";
 import { QuickPresetChips } from "./QuickPresetChips";
 import { ManagePresetsModal } from "./ManagePresetsModal";
-import { SubcategoryItem, MobileTransaction, MobileMonthlySummary, QuickPresetItem } from "../types";
+import {
+  SubcategoryItem,
+  MobileTransaction,
+  MobileMonthlySummary,
+  QuickPresetItem,
+  HistoricalTransactionItem,
+} from "../types";
 import { formatDateDisplay, formatEuro, getLocalDateString } from "../utils/formatters";
+import { isLinkedMobileReimbursement } from "../services/offlineEngine";
 import {
   evaluateExpression,
   formatCalculatedAmount,
@@ -30,9 +37,23 @@ interface QuickCaptureViewProps {
   frequentConcepts: string[];
   monthlySummary?: MobileMonthlySummary | null;
   monthlySummariesMap?: Record<string, MobileMonthlySummary>;
+  localTransactions?: MobileTransaction[];
+  historyCache?: HistoricalTransactionItem[];
   onSaveExpense: (tx: MobileTransaction) => void;
   onDeleteExpense?: (eventId: string) => void;
   onCreateSubcategory?: (name: string, categoryName: string) => Promise<SubcategoryItem | null> | SubcategoryItem | null;
+}
+
+interface ReimbursableCandidate {
+  key: string;
+  serverId: number;
+  mobileEventId: string | null;
+  description: string;
+  subcategoryName: string;
+  date: string;
+  grossAmount: number;
+  remainingAmount: number;
+  isReimbursable: boolean;
 }
 
 export const QuickCaptureView = ({
@@ -40,6 +61,8 @@ export const QuickCaptureView = ({
   frequentConcepts,
   monthlySummary,
   monthlySummariesMap,
+  localTransactions = [],
+  historyCache = [],
   onSaveExpense,
   onDeleteExpense,
   onCreateSubcategory,
@@ -49,6 +72,8 @@ export const QuickCaptureView = ({
   const [activeBlock, setActiveBlock] = useState<ExpenseBudgetBlock>("WANTS");
   const [amountStr, setAmountStr] = useState("0");
   const [expressionPreview, setExpressionPreview] = useState("");
+  const [isReimbursable, setIsReimbursable] = useState(false);
+  const [reimburseTargetKey, setReimburseTargetKey] = useState<string | null>(null);
   const [selectedSubcat, setSelectedSubcat] = useState<SubcategoryItem | null>(null);
   const [concept, setConcept] = useState("");
   const [selectedDate, setSelectedDate] = useState(() => getLocalDateString());
@@ -95,13 +120,118 @@ export const QuickCaptureView = ({
 
   const handleTypeSwitch = (type: "EXPENSE" | "INCOME") => {
     setTxType(type);
+    setReimburseTargetKey(null);
     if (type === "INCOME") {
+      setIsReimbursable(false);
       const relevantSubcats = subcategories.filter((s) => isIncomeSubcategory(s));
       setSelectedSubcat(relevantSubcats.find((s) => s.is_frequent) || relevantSubcats[0] || null);
     } else {
       setSelectedSubcat(null);
     }
   };
+
+  // Candidatos de gasto reciente (últimos 45 días) disponibles para compensar con un Bizum/reembolso
+  const reimbursableCandidates = useMemo<ReimbursableCandidate[]>(() => {
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - 45);
+    const cutoffIso = getLocalDateString(cutoff);
+
+    const pendingReimbByEvt = new Map<string, number>();
+    const pendingReimbById = new Map<number, number>();
+    for (const lt of localTransactions) {
+      if (lt.status !== "PENDING_SYNC" || !isLinkedMobileReimbursement(lt)) continue;
+      const rAmt = Number(lt.amount) || 0;
+      if (rAmt <= 0) continue;
+      if (lt.reimburses_mobile_event_id) {
+        const k = lt.reimburses_mobile_event_id.trim();
+        pendingReimbByEvt.set(k, (pendingReimbByEvt.get(k) || 0) + rAmt);
+      }
+      if (lt.reimburses_transaction_id && lt.reimburses_transaction_id > 0) {
+        const idK = Number(lt.reimburses_transaction_id);
+        pendingReimbById.set(idK, (pendingReimbById.get(idK) || 0) + rAmt);
+      }
+    }
+
+    const candidates: ReimbursableCandidate[] = [];
+    const seenEventIds = new Set<string>();
+
+    // 1. Gastos de historyCache (ya tienen id SQLite y reimbursed_amount del servidor)
+    for (const h of historyCache) {
+      if (
+        !h.date ||
+        h.date < cutoffIso ||
+        h.type === "INCOME" ||
+        h.reimburses_transaction_id != null ||
+        h.reimburses_mobile_event_id
+      ) {
+        continue;
+      }
+      if (h.mobile_event_id) {
+        seenEventIds.add(h.mobile_event_id);
+      }
+      const gross = Math.round((Number(h.amount) || 0) * 100) / 100;
+      const serverReimb = Number(h.reimbursed_amount) || 0;
+      const pendingLocal =
+        (h.id > 0 ? pendingReimbById.get(h.id) || 0 : 0) +
+        (h.mobile_event_id ? pendingReimbByEvt.get(h.mobile_event_id) || 0 : 0);
+      const remaining = Math.round(Math.max(0, gross - serverReimb - pendingLocal) * 100) / 100;
+      if (remaining <= 0.005) continue;
+
+      candidates.push({
+        key: `id:${h.id}`,
+        serverId: h.id,
+        mobileEventId: h.mobile_event_id || null,
+        description: h.description || h.subcategory_name,
+        subcategoryName: h.subcategory_name,
+        date: h.date,
+        grossAmount: gross,
+        remainingAmount: remaining,
+        isReimbursable: Boolean(h.is_reimbursable),
+      });
+    }
+
+    // 2. Gastos locales aún no presentes en historyCache (ej. recién creados offline)
+    for (const lt of localTransactions) {
+      if (
+        lt.status === "SYNC_ERROR" ||
+        !lt.date ||
+        lt.date < cutoffIso ||
+        lt.type === "INCOME" ||
+        isLinkedMobileReimbursement(lt) ||
+        (lt.event_id && seenEventIds.has(lt.event_id))
+      ) {
+        continue;
+      }
+      const gross = Math.round((Number(lt.amount) || 0) * 100) / 100;
+      const pendingLocal = lt.event_id ? pendingReimbByEvt.get(lt.event_id) || 0 : 0;
+      const remaining = Math.round(Math.max(0, gross - pendingLocal) * 100) / 100;
+      if (remaining <= 0.005) continue;
+
+      candidates.push({
+        key: `evt:${lt.event_id}`,
+        serverId: 0,
+        mobileEventId: lt.event_id,
+        description: lt.description || lt.subcategory_name,
+        subcategoryName: lt.subcategory_name,
+        date: lt.date,
+        grossAmount: gross,
+        remainingAmount: remaining,
+        isReimbursable: Boolean(lt.is_reimbursable),
+      });
+    }
+
+    return candidates.sort((a, b) => {
+      if (a.isReimbursable !== b.isReimbursable) {
+        return a.isReimbursable ? -1 : 1;
+      }
+      return b.date.localeCompare(a.date);
+    });
+  }, [localTransactions, historyCache]);
+
+  const selectedReimburseTarget = useMemo(
+    () => reimbursableCandidates.find((c) => c.key === reimburseTargetKey) || null,
+    [reimbursableCandidates, reimburseTargetKey]
+  );
 
   const handleSelectBlock = (nextBlock: ExpenseBudgetBlock) => {
     if (nextBlock === activeBlock) return;
@@ -163,7 +293,13 @@ export const QuickCaptureView = ({
   const resolvedAmountLabel = isExpressionActive
     ? formatCalculatedAmount(numericAmount)
     : amountStr;
-  const canSave = numericAmount > 0 && selectedSubcat !== null;
+  const isReimbursementOverLimit = Boolean(
+    txType === "INCOME" &&
+      selectedReimburseTarget &&
+      numericAmount > selectedReimburseTarget.remainingAmount + 0.001
+  );
+  const canSave =
+    numericAmount > 0 && selectedSubcat !== null && !isReimbursementOverLimit;
 
   // Lógica predictiva del semáforo de Deseos (30%) - solo aplica en modo Gasto
   const isWants =
@@ -232,13 +368,26 @@ export const QuickCaptureView = ({
       scope: "PERSONAL",
       type: txType,
       amount: Math.round(numericAmount * 100) / 100,
-      description: concept.trim() || selectedSubcat.name,
+      description:
+        concept.trim() ||
+        (txType === "INCOME" && selectedReimburseTarget
+          ? `Reembolso Bizum - ${selectedReimburseTarget.description}`
+          : selectedSubcat.name),
       date: selectedDate,
       subcategory_id: selectedSubcat.id,
       subcategory_name: selectedSubcat.name,
       created_at_utc: new Date().toISOString(),
       status: "PENDING_SYNC",
       receipt_base64: receiptBase64 || undefined,
+      is_reimbursable: txType === "EXPENSE" ? isReimbursable : false,
+      reimburses_transaction_id:
+        txType === "INCOME" && selectedReimburseTarget && selectedReimburseTarget.serverId > 0
+          ? selectedReimburseTarget.serverId
+          : null,
+      reimburses_mobile_event_id:
+        txType === "INCOME" && selectedReimburseTarget
+          ? selectedReimburseTarget.mobileEventId
+          : null,
     };
 
     onSaveExpense(newTx);
@@ -248,8 +397,13 @@ export const QuickCaptureView = ({
     setExpressionPreview("");
     setConcept("");
     setReceiptBase64(null);
+    setIsReimbursable(false);
+    setReimburseTargetKey(null);
     setToastInfo({
-      message: `¡${txType === "INCOME" ? "Ingreso" : "Gasto"} guardado correctamente!`,
+      message:
+        txType === "INCOME" && selectedReimburseTarget
+          ? "¡Reembolso vinculado al gasto neto!"
+          : `¡${txType === "INCOME" ? "Ingreso" : "Gasto"} guardado correctamente!`,
       eventId: newTx.event_id,
     });
     setTimeout(() => setToastInfo(null), 3000);
@@ -463,7 +617,89 @@ export const QuickCaptureView = ({
             </span>
           </div>
         )}
+
+        {/* Aviso si el reembolso supera el saldo pendiente del gasto vinculado */}
+        {isReimbursementOverLimit && selectedReimburseTarget && (
+          <div className="mt-1 px-2.5 py-1 rounded-full border border-rose-500/60 bg-rose-950/40 flex items-center gap-1.5 shadow-sm max-w-xs">
+            <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+            <span className="text-[10px] font-bold text-rose-300 truncate">
+              Supera el pendiente reembolsable ({formatEuro(selectedReimburseTarget.remainingAmount)})
+            </span>
+          </div>
+        )}
       </div>
+
+      {/* Selector de Reembolso Bizum (en modo Ingreso) o Píldora Gasto Compartido (en modo Gasto) — Spec 020 RF-3 */}
+      {txType === "INCOME" && reimbursableCandidates.length > 0 && (
+        <div className="rounded-2xl bg-[#0F172A] border border-sky-500/25 p-2 flex flex-col gap-1.5 shadow-sm">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-sky-300 flex items-center gap-1">
+              <Link2 className="w-3 h-3 text-sky-400" />
+              <span>🔗 Compensar un gasto reciente (Bizum)</span>
+            </span>
+            {selectedReimburseTarget && (
+              <button
+                type="button"
+                onClick={() => setReimburseTargetKey(null)}
+                className="text-[10px] font-bold text-slate-400 hover:text-rose-300 px-1.5 py-0.5 rounded bg-slate-800/80"
+              >
+                Desvincular
+              </button>
+            )}
+          </div>
+          <select
+            value={reimburseTargetKey || ""}
+            onChange={(e: ChangeEvent<HTMLSelectElement>) => {
+              const nextKey = e.target.value || null;
+              setReimburseTargetKey(nextKey);
+              if (nextKey) {
+                const target = reimbursableCandidates.find((c) => c.key === nextKey);
+                if (target && !concept.trim()) {
+                  setConcept(`Reembolso Bizum - ${target.description}`);
+                }
+              }
+            }}
+            className="w-full rounded-xl bg-[#070B12] border border-white/[0.08] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 focus:outline-none focus:border-sky-500/60"
+          >
+            <option value="">No vincular (Ingreso ordinario)</option>
+            {reimbursableCandidates.map((cand) => (
+              <option key={cand.key} value={cand.key}>
+                {cand.isReimbursable ? "🤝 " : ""}
+                {cand.description} ({formatDateDisplay(cand.date)}) — Pendiente: {formatEuro(cand.remainingAmount)}
+              </option>
+            ))}
+          </select>
+          {selectedReimburseTarget && (
+            <div className="flex items-center justify-between gap-1.5 px-1 text-[10px] text-sky-200/90">
+              <span className="truncate">
+                Descuenta de <strong>{selectedReimburseTarget.subcategoryName}</strong> (no infla ingresos)
+              </span>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExpressionPreview("");
+                    setAmountStr(formatCalculatedAmount(selectedReimburseTarget.remainingAmount / 2));
+                  }}
+                  className="px-1.5 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/30 text-sky-300 font-bold active:scale-95"
+                >
+                  50%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExpressionPreview("");
+                    setAmountStr(formatCalculatedAmount(selectedReimburseTarget.remainingAmount));
+                  }}
+                  className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-bold active:scale-95"
+                >
+                  Máx
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Selector jerárquico Categoría -> Subcategoría (RF-26) */}
       <div className="my-0.5 flex flex-col gap-1">
@@ -494,7 +730,7 @@ export const QuickCaptureView = ({
         />
       </div>
 
-      {/* Fila integrada: Concepto y Adjunto de Foto del Ticket (Fase 12) */}
+      {/* Fila integrada: Concepto, Píldora Gasto Compartido y Adjunto de Foto del Ticket (Fase 12 + Spec 020) */}
       <div className="my-0.5 flex items-start gap-1.5">
         <div className="flex-1 min-w-0">
           <ConceptSuggestions
@@ -503,6 +739,22 @@ export const QuickCaptureView = ({
             frequentConcepts={frequentConcepts}
           />
         </div>
+
+        {txType === "EXPENSE" && (
+          <button
+            type="button"
+            onClick={() => setIsReimbursable((prev) => !prev)}
+            className={`h-[34px] px-2.5 flex items-center gap-1 rounded-xl border text-[10.5px] font-bold active:scale-95 transition-all shadow-sm shrink-0 ${
+              isReimbursable
+                ? "bg-sky-500/20 border-sky-400/50 text-sky-300"
+                : "bg-[#0F172A] border-white/[0.08] text-slate-400 hover:text-slate-200"
+            }`}
+            title="Marcar gasto compartido (esperas Bizum/reembolso)"
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>Compartido</span>
+          </button>
+        )}
 
         <input
           type="file"
@@ -567,8 +819,12 @@ export const QuickCaptureView = ({
               ? "Introduce un importe"
               : !selectedSubcat
               ? "Selecciona una subcategoría"
+              : isReimbursementOverLimit
+              ? "Importe mayor al pendiente"
               : txType === "INCOME"
-              ? `Guardar Ingreso (+${resolvedAmountLabel} €)`
+              ? selectedReimburseTarget
+                ? `Vincular Reembolso (+${resolvedAmountLabel} €)`
+                : `Guardar Ingreso (+${resolvedAmountLabel} €)`
               : `Guardar Gasto (${resolvedAmountLabel} €)`}
           </span>
         </button>

@@ -112,7 +112,7 @@ def validate_and_resolve_reimbursement_target(
     # Guardia anti-negativos si el gasto original pertenecía a una hucha/fondo personal elegible
     if target_tx.subcategory_id is not None:
         validate_no_negative_fund_impact(
-            db, {int(target_tx.subcategory_id): -r_amt}
+            db, {target_tx.subcategory_id: -r_amt}
         )
 
     resolved_mob_evt = clean_mob_evt or getattr(target_tx, "mobile_event_id", None)

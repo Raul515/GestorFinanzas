@@ -16,8 +16,17 @@ const round2 = (n: number): number => Math.round(n * 100) / 100;
 const calcPct = (spent: number, budget: number): number =>
   budget > 0 ? Math.round((spent / budget) * 1000) / 10 : spent > 0 ? 100 : 0;
 
+export const isLinkedMobileReimbursement = (
+  tx: Pick<MobileTransaction, "reimburses_transaction_id" | "reimburses_mobile_event_id">
+): boolean =>
+  Boolean(
+    tx.reimburses_transaction_id != null ||
+      (tx.reimburses_mobile_event_id && tx.reimburses_mobile_event_id.trim())
+  );
+
 /**
  * Motor puro de cálculo offline 50/30/20 (sin acceso directo a localStorage).
+ * Soporta reembolsos vinculados (Spec 020 RF-3): no inflan ingresos y descuentan el gasto original.
  */
 export const computeOfflineMonthlySummary = (
   monthStr: string,
@@ -31,9 +40,16 @@ export const computeOfflineMonthlySummary = (
   const subcatMap = new Map<number, SubcategoryItem>();
   subcategories.forEach((s) => subcatMap.set(s.id, s));
 
-  const monthTxs = (transactions || []).filter(
-    (t) => t.date && t.date >= startDate && t.date <= endDate
-  );
+  const allTxs = (transactions || []).filter((t) => t.status !== "SYNC_ERROR");
+  const reimbByEventId = new Map<string, number>();
+  allTxs.forEach((t) => {
+    if (isLinkedMobileReimbursement(t) && t.reimburses_mobile_event_id) {
+      const key = t.reimburses_mobile_event_id.trim();
+      reimbByEventId.set(key, round2((reimbByEventId.get(key) || 0) + (Number(t.amount) || 0)));
+    }
+  });
+
+  const monthTxs = allTxs.filter((t) => t.date && t.date >= startDate && t.date <= endDate);
   let spent = 0;
   let income = 0;
   let needsSpent = 0;
@@ -42,11 +58,18 @@ export const computeOfflineMonthlySummary = (
   const subcatSpentMap: Record<number, number> = {};
 
   monthTxs.forEach((t) => {
-    const amt = Number(t.amount) || 0;
-    if (t.type === "INCOME") {
-      income += amt;
+    if (isLinkedMobileReimbursement(t)) {
       return;
     }
+    const gross = Number(t.amount) || 0;
+    if (t.type === "INCOME") {
+      income += gross;
+      return;
+    }
+    const reimb = t.event_id ? reimbByEventId.get(t.event_id) || 0 : 0;
+    const amt = round2(Math.max(0, gross - reimb));
+    if (amt <= 0) return;
+
     spent += amt;
     const sub = subcatMap.get(t.subcategory_id);
     const block = classifyBudgetBlock(sub);
@@ -119,6 +142,7 @@ export const computeOfflineMonthlySummary = (
 
 /**
  * Superpone transacciones locales aún no sincronizadas (PENDING_SYNC) sobre un resumen base.
+ * Respeta la imputación de reembolsos al gasto original (incluso si el Bizum llega en el ciclo siguiente).
  */
 export const overlayPendingTransactionsOnSummary = (
   base: MobileMonthlySummary,
@@ -130,13 +154,28 @@ export const overlayPendingTransactionsOnSummary = (
     base.cycle_start_date && base.cycle_end_date
       ? { startDate: base.cycle_start_date, endDate: base.cycle_end_date }
       : getCycleDateRange(base.month, cycleRules);
-  const monthPending = (pendingTxs || []).filter(
-    (t) => t.status === "PENDING_SYNC" && t.date && t.date >= range.startDate && t.date <= range.endDate
-  );
-  if (monthPending.length === 0) return base;
+  const allPending = (pendingTxs || []).filter((t) => t.status === "PENDING_SYNC");
+  if (allPending.length === 0) return base;
 
   const subcatMap = new Map<number, SubcategoryItem>();
   subcategories.forEach((s) => subcatMap.set(s.id, s));
+
+  // Reembolsos pendientes agrupados por event_id local y por id SQLite remoto
+  const pendingReimbByEventId = new Map<string, number>();
+  const pendingReimbByTxId = new Map<number, number>();
+  allPending.forEach((t) => {
+    if (!isLinkedMobileReimbursement(t)) return;
+    const amt = round2(Number(t.amount) || 0);
+    if (amt <= 0) return;
+    if (t.reimburses_mobile_event_id && t.reimburses_mobile_event_id.trim()) {
+      const k = t.reimburses_mobile_event_id.trim();
+      pendingReimbByEventId.set(k, round2((pendingReimbByEventId.get(k) || 0) + amt));
+    }
+    if (t.reimburses_transaction_id != null && t.reimburses_transaction_id > 0) {
+      const idKey = Number(t.reimburses_transaction_id);
+      pendingReimbByTxId.set(idKey, round2((pendingReimbByTxId.get(idKey) || 0) + amt));
+    }
+  });
 
   let extraIncome = 0;
   let extraSpent = 0;
@@ -145,32 +184,76 @@ export const overlayPendingTransactionsOnSummary = (
   let extraSavings = 0;
   const extraSubcat: Record<number, number> = {};
 
+  const addBlockDelta = (subcatId: number, delta: number) => {
+    if (delta === 0) return;
+    extraSpent = round2(extraSpent + delta);
+    const block = classifyBudgetBlock(subcatMap.get(subcatId));
+    if (block === "NEEDS") extraNeeds = round2(extraNeeds + delta);
+    else if (block === "SAVINGS") extraSavings = round2(extraSavings + delta);
+    else extraWants = round2(extraWants + delta);
+    if (subcatId) {
+      extraSubcat[subcatId] = round2((extraSubcat[subcatId] || 0) + delta);
+    }
+  };
+
+  // 1. Transacciones nuevas PENDING_SYNC pertenecientes a este ciclo
+  const monthPending = allPending.filter(
+    (t) => t.date && t.date >= range.startDate && t.date <= range.endDate
+  );
+  let hasAnyChange = false;
+
   monthPending.forEach((t) => {
-    const amt = Number(t.amount) || 0;
+    if (isLinkedMobileReimbursement(t)) {
+      return; // Los reembolsos vinculados no suman ingresos ni gastos propios
+    }
+    const gross = round2(Number(t.amount) || 0);
+    if (gross <= 0) return;
+    hasAnyChange = true;
+
     if (t.type === "INCOME") {
-      extraIncome += amt;
+      extraIncome = round2(extraIncome + gross);
       return;
     }
-    extraSpent += amt;
-    const block = classifyBudgetBlock(subcatMap.get(t.subcategory_id));
-    if (block === "NEEDS") extraNeeds += amt;
-    else if (block === "SAVINGS") extraSavings += amt;
-    else extraWants += amt;
-
-    if (t.subcategory_id) {
-      extraSubcat[t.subcategory_id] = (extraSubcat[t.subcategory_id] || 0) + amt;
-    }
+    const reimb = t.event_id ? pendingReimbByEventId.get(t.event_id) || 0 : 0;
+    const netAmt = round2(Math.max(0, gross - reimb));
+    addBlockDelta(t.subcategory_id, netAmt);
   });
 
+  // 2. Reembolsos PENDING_SYNC (de cualquier fecha) que compensen un gasto ya sincronizado en este ciclo
+  if (Array.isArray(base.transactions) && (pendingReimbByTxId.size > 0 || pendingReimbByEventId.size > 0)) {
+    base.transactions.forEach((remoteTx) => {
+      if (remoteTx.type === "INCOME" || remoteTx.reimburses_transaction_id != null) return;
+      let pendingReimb = 0;
+      if (remoteTx.id > 0 && pendingReimbByTxId.has(remoteTx.id)) {
+        pendingReimb += pendingReimbByTxId.get(remoteTx.id) || 0;
+      } else if (remoteTx.mobile_event_id && pendingReimbByEventId.has(remoteTx.mobile_event_id)) {
+        pendingReimb += pendingReimbByEventId.get(remoteTx.mobile_event_id) || 0;
+      }
+      if (pendingReimb > 0) {
+        const currentNet =
+          typeof remoteTx.net_amount === "number"
+            ? remoteTx.net_amount
+            : Math.max(0, (Number(remoteTx.amount) || 0) - (Number(remoteTx.reimbursed_amount) || 0));
+        const effectiveDeduction = round2(Math.min(Math.max(0, currentNet), pendingReimb));
+        if (effectiveDeduction > 0) {
+          hasAnyChange = true;
+          addBlockDelta(remoteTx.subcategory_id, -effectiveDeduction);
+        }
+      }
+    });
+  }
+
+  if (!hasAnyChange) return base;
+
   const totalIncome = round2(base.total_income + extraIncome);
-  const totalSpent = round2(base.total_spent + extraSpent);
+  const totalSpent = round2(Math.max(0, base.total_spent + extraSpent));
   const needsBudget = extraIncome > 0 ? round2(totalIncome * 0.5) : base.needs.budget;
   const wantsBudget = extraIncome > 0 ? round2(totalIncome * 0.3) : base.wants.budget;
   const savingsBudget = extraIncome > 0 ? round2(totalIncome * 0.2) : base.savings.budget;
 
-  const needsSpent = round2(base.needs.spent + extraNeeds);
-  const wantsSpent = round2(base.wants.spent + extraWants);
-  const savingsSpent = round2(base.savings.spent + extraSavings);
+  const needsSpent = round2(Math.max(0, base.needs.spent + extraNeeds));
+  const wantsSpent = round2(Math.max(0, base.wants.spent + extraWants));
+  const savingsSpent = round2(Math.max(0, base.savings.spent + extraSavings));
 
   return {
     ...base,
@@ -200,7 +283,7 @@ export const overlayPendingTransactionsOnSummary = (
     },
     subcategories: base.subcategories.map((s) => ({
       ...s,
-      spent: round2(s.spent + (extraSubcat[s.subcategory_id] || 0)),
+      spent: round2(Math.max(0, s.spent + (extraSubcat[s.subcategory_id] || 0))),
     })),
   };
 };
@@ -218,12 +301,22 @@ export const projectOfflinePersonalFundsOverview = (
   const byId = new Map<number, PersonalFundItem>();
   baseFunds.forEach((f) => byId.set(f.subcategory_id, f));
 
-  // 1. Transacciones locales PENDING_SYNC en subcategorías de huchas
-  (pendingTransactions || [])
-    .filter((t) => t.status === "PENDING_SYNC" && t.type !== "INCOME")
+  const allPending = (pendingTransactions || []).filter((t) => t.status === "PENDING_SYNC");
+  const pendingReimbByEvt = new Map<string, number>();
+  allPending.forEach((t) => {
+    if (isLinkedMobileReimbursement(t) && t.reimburses_mobile_event_id) {
+      const k = t.reimburses_mobile_event_id.trim();
+      pendingReimbByEvt.set(k, round2((pendingReimbByEvt.get(k) || 0) + (Number(t.amount) || 0)));
+    }
+  });
+
+  // 1. Transacciones locales PENDING_SYNC en subcategorías de huchas (netas de reembolsos locales)
+  allPending
+    .filter((t) => t.type !== "INCOME" && !isLinkedMobileReimbursement(t))
     .forEach((t) => {
       const target = byId.get(t.subcategory_id);
-      const amt = round2(Number(t.amount) || 0);
+      const reimb = t.event_id ? pendingReimbByEvt.get(t.event_id) || 0 : 0;
+      const amt = round2(Math.max(0, (Number(t.amount) || 0) - reimb));
       if (target && amt > 0) {
         target.tx_contributed = round2(target.tx_contributed + amt);
         target.available_balance = round2(target.available_balance + amt);

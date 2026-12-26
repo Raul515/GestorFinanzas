@@ -352,7 +352,7 @@ class PersonalFinanceMixin:
                     synchronize_session="fetch",
                 )
             )
-            context["unlinked_reimbursements_count"] = int(unlinked_count or 0)
+            context["unlinked_reimbursements_count"] = (unlinked_count or 0)
 
             subcat = (
                 self.db.query(cat_model.Subcategory)

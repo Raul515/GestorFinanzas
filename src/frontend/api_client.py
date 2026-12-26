@@ -93,6 +93,7 @@ from frontend.api.personal import (
     apply_guideline_strategy,
     compensate_guideline_deficit,
     create_presupuesto,
+    create_reembolso_vinculado,
     create_subcategory,
     create_transaccion,
     delete_monthly_target_adjustment,

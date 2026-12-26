@@ -141,6 +141,24 @@ export const ANALYTICS_BLOCK_COLORS: Record<
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
+export const isHistoricalReimbursement = (
+  tx: Pick<HistoricalTransactionItem, "reimburses_transaction_id" | "reimburses_mobile_event_id">
+): boolean =>
+  Boolean(
+    tx.reimburses_transaction_id != null ||
+      (tx.reimburses_mobile_event_id && tx.reimburses_mobile_event_id.trim())
+  );
+
+export const getEffectiveNetAmount = (tx: HistoricalTransactionItem): number => {
+  if (isHistoricalReimbursement(tx)) return 0;
+  if (typeof tx.net_amount === "number") {
+    return round2(Math.max(0, tx.net_amount));
+  }
+  const gross = Number(tx.amount) || 0;
+  const reimb = Number(tx.reimbursed_amount) || 0;
+  return round2(Math.max(0, gross - reimb));
+};
+
 export const getTransactionBlock = (
   tx: Pick<HistoricalTransactionItem, "type" | "subcategory_id" | "category_name">,
   subcategories: SubcategoryItem[]
@@ -191,29 +209,81 @@ export const mergeMonthTransactions = (
   const inCycle = (iso?: string | null) =>
     Boolean(iso && iso >= range.startDate && iso <= range.endDate);
 
+  // Reembolsos locales pendientes (de cualquier fecha) para reflejar net_amount inmediato en Mi Mes
+  const allPending = (localTransactions || []).filter((t) => t.status === "PENDING_SYNC");
+  const pendingReimbByEvt = new Map<string, number>();
+  const pendingReimbByTxId = new Map<number, number>();
+  allPending.forEach((t) => {
+    const isReimb = Boolean(
+      t.reimburses_transaction_id != null ||
+        (t.reimburses_mobile_event_id && t.reimburses_mobile_event_id.trim())
+    );
+    if (!isReimb) return;
+    const amt = round2(Number(t.amount) || 0);
+    if (amt <= 0) return;
+    if (t.reimburses_mobile_event_id && t.reimburses_mobile_event_id.trim()) {
+      const k = t.reimburses_mobile_event_id.trim();
+      pendingReimbByEvt.set(k, round2((pendingReimbByEvt.get(k) || 0) + amt));
+    }
+    if (t.reimburses_transaction_id != null && t.reimburses_transaction_id > 0) {
+      const idKey = Number(t.reimburses_transaction_id);
+      pendingReimbByTxId.set(idKey, round2((pendingReimbByTxId.get(idKey) || 0) + amt));
+    }
+  });
+
   // 1. Fuente primaria: summary.transactions (si existe y viene del backend Fase 23+)
-  const remoteBase =
+  const remoteBaseRaw =
     summary && Array.isArray(summary.transactions)
       ? summary.transactions.filter((t) => inCycle(t.date))
       : (historyCache || []).filter((t) => inCycle(t.date));
 
+  const remoteBase: HistoricalTransactionItem[] = remoteBaseRaw.map((t) => {
+    if (isHistoricalReimbursement(t) || t.type === "INCOME") return t;
+    const extraReimb =
+      (t.id > 0 ? pendingReimbByTxId.get(t.id) || 0 : 0) ||
+      (t.mobile_event_id ? pendingReimbByEvt.get(t.mobile_event_id) || 0 : 0);
+    if (extraReimb <= 0) return t;
+    const prevReimb = Number(t.reimbursed_amount) || 0;
+    const gross = Number(t.amount) || 0;
+    const nextReimb = round2(Math.min(gross, prevReimb + extraReimb));
+    return {
+      ...t,
+      reimbursed_amount: nextReimb,
+      net_amount: round2(Math.max(0, gross - nextReimb)),
+    };
+  });
+
   // 2. Transacciones locales pendientes de sincronizar del ciclo
-  const localPending: HistoricalTransactionItem[] = (localTransactions || [])
-    .filter((t) => t.status === "PENDING_SYNC" && inCycle(t.date))
+  const localPending: HistoricalTransactionItem[] = allPending
+    .filter((t) => inCycle(t.date))
     .map((t, idx) => {
       const sub = subcatMap.get(t.subcategory_id);
+      const gross = round2(Number(t.amount) || 0);
+      const isReimb = Boolean(
+        t.reimburses_transaction_id != null ||
+          (t.reimburses_mobile_event_id && t.reimburses_mobile_event_id.trim())
+      );
+      const localReimb =
+        !isReimb && t.type !== "INCOME" && t.event_id
+          ? round2(Math.min(gross, pendingReimbByEvt.get(t.event_id) || 0))
+          : 0;
       return {
         id: -100000 - idx,
         mobile_event_id: t.event_id,
         date: t.date,
-        amount: Number(t.amount) || 0,
+        amount: gross,
         description: t.description || "",
-        type: t.type === "INCOME" ? "INCOME" : "EXPENSE",
+        type: isReimb || t.type === "INCOME" ? "INCOME" : "EXPENSE",
         subcategory_id: t.subcategory_id,
         subcategory_name: t.subcategory_name || sub?.name || "Sin Subcategoría",
         category_name: sub?.category_name || "General",
         receipt_filename: t.receipt_filename ?? null,
         receipt_url: t.receipt_base64 ?? t.receipt_filename ?? null,
+        is_reimbursable: Boolean(t.is_reimbursable),
+        reimburses_transaction_id: t.reimburses_transaction_id ?? null,
+        reimburses_mobile_event_id: t.reimburses_mobile_event_id ?? null,
+        reimbursed_amount: localReimb,
+        net_amount: isReimb ? gross : round2(Math.max(0, gross - localReimb)),
       };
     });
 
@@ -391,6 +461,7 @@ export const buildCalendarMatrix = (
   const txByDate = new Map<string, HistoricalTransactionItem[]>();
   for (const tx of monthTransactions) {
     if (!tx.date) continue;
+    if (filterBlock && isHistoricalReimbursement(tx)) continue;
     const block = getTransactionBlock(tx, subcategories);
     if (filterBlock && block !== filterBlock) continue;
     const list = txByDate.get(tx.date) || [];
@@ -413,10 +484,14 @@ export const buildCalendarMatrix = (
     let totalIncome = 0;
 
     for (const tx of dayTxs) {
+      if (isHistoricalReimbursement(tx)) {
+        presentSet.add("INCOME");
+        continue;
+      }
       const b = getTransactionBlock(tx, subcategories);
       presentSet.add(b);
       if (b === "INCOME") totalIncome += Number(tx.amount) || 0;
-      else totalExpense += Number(tx.amount) || 0;
+      else totalExpense += getEffectiveNetAmount(tx);
     }
 
     const monthTag =
@@ -466,8 +541,11 @@ export const buildBlockEvolutionSeries = (
 
   const dailyTotals = new Map<string, number>();
   for (const tx of blockTxs) {
-    if (tx.date) {
-      dailyTotals.set(tx.date, round2((dailyTotals.get(tx.date) || 0) + (Number(tx.amount) || 0)));
+    if (tx.date && !isHistoricalReimbursement(tx)) {
+      const netVal = getEffectiveNetAmount(tx);
+      if (netVal > 0) {
+        dailyTotals.set(tx.date, round2((dailyTotals.get(tx.date) || 0) + netVal));
+      }
     }
   }
 
@@ -498,9 +576,10 @@ export const buildBlockSubcategoryBreakdown = (
   const txSumBySubcat = new Map<number, number>();
 
   for (const tx of blockTxs) {
+    if (isHistoricalReimbursement(tx)) continue;
     txSumBySubcat.set(
       tx.subcategory_id,
-      round2((txSumBySubcat.get(tx.subcategory_id) || 0) + (Number(tx.amount) || 0))
+      round2((txSumBySubcat.get(tx.subcategory_id) || 0) + getEffectiveNetAmount(tx))
     );
   }
 
@@ -550,9 +629,14 @@ export const computeBlockKPIs = (
   cycleRange?: { startDate: string; endDate: string }
 ): BlockKPIs => {
   const byDay = new Map<string, number>();
+  let netTxCount = 0;
   for (const tx of blockTxs) {
-    if (!tx.date) continue;
-    byDay.set(tx.date, round2((byDay.get(tx.date) || 0) + (Number(tx.amount) || 0)));
+    if (!tx.date || isHistoricalReimbursement(tx)) continue;
+    netTxCount += 1;
+    const netVal = getEffectiveNetAmount(tx);
+    if (netVal > 0) {
+      byDay.set(tx.date, round2((byDay.get(tx.date) || 0) + netVal));
+    }
   }
 
   let maxDayDate: string | null = null;
@@ -590,7 +674,7 @@ export const computeBlockKPIs = (
   }
 
   return {
-    txCount: blockTxs.length,
+    txCount: netTxCount,
     activeDays: byDay.size,
     avgDaily,
     maxDayDate,

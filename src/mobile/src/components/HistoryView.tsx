@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { RefreshCw, Trash2, CheckCircle2, Clock, Download, ArrowUpRight, AlertTriangle, Camera } from "lucide-react";
 import { MobileTransaction } from "../types";
 import { getSubcategoryEmoji } from "../utils/categories";
 import { formatDateDisplay, formatEuro } from "../utils/formatters";
 import { usePrivacyMode } from "../context/PrivacyContext";
 import { getReceiptImageUrl } from "../services/api";
+import { isLinkedMobileReimbursement } from "../services/offlineEngine";
 import { ReceiptViewerModal } from "./ReceiptViewerModal";
 
 interface HistoryViewProps {
@@ -29,12 +30,28 @@ export const HistoryView = ({
   const pendingTx = transactions.filter((t) => t.status === "PENDING_SYNC");
   const errorTx = transactions.filter((t) => t.status === "SYNC_ERROR");
   const syncedTx = transactions.filter((t) => t.status === "SYNCED");
+
+  const localReimbByEvt = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const t of transactions) {
+      if (t.status === "SYNC_ERROR" || !isLinkedMobileReimbursement(t)) continue;
+      if (t.reimburses_mobile_event_id) {
+        const k = t.reimburses_mobile_event_id.trim();
+        map.set(k, Math.round(((map.get(k) || 0) + (Number(t.amount) || 0)) * 100) / 100);
+      }
+    }
+    return map;
+  }, [transactions]);
+
   const totalExpenses = transactions
-    .filter((t) => t.type !== "INCOME")
-    .reduce((sum, t) => sum + t.amount, 0);
+    .filter((t) => t.status !== "SYNC_ERROR" && t.type !== "INCOME" && !isLinkedMobileReimbursement(t))
+    .reduce((sum, t) => {
+      const reimb = t.event_id ? localReimbByEvt.get(t.event_id) || 0 : 0;
+      return sum + Math.max(0, (Number(t.amount) || 0) - reimb);
+    }, 0);
   const totalIncome = transactions
-    .filter((t) => t.type === "INCOME")
-    .reduce((sum, t) => sum + t.amount, 0);
+    .filter((t) => t.status !== "SYNC_ERROR" && t.type === "INCOME" && !isLinkedMobileReimbursement(t))
+    .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
 
   const handleConfirmDelete = () => {
     if (txToDelete) {
@@ -125,8 +142,17 @@ export const HistoryView = ({
                       {emoji}
                     </div>
                     <div className="min-w-0">
-                      <div className="text-xs font-bold text-slate-100 truncate">
-                        {tx.description}
+                      <div className="text-xs font-bold text-slate-100 truncate flex items-center gap-1.5">
+                        <span className="truncate">{tx.description}</span>
+                        {isLinkedMobileReimbursement(tx) ? (
+                          <span className="px-1.5 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[9px] font-extrabold shrink-0">
+                            💸 Reembolso
+                          </span>
+                        ) : tx.is_reimbursable ? (
+                          <span className="px-1.5 py-0.5 rounded-md bg-sky-500/10 border border-sky-500/25 text-sky-300 text-[9px] font-bold shrink-0">
+                            🤝
+                          </span>
+                        ) : null}
                       </div>
                       <div className="text-[10.5px] text-slate-400 flex items-center gap-1.5 mt-0.5">
                         <span className="truncate">{tx.subcategory_name}</span>
@@ -147,9 +173,23 @@ export const HistoryView = ({
                         <Camera className="w-3.5 h-3.5" />
                       </button>
                     )}
-                    <span className={`font-mono font-black text-sm ${tx.type === "INCOME" ? "text-emerald-400" : "text-amber-300"}`}>
-                      {tx.type === "INCOME" ? "+" : "-"}{formatEuro(tx.amount)}
-                    </span>
+                    {(() => {
+                      const isReimb = isLinkedMobileReimbursement(tx);
+                      const reimbAmt = !isReimb && tx.type !== "INCOME" ? localReimbByEvt.get(tx.event_id) || 0 : 0;
+                      const netAmt = Math.max(0, tx.amount - reimbAmt);
+                      return (
+                        <div className="text-right">
+                          <span className={`font-mono font-black text-sm ${isReimb ? "text-sky-400" : tx.type === "INCOME" ? "text-emerald-400" : "text-amber-300"}`}>
+                            {tx.type === "INCOME" || isReimb ? "+" : "-"}{formatEuro(reimbAmt > 0 ? netAmt : tx.amount)}
+                          </span>
+                          {reimbAmt > 0 && (
+                            <div className="text-[9.5px] text-slate-400 font-mono">
+                              Bruto: {formatEuro(tx.amount)}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                     <button
                       type="button"
                       title="Eliminar gasto"
@@ -243,7 +283,18 @@ export const HistoryView = ({
                       {emoji}
                     </div>
                     <div className="min-w-0">
-                      <div className="font-bold text-xs text-slate-200 truncate">{tx.description}</div>
+                      <div className="font-bold text-xs text-slate-200 truncate flex items-center gap-1.5">
+                        <span className="truncate">{tx.description}</span>
+                        {isLinkedMobileReimbursement(tx) ? (
+                          <span className="px-1.5 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[9px] font-extrabold shrink-0">
+                            💸 Reembolso
+                          </span>
+                        ) : tx.is_reimbursable ? (
+                          <span className="px-1.5 py-0.5 rounded-md bg-sky-500/10 border border-sky-500/25 text-sky-300 text-[9px] font-bold shrink-0">
+                            🤝
+                          </span>
+                        ) : null}
+                      </div>
                       <div className="text-[10px] text-slate-400 flex items-center gap-1 mt-0.5">
                         <span className="truncate">{tx.subcategory_name}</span>
                         <span className="text-slate-600">•</span>
@@ -267,12 +318,26 @@ export const HistoryView = ({
                         <Camera className="w-3.5 h-3.5" />
                       </button>
                     )}
-                    <div className="flex items-center gap-1 font-mono font-black text-sm">
-                      <span className={tx.type === "INCOME" ? "text-emerald-400" : "text-slate-200"}>
-                        {tx.type === "INCOME" ? "+" : "-"}{formatEuro(tx.amount)}
-                      </span>
-                      <ArrowUpRight className={`w-3 h-3 ${tx.type === "INCOME" ? "text-emerald-400" : "text-emerald-500"}`} />
-                    </div>
+                    {(() => {
+                      const isReimb = isLinkedMobileReimbursement(tx);
+                      const reimbAmt = !isReimb && tx.type !== "INCOME" ? localReimbByEvt.get(tx.event_id) || 0 : 0;
+                      const netAmt = Math.max(0, tx.amount - reimbAmt);
+                      return (
+                        <div className="text-right">
+                          <div className="flex items-center justify-end gap-1 font-mono font-black text-sm">
+                            <span className={isReimb ? "text-sky-400" : tx.type === "INCOME" ? "text-emerald-400" : "text-slate-200"}>
+                              {tx.type === "INCOME" || isReimb ? "+" : "-"}{formatEuro(reimbAmt > 0 ? netAmt : tx.amount)}
+                            </span>
+                            <ArrowUpRight className={`w-3 h-3 ${tx.type === "INCOME" || isReimb ? "text-emerald-400" : "text-emerald-500"}`} />
+                          </div>
+                          {reimbAmt > 0 && (
+                            <div className="text-[9.5px] text-slate-400 font-mono">
+                              Bruto: {formatEuro(tx.amount)}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                     <button
                       type="button"
                       title="Eliminar gasto sincronizado"

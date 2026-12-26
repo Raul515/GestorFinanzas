@@ -184,17 +184,23 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
                 continue
         
             chart_data_cat = []
+            sub_det_map = info_c.get("subcategorias_detalle", {}) or {}
             for s in subcats_c:
                 s_id = s['id']
-                pval = 0.0
-                if presupuestos_m:
-                    pm = [p for p in presupuestos_m if (p.get('subcategoria_id') if p.get('subcategoria_id') is not None else p.get('subcategory_id')) == s_id]
-                    if pm:
-                        pval = pm[0].get('cantidad') if pm[0].get('cantidad') is not None else pm[0].get('amount', 0.0)
-                rval_trans = 0.0
-                if transacciones_m:
-                    rval_trans = sum(t.get('cantidad', t.get('amount', 0.0)) for t in transacciones_m if (t.get('subcategoria_id') if t.get('subcategoria_id') is not None else t.get('subcategory_id')) == s_id)
-                rval_total = pval + rval_trans
+                s_det = sub_det_map.get(int(s_id)) if s_id is not None else None
+                if s_det is not None:
+                    pval = float(s_det.get("presupuesto", 0.0) or 0.0)
+                    rval_total = float(s_det.get("real", 0.0) or 0.0)
+                else:
+                    pval = 0.0
+                    if presupuestos_m:
+                        pm = [p for p in presupuestos_m if (p.get('subcategoria_id') if p.get('subcategoria_id') is not None else p.get('subcategory_id')) == s_id]
+                        if pm:
+                            pval = pm[0].get('cantidad') if pm[0].get('cantidad') is not None else pm[0].get('amount', 0.0)
+                    rval_trans = 0.0
+                    if transacciones_m:
+                        rval_trans = sum(t.get('cantidad', t.get('amount', 0.0)) for t in transacciones_m if (t.get('subcategoria_id') if t.get('subcategoria_id') is not None else t.get('subcategory_id')) == s_id)
+                    rval_total = pval + rval_trans
             
                 chart_data_cat.append({"Concepto": s['nombre'], "Tipo": "Presupuesto", "Monto": pval})
                 chart_data_cat.append({"Concepto": s['nombre'], "Tipo": "Real", "Monto": rval_total})
@@ -226,10 +232,11 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
     # 3. FORMULARIO CON CATEGORÍA Y SUBCATEGORÍA FILTRADA PARA AÑADIR TRANSACCIÓN
     st.markdown("##### ➕ Añadir Nueva Transacción")
 
-    # Reset selectivo de campos tras inserción (Cantidad y Concepto a blanco; Fecha, Categoría y Subcategoría se mantienen)
+    # Reset selectivo de campos tras inserción (Cantidad, Concepto y flag compartido a blanco; Fecha, Categoría y Subcategoría se mantienen)
     if st.session_state.get(f"reset_tx_{mes_key}"):
         st.session_state[f"txt_{mes_key}"] = ""
         st.session_state[f"num_{mes_key}"] = 0.0
+        st.session_state[f"chk_reimb_{mes_key}"] = False
         st.session_state[f"reset_tx_{mes_key}"] = False
 
     f_col1, f_col2, f_col3, f_col4, f_col5, f_col6 = st.columns([1.8, 2, 2, 2.5, 1.5, 1.2])
@@ -262,10 +269,27 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
     with f_col6:
         st.markdown("<div style='margin-top: 28px;'></div>", unsafe_allow_html=True)
         btn_add = st.button("Guardar", key=f"btn_add_{mes_key}", width="stretch")
-    
+
+    selected_cat_obj = next((c for c in categorias if c.get("id") == cat_sel_id), None)
+    is_selected_cat_income = bool(
+        selected_cat_obj and (selected_cat_obj.get("tipo") or selected_cat_obj.get("type")) == "ingreso"
+    )
+    is_reimbursable_val = False
+    if not is_selected_cat_income:
+        is_reimbursable_val = st.checkbox(
+            "🤝 Compartido / Espero reembolso (Bizum)",
+            key=f"chk_reimb_{mes_key}",
+            help="Marca este gasto si adelantaste dinero de amigos/familia y esperas recibir Bizums para compensarlo sobre el gasto neto.",
+        )
+
     if btn_add:
         if subcat_sel_id and cant_val > 0:
-            api_client.create_transaccion(fecha_val, subcat_sel_id, cant_val, conc_val)
+            if is_reimbursable_val:
+                api_client.create_transaccion(
+                    fecha_val, subcat_sel_id, cant_val, conc_val, is_reimbursable=True
+                )
+            else:
+                api_client.create_transaccion(fecha_val, subcat_sel_id, cant_val, conc_val)
             st.session_state[f"reset_tx_{mes_key}"] = True
             st.toast("¡Transacción guardada correctamente!", icon="✅")
             st.rerun()
@@ -277,8 +301,11 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
         if not transacciones_m:
             st.info("No hay transacciones registradas en este mes.")
         else:
-            st.caption(f"Listado de transacciones registradas para {nombre_mes}. Pulsa en 📷 para ver el ticket o en 🗑️ para eliminar un apunte.")
-            h_col1, h_col2, h_col3, h_col4, h_col5, h_col6 = st.columns([1.4, 2.1, 2.1, 1.6, 2.6, 1.6])
+            st.caption(
+                f"Listado de transacciones registradas para {nombre_mes}. "
+                "Pulsa en 💸 para vincular un Bizum/reembolso a un gasto, en 📷 para ver el ticket o en 🗑️ para eliminar."
+            )
+            h_col1, h_col2, h_col3, h_col4, h_col5, h_col6 = st.columns([1.3, 2.0, 2.0, 1.9, 2.4, 1.8])
             with h_col1:
                 st.markdown("**Fecha**")
             with h_col2:
@@ -295,6 +322,29 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
 
             subcat_map = {s['id']: s for s in todas_subcats}
             cat_map = {c['id']: c for c in categorias}
+            tx_by_id = {
+                int(t["id"]): t
+                for t in transacciones_m
+                if t.get("id") is not None
+            }
+            income_cat_ids = {
+                c["id"]
+                for c in categorias
+                if (c.get("tipo") or c.get("type")) == "ingreso" or c.get("nombre") == ingresos_name
+            }
+            income_subcats = [
+                s
+                for s in todas_subcats
+                if (s.get("categoria_id") if s.get("categoria_id") is not None else s.get("category_id")) in income_cat_ids
+            ]
+            default_reimb_subcat_id: Optional[int] = None
+            for s in income_subcats:
+                sname_low = str(s.get("nombre") or s.get("name") or "").lower()
+                if any(k in sname_low for k in ("bizum", "otros", "extra", "reembolso")):
+                    default_reimb_subcat_id = int(s["id"])
+                    break
+            if default_reimb_subcat_id is None and income_subcats:
+                default_reimb_subcat_id = int(income_subcats[0]["id"])
 
             sorted_transacciones = sorted(
                 transacciones_m,
@@ -337,8 +387,27 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
 
                 tx_monto = float(tx.get("cantidad") if tx.get("cantidad") is not None else tx.get("amount", 0.0))
                 tx_desc = tx.get("concepto") or tx.get("description") or "—"
+                reimburses_id = tx.get("reimburses_transaction_id")
+                is_reimb_row = reimburses_id is not None or bool(tx.get("reimburses_mobile_event_id"))
+                reimbursed_amt = float(tx.get("reimbursed_amount") or 0.0)
+                net_amt = (
+                    float(tx.get("net_amount"))
+                    if tx.get("net_amount") is not None
+                    else round(max(0.0, tx_monto - reimbursed_amt), 2)
+                )
+                is_shared_flag = bool(tx.get("is_reimbursable", False))
+                is_income_row = bool(
+                    cat_obj and ((cat_obj.get("tipo") or cat_obj.get("type")) == "ingreso" or cat_nombre == ingresos_name)
+                )
+                can_add_reimbursement = (
+                    tx_id is not None
+                    and not is_income_row
+                    and not is_reimb_row
+                    and net_amt > 0.0
+                    and default_reimb_subcat_id is not None
+                )
 
-                r_col1, r_col2, r_col3, r_col4, r_col5, r_col6 = st.columns([1.4, 2.1, 2.1, 1.6, 2.6, 1.6])
+                r_col1, r_col2, r_col3, r_col4, r_col5, r_col6 = st.columns([1.3, 2.0, 2.0, 1.9, 2.4, 1.8])
                 with r_col1:
                     st.write(tx_fecha)
                 with r_col2:
@@ -346,14 +415,37 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
                 with r_col3:
                     st.write(cat_nombre)
                 with r_col4:
-                    st.write(f"{tx_monto:,.2f} €")
+                    if is_reimb_row:
+                        st.markdown(f"**+{tx_monto:,.2f} €**")
+                        st.caption("💸 Reembolso vinculado")
+                    elif reimbursed_amt > 0.0:
+                        st.markdown(f"**Neto: {net_amt:,.2f} €**")
+                        st.caption(f"Bruto: {tx_monto:,.2f} € · Reemb.: -{reimbursed_amt:,.2f} €")
+                    elif is_shared_flag:
+                        st.write(f"{tx_monto:,.2f} €")
+                        st.caption("🤝 Pendiente reembolso")
+                    else:
+                        st.write(f"{tx_monto:,.2f} €")
                 with r_col5:
-                    st.write(tx_desc)
+                    if is_reimb_row and reimburses_id is not None:
+                        parent_ref = tx_by_id.get(int(reimburses_id))
+                        parent_label = (
+                            parent_ref.get("concepto") or parent_ref.get("description")
+                            if parent_ref
+                            else f"Gasto #{reimburses_id}"
+                        )
+                        st.write(tx_desc)
+                        st.caption(f"🔗 Compensa: {parent_label}")
+                    else:
+                        st.write(tx_desc)
                 with r_col6:
                     receipt_fn = tx.get("receipt_filename")
+                    action_slots = (1 if receipt_fn else 0) + (1 if can_add_reimbursement else 0) + 1
+                    act_cols = st.columns(action_slots)
+                    col_cursor = 0
+
                     if receipt_fn:
-                        act_c1, act_c2 = st.columns(2)
-                        with act_c1:
+                        with act_cols[col_cursor]:
                             if st.button("📷", key=f"btn_view_rx_{mes_key}_{tx_id}", help="Ver foto del ticket"):
                                 open_receipt_dialog(
                                     receipt_filename=str(receipt_fn),
@@ -361,14 +453,68 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
                                     amount_label=f"{tx_monto:,.2f} €",
                                     date_label=tx_fecha,
                                 )
-                        del_container = act_c2
-                    else:
-                        del_container = r_col6
+                        col_cursor += 1
 
-                    with del_container:
+                    if can_add_reimbursement and default_reimb_subcat_id is not None:
+                        with act_cols[col_cursor]:
+                            with st.popover("💸", help="Registrar Bizum / reembolso recibido sobre este gasto"):
+                                st.markdown(f"**💸 Reembolso sobre:** {tx_desc}")
+                                st.caption(
+                                    f"Pagado: {tx_monto:,.2f} € · Pendiente máx.: **{net_amt:,.2f} €**"
+                                )
+                                default_reimb_amt = (
+                                    round(net_amt / 2.0, 2)
+                                    if is_shared_flag and reimbursed_amt == 0.0 and net_amt >= 0.02
+                                    else round(net_amt, 2)
+                                )
+                                reimb_amt_in = st.number_input(
+                                    "Importe recibido (€)",
+                                    min_value=0.01,
+                                    max_value=float(round(net_amt, 2)),
+                                    value=float(max(0.01, min(default_reimb_amt, round(net_amt, 2)))),
+                                    step=1.0,
+                                    key=f"reimb_amt_{mes_key}_{tx_id}",
+                                )
+                                reimb_date_in = st.date_input(
+                                    "Fecha recepción",
+                                    value=default_tx_date,
+                                    format="DD/MM/YYYY",
+                                    key=f"reimb_dt_{mes_key}_{tx_id}",
+                                )
+                                reimb_desc_in = st.text_input(
+                                    "Concepto",
+                                    value=f"Reembolso Bizum - {tx_desc if tx_desc != '—' else sub_nombre}",
+                                    key=f"reimb_txt_{mes_key}_{tx_id}",
+                                )
+                                if st.button(
+                                    "Vincular Reembolso",
+                                    key=f"btn_save_reimb_{mes_key}_{tx_id}",
+                                    type="primary",
+                                    width="stretch",
+                                ):
+                                    ok_r, msg_r = api_client.create_reembolso_vinculado(
+                                        reimb_date_in,
+                                        default_reimb_subcat_id,
+                                        float(reimb_amt_in),
+                                        reimb_desc_in.strip() or f"Reembolso - {sub_nombre}",
+                                        int(tx_id),
+                                    )
+                                    if ok_r:
+                                        st.toast("¡Reembolso vinculado al gasto neto!", icon="💸")
+                                        st.rerun()
+                                    else:
+                                        st.error(msg_r)
+                        col_cursor += 1
+
+                    with act_cols[col_cursor]:
                         with st.popover("🗑️", help="Eliminar transacción"):
                             st.markdown(f"¿Eliminar apunte de **{tx_monto:,.2f} €**?")
                             st.caption(f"{sub_nombre} ({tx_fecha})")
+                            if reimbursed_amt > 0.0:
+                                st.warning(
+                                    f"⚠️ Este gasto tiene **{reimbursed_amt:,.2f} €** en reembolsos vinculados. "
+                                    "Al eliminarlo, dichos apuntes quedarán desvinculados."
+                                )
                             is_pauta_tx = bool(tx.get("applied_strategy_id") or str(tx_desc).startswith("[Pauta "))
                             if is_pauta_tx:
                                 st.warning("⚠️ **Estrategia Vinculada**: Al eliminar esta transacción, se anulará la estrategia completa y se revertirán también sus transacciones hermanas.")
@@ -464,20 +610,23 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
     
         with c_tb:
             f_html = ""
+            sub_det_table_map = info_c.get("subcategorias_detalle", {}) or {}
             for s in subcats_c:
                 s_id = s['id']
-            
-                pval = 0.0
-                if presupuestos_m:
-                    pm = [p for p in presupuestos_m if (p.get('subcategoria_id') if p.get('subcategoria_id') is not None else p.get('subcategory_id')) == s_id]
-                    if pm:
-                        pval = pm[0].get('cantidad') if pm[0].get('cantidad') is not None else pm[0].get('amount', 0.0)
-            
-                rval_trans = 0.0
-                if transacciones_m:
-                    rval_trans = sum(t.get('cantidad', t.get('amount', 0.0)) for t in transacciones_m if (t.get('subcategoria_id') if t.get('subcategoria_id') is not None else t.get('subcategory_id')) == s_id)
-            
-                rval_total = pval + rval_trans
+                s_det = sub_det_table_map.get(int(s_id)) if s_id is not None else None
+                if s_det is not None:
+                    pval = float(s_det.get("presupuesto", 0.0) or 0.0)
+                    rval_total = float(s_det.get("real", 0.0) or 0.0)
+                else:
+                    pval = 0.0
+                    if presupuestos_m:
+                        pm = [p for p in presupuestos_m if (p.get('subcategoria_id') if p.get('subcategoria_id') is not None else p.get('subcategory_id')) == s_id]
+                        if pm:
+                            pval = pm[0].get('cantidad') if pm[0].get('cantidad') is not None else pm[0].get('amount', 0.0)
+                    rval_trans = 0.0
+                    if transacciones_m:
+                        rval_trans = sum(t.get('cantidad', t.get('amount', 0.0)) for t in transacciones_m if (t.get('subcategoria_id') if t.get('subcategoria_id') is not None else t.get('subcategory_id')) == s_id)
+                    rval_total = pval + rval_trans
             
                 f_html += f"""<tr style="border-bottom: 1px solid rgba(128, 128, 128, 0.2);">
 <td style="padding: 10px; font-weight: 500; color: inherit;">{s['nombre']}</td>

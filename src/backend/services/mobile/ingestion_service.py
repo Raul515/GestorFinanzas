@@ -324,7 +324,7 @@ def process_mobile_sync(
                 reimburses_mobile_event_id=getattr(item, "reimburses_mobile_event_id", None),
             )
 
-            is_reimbursable_flag = bool(getattr(item, "is_reimbursable", False))
+            is_reimbursable_flag = getattr(item, "is_reimbursable", False)
             if target_expense is not None or is_income_cat_canonical(eff_subcat.category):
                 is_reimbursable_flag = False
 
