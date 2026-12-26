@@ -138,14 +138,15 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 | **017** | Unificación SSOT y Modularización (Fases 1–6) | Completada | Eliminación de duplicados PC/Backend/Móvil, mixins y desacoplamiento de vistas. |
 | **018** | Estado Fondos / Huchas y Ciclo `BASE` | Completada | Fusionada en `develop` (`aa1d4c1`) y rama `feat/spec-018-estado-fondos-huchas` eliminada. |
 | **019** | Ciclo Financiero Configurable (Nómina) | Completada | Fusionada en `develop` y rama efímera eliminada; QA aislado 100 % PASS (`51.156` días, 61/61 pytest, `/browser` PC + Móvil `v1.6.0` / `sw.js` `v20`). |
+| **020** | Paquete A1: Privacidad, Calc. y Reembolsos | En desarrollo | Rama `feat/spec-020-privacidad-calculadora-reembolsos` creada desde `develop`; spec y plan (3 fases) redactados, pendiente de validación antes de Fase 1. |
 
 ---
 
 ## 5. Foco Actual y Próximos Pasos Activos
 
-1. **Siguiente evolución móvil ([BACKLOG.md](BACKLOG.md))**: Huchas conjuntas y gastos del hogar (`Personal | Hogar` con pagador, Spec 010 + Spec 016).
-2. **App móvil autónoma**: evaluar persistencia local completa independiente del PC/Docker según [BACKLOG.md](BACKLOG.md).
-3. **Consolidación a producción (`develop` → `main`)**: promover `develop` a `main` tras validación real en PC y Mac.
+1. **Spec 020 activa (`feat/spec-020-privacidad-calculadora-reembolsos`)**: implementar secuencialmente las Fases 1–3 del Paquete A1 (Modo Privacidad `👁️`, Calculadora en teclado y Reembolsos Bizum netos en PC + Móvil `v1.7.0`).
+2. **Siguientes paquetes de Prioridad Alta ([BACKLOG.md](BACKLOG.md))**: Paquete A2 (Edición + Historial agrupado + Etiquetas `#hashtags`), Paquete A3 (Barrido móvil), Paquete A4 (Hogar en móvil) y Paquete A5 (App autónoma simple).
+3. **Mantenimiento**: consolidar a `main` tras validación real de cada paquete.
 
 ---
 

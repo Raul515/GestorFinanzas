@@ -25,6 +25,7 @@
 | **017** | [Unificación SSOT y Modularización Integral](017-unificacion-modularidad-ssot/spec.md) | **Completada** | Eliminación de duplicaciones entre PC, Backend y Móvil, corrección de 6 bugs activos de SSOT, desacoplamiento de routers/repositorios, unificación de cliente HTTP/LLM, retirada de `qrcodegen.py` y modularización de vistas en 6 fases. |
 | **018** | [Estado Fondos / Huchas Personales y Ciclo Real del Presupuesto BASE](018-estado-fondos-huchas/spec.md) | **Completada** | Seguimiento acumulado multimes de huchas de Ahorro y Deseos con retiradas, traspasos atómicos, metas configurables, sincronización híbrida del Fondo de Emergencia, ciclo real Día 1 de `"BASE"` con prioridad total de personalizados y compensación RF-9 segura sobre Tope 30 %. |
 | **019** | [Ciclo Financiero Configurable (De Nómina a Nómina)](019-ciclo-financiero-nomina/spec.md) | **Completada** | Día de inicio del mes financiero personal (`1..28`, defecto `1`) con regla de mayoría de días, historial de vigencias congelando meses pasados, ventana de gracia de 5 días, barrido dinámico (`<= 5 días` antes del cierre) y paridad PC + Companion Móvil (`v1.6.0`). |
+| **020** | [Paquete A1: Modo Privacidad, Calculadora y Reembolsos Netos](020-privacidad-calculadora-reembolsos/spec.md) | **En desarrollo** | Modo privacidad móvil en 1 toque (`👁️`), calculadora integrada en teclado numérico (`+, -, ÷2, =`) y gastos divididos con compensación de reembolsos Bizum sin distorsionar el 50/30/20 (PC + Móvil `v1.7.0`). |
 
 ---
 
