@@ -9,7 +9,7 @@ import calendar
 import datetime
 import logging
 from typing import Dict, List, Optional
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from backend.domain.constants import (
     CategoryBlock,
@@ -249,13 +249,15 @@ def resolve_monthly_needs(db: Session, mes: Optional[str] = None) -> float:
         start_d, end_d = get_financial_cycle_range_for_month(db, tx_cycle_key)
         month_txs = (
             db.query(tx_models.Transaction)
+            .options(selectinload(tx_models.Transaction.reimbursements))
             .filter(
                 tx_models.Transaction.subcategory_id.in_(subcat_ids),
+                tx_models.Transaction.reimburses_transaction_id.is_(None),
                 tx_models.Transaction.date.between(start_d, end_d),
             )
             .all()
         )
-        tx_sum = sum(float(t.amount or 0.0) for t in month_txs)
+        tx_sum = sum(float(t.net_amount or 0.0) for t in month_txs)
         if tx_sum > 0:
             return round(tx_sum, 2)
 

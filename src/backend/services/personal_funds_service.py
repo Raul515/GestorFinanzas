@@ -10,7 +10,7 @@ import uuid
 from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from backend.domain.constants import (
     CategoryBlock,
@@ -96,17 +96,35 @@ def _build_fund_summaries(
     )
     budget_map: Dict[int, float] = {int(sid): round(float(total or 0.0), 2) for sid, total in budget_rows}
 
-    # 2. Transacciones acumuladas (all time)
+    # 2. Transacciones acumuladas netas (all time, descontando reembolsos vinculados Spec 020 RF-3)
     tx_rows = (
         db.query(
             tx_models.Transaction.subcategory_id,
             func.coalesce(func.sum(tx_models.Transaction.amount), 0.0),
         )
-        .filter(tx_models.Transaction.subcategory_id.in_(subcat_ids))
+        .filter(
+            tx_models.Transaction.subcategory_id.in_(subcat_ids),
+            tx_models.Transaction.reimburses_transaction_id.is_(None),
+        )
         .group_by(tx_models.Transaction.subcategory_id)
         .all()
     )
-    tx_map: Dict[int, float] = {int(sid): round(float(total or 0.0), 2) for sid, total in tx_rows}
+    ParentTx = aliased(tx_models.Transaction)
+    reimb_rows = (
+        db.query(
+            ParentTx.subcategory_id,
+            func.coalesce(func.sum(tx_models.Transaction.amount), 0.0),
+        )
+        .join(ParentTx, tx_models.Transaction.reimburses_transaction_id == ParentTx.id)
+        .filter(ParentTx.subcategory_id.in_(subcat_ids))
+        .group_by(ParentTx.subcategory_id)
+        .all()
+    )
+    reimb_map: Dict[int, float] = {int(sid): round(float(total or 0.0), 2) for sid, total in reimb_rows}
+    tx_map: Dict[int, float] = {
+        int(sid): round(max(0.0, float(total or 0.0) - reimb_map.get(int(sid), 0.0)), 2)
+        for sid, total in tx_rows
+    }
 
     # 3. Movimientos independientes (Retiradas, Puestas a 0 € y Traspasos)
     mov_rows = (

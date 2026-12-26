@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 import logging
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from backend.domain.constants import (
     CategoryBlock,
@@ -47,11 +47,22 @@ def _to_historical_transaction_item(tx: Transaction) -> MobileHistoricalTransact
     sub = getattr(tx, "subcategory", None)
     cat_name = sub.category.name if sub and getattr(sub, "category", None) else "General"
     r_fn = getattr(tx, "receipt_filename", None)
-    tx_type = "INCOME" if is_income_cat_canonical(sub.category if sub else None) else "EXPENSE"
+    is_reimb_link = (
+        getattr(tx, "reimburses_transaction_id", None) is not None
+        or bool(getattr(tx, "reimburses_mobile_event_id", None))
+    )
+    tx_type = (
+        "INCOME"
+        if is_reimb_link or is_income_cat_canonical(sub.category if sub else None)
+        else "EXPENSE"
+    )
+    gross_amt = round(float(tx.amount or 0.0), 2)
+    reimb_amt = round(float(getattr(tx, "reimbursed_amount", 0.0) or 0.0), 2)
+    net_amt = round(float(getattr(tx, "net_amount", gross_amt)), 2)
     return MobileHistoricalTransactionItem(
         id=tx.id,
         date=str(tx.date),
-        amount=float(tx.amount),
+        amount=gross_amt,
         description=tx.description or "",
         type=tx_type,
         subcategory_id=tx.subcategory_id if tx.subcategory_id is not None else -1,
@@ -60,6 +71,11 @@ def _to_historical_transaction_item(tx: Transaction) -> MobileHistoricalTransact
         receipt_filename=r_fn,
         receipt_url=f"/api/mobile/receipts/{r_fn}" if r_fn else None,
         mobile_event_id=getattr(tx, "mobile_event_id", None),
+        is_reimbursable=bool(getattr(tx, "is_reimbursable", False)),
+        reimburses_transaction_id=getattr(tx, "reimburses_transaction_id", None),
+        reimburses_mobile_event_id=getattr(tx, "reimburses_mobile_event_id", None),
+        reimbursed_amount=reimb_amt,
+        net_amount=net_amt,
     )
 
 
@@ -79,7 +95,10 @@ def get_mobile_monthly_summary(
     cycle_start_day = get_active_cycle_start_day(db, month_key=current_m)
     txs = (
         db.query(Transaction)
-        .options(joinedload(Transaction.subcategory).joinedload(Subcategory.category))
+        .options(
+            joinedload(Transaction.subcategory).joinedload(Subcategory.category),
+            selectinload(Transaction.reimbursements),
+        )
         .filter(Transaction.date.between(start_d, end_d))
         .order_by(Transaction.date.desc(), Transaction.id.desc())
         .all()
@@ -96,7 +115,16 @@ def get_mobile_monthly_summary(
     for t in txs:
         if not t.amount:
             continue
-        amt = float(t.amount)
+        # Los reembolsos vinculados no inflan ingresos ni alteran gastos del ciclo en que llegan
+        if (
+            getattr(t, "reimburses_transaction_id", None) is not None
+            or getattr(t, "reimburses_mobile_event_id", None)
+        ):
+            continue
+        raw_net = getattr(t, "net_amount", None)
+        amt = float(raw_net if raw_net is not None else t.amount)
+        if amt <= 0.0:
+            continue
         cat = subcat_to_cat.get(t.subcategory_id)
         if is_income_cat_canonical(cat):
             income_total += amt
@@ -367,7 +395,10 @@ def search_transactions(
     search_filter = f"%{clean_q}%"
     results = (
         db.query(Transaction)
-        .options(joinedload(Transaction.subcategory).joinedload(Subcategory.category))
+        .options(
+            joinedload(Transaction.subcategory).joinedload(Subcategory.category),
+            selectinload(Transaction.reimbursements),
+        )
         .join(Subcategory, Transaction.subcategory_id == Subcategory.id)
         .join(Category, Subcategory.category_id == Category.id)
         .filter(
@@ -390,7 +421,10 @@ def get_historical_cache(
     cutoff_date = date.today() - timedelta(days=months * 31)
     results = (
         db.query(Transaction)
-        .options(joinedload(Transaction.subcategory).joinedload(Subcategory.category))
+        .options(
+            joinedload(Transaction.subcategory).joinedload(Subcategory.category),
+            selectinload(Transaction.reimbursements),
+        )
         .join(Subcategory, Transaction.subcategory_id == Subcategory.id)
         .join(Category, Subcategory.category_id == Category.id)
         .filter(Transaction.date >= cutoff_date)

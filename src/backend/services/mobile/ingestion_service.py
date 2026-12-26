@@ -9,7 +9,11 @@ from typing import Callable, Optional, Set, Tuple
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
-from backend.domain.constants import classify_category_block, is_income_category as is_income_cat_canonical
+from backend.domain.constants import (
+    classify_category_block,
+    is_emergency_fund_subcategory,
+    is_income_category as is_income_cat_canonical,
+)
 from backend.domain.models.categories import Category, Subcategory
 from backend.domain.models.transactions import Transaction
 from backend.domain.schemas.mobile import (
@@ -27,6 +31,11 @@ from backend.services.financial_cycle_service import (
     get_active_cycle_start_day,
     get_cycle_rules_orm,
 )
+from backend.services.reimbursement_service import (
+    is_target_emergency_fund_expense,
+    validate_and_resolve_reimbursement_target,
+)
+from backend.services.safety_guard import apply_ef_budget_delta
 from backend.services.sync_storage import (
     archive_processed_file,
     get_or_create_device_id,
@@ -226,12 +235,23 @@ def process_mobile_sync(
     ignored_duplicates_count = 0
     deleted_ids = get_deleted_event_ids(deleted_events_file)
 
-    all_subcats = db.query(Subcategory).all()
+    all_subcats = db.query(Subcategory).options(joinedload(Subcategory.category)).all()
     subcat_by_id = {s.id: s for s in all_subcats}
     subcat_by_name = {s.name.strip().lower(): s for s in all_subcats}
 
+    # Ordenar de forma estable para procesar gastos originales antes que reembolsos del mismo lote offline
+    ordered_items = sorted(
+        request.transactions,
+        key=lambda it: 1
+        if (
+            getattr(it, "reimburses_transaction_id", None) is not None
+            or bool((getattr(it, "reimburses_mobile_event_id", None) or "").strip())
+        )
+        else 0,
+    )
+
     try:
-        for item in request.transactions:
+        for item in ordered_items:
             if item.event_id and item.event_id in deleted_ids:
                 logger.info("Ignorando transacción móvil %s porque fue eliminada previamente (tombstone)", item.event_id)
                 ignored_duplicates_count += 1
@@ -296,15 +316,38 @@ def process_mobile_sync(
             elif getattr(item, "receipt_filename", None):
                 saved_receipt_filename = item.receipt_filename
 
+            amt_rounded = round(float(item.amount), 2)
+            target_expense, clean_reimb_mob_evt = validate_and_resolve_reimbursement_target(
+                db,
+                reimbursement_amount=amt_rounded,
+                reimburses_transaction_id=getattr(item, "reimburses_transaction_id", None),
+                reimburses_mobile_event_id=getattr(item, "reimburses_mobile_event_id", None),
+            )
+
+            is_reimbursable_flag = bool(getattr(item, "is_reimbursable", False))
+            if target_expense is not None or is_income_cat_canonical(eff_subcat.category):
+                is_reimbursable_flag = False
+
             new_tx = Transaction(
                 date=item.date,
                 subcategory_id=eff_subcat.id,
-                amount=round(float(item.amount), 2),
+                amount=amt_rounded,
                 description=clean_desc,
                 mobile_event_id=item.event_id,
                 receipt_filename=saved_receipt_filename,
+                is_reimbursable=is_reimbursable_flag,
+                reimburses_transaction_id=target_expense.id if target_expense is not None else None,
+                reimburses_mobile_event_id=clean_reimb_mob_evt if target_expense is not None else None,
             )
             db.add(new_tx)
+            db.flush()
+
+            if target_expense is not None:
+                if is_target_emergency_fund_expense(db, target_expense):
+                    apply_ef_budget_delta(db, -amt_rounded)
+            elif is_emergency_fund_subcategory(eff_subcat):
+                apply_ef_budget_delta(db, amt_rounded)
+
             processed_count += 1
 
         db.commit()

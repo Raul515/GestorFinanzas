@@ -9,9 +9,13 @@ import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
-from backend.domain.constants import is_default_personal_subcategory, is_emergency_fund_subcategory
+from backend.domain.constants import (
+    is_default_personal_subcategory,
+    is_emergency_fund_subcategory,
+    is_income_category,
+)
 from backend.domain.models import (
     budgets as pres_model,
     categories as cat_model,
@@ -27,6 +31,10 @@ from backend.domain.schemas import (
 )
 from backend.services.guidelines_application_service import restore_sweep_cushion_if_needed
 from backend.services.personal_funds_service import validate_no_negative_fund_impact
+from backend.services.reimbursement_service import (
+    is_target_emergency_fund_expense,
+    validate_and_resolve_reimbursement_target,
+)
 from backend.services.safety_guard import (
     apply_ef_budget_delta,
     get_effective_monthly_budgets,
@@ -154,7 +162,9 @@ class PersonalFinanceMixin:
     # 2. Transacciones
     def get_transactions(self, month: Optional[str] = None) -> List[trans_model.Transaction]:
         """Obtiene las transacciones registradas, filtrando opcionalmente por ciclo financiero (YYYY-MM)."""
-        query = self.db.query(trans_model.Transaction)
+        query = self.db.query(trans_model.Transaction).options(
+            selectinload(trans_model.Transaction.reimbursements)
+        )
         if month and month != "BASE" and "-" in month:
             try:
                 start_d, end_d = get_financial_cycle_range_for_month(self.db, month)
@@ -167,22 +177,48 @@ class PersonalFinanceMixin:
         return query.all()
 
     def create_transaction(self, transaction: trans_schema.TransactionCreate) -> trans_model.Transaction:
-        """Persiste una nueva transacción contable y sincroniza el fondo de emergencia si corresponde."""
+        """Persiste una nueva transacción contable (o reembolso vinculado) y sincroniza el fondo de emergencia."""
         data = transaction.model_dump()
+        amount_val = round(float(data.get("amount") or 0.0), 2)
+        raw_reimb_tx_id = data.get("reimburses_transaction_id")
+        raw_reimb_mob_evt = data.get("reimburses_mobile_event_id")
+
+        target_expense, clean_reimb_mob_evt = validate_and_resolve_reimbursement_target(
+            self.db,
+            reimbursement_amount=amount_val,
+            reimburses_transaction_id=raw_reimb_tx_id,
+            reimburses_mobile_event_id=raw_reimb_mob_evt,
+        )
+
+        subcat = (
+            self.db.query(cat_model.Subcategory)
+            .filter(cat_model.Subcategory.id == data.get("subcategory_id"))
+            .first()
+        )
+        is_reimbursable_flag = bool(data.get("is_reimbursable", False))
+        if target_expense is not None or (subcat and is_income_category(subcat.category)):
+            is_reimbursable_flag = False
+
         db_item = trans_model.Transaction(
             date=data.get("date"),
             subcategory_id=data.get("subcategory_id"),
-            amount=data.get("amount"),
-            description=data.get("description", ""),
+            amount=amount_val,
+            description=data.get("description") or "",
             applied_strategy_id=data.get("applied_strategy_id"),
+            mobile_event_id=data.get("mobile_event_id"),
+            is_reimbursable=is_reimbursable_flag,
+            reimburses_transaction_id=target_expense.id if target_expense is not None else None,
+            reimburses_mobile_event_id=clean_reimb_mob_evt if target_expense is not None else None,
         )
         self.db.add(db_item)
         self.db.commit()
         self.db.refresh(db_item)
 
-        subcat = self.db.query(cat_model.Subcategory).filter(cat_model.Subcategory.id == db_item.subcategory_id).first()
-        if subcat and is_emergency_fund_subcategory(subcat):
-            self.adjust_emergency_fund_balance(db_item.amount)
+        if target_expense is not None:
+            if is_target_emergency_fund_expense(self.db, target_expense):
+                self.adjust_emergency_fund_balance(-db_item.amount)  # type: ignore[attr-defined]
+        elif subcat and is_emergency_fund_subcategory(subcat):
+            self.adjust_emergency_fund_balance(db_item.amount)  # type: ignore[attr-defined]
 
         return db_item
 
@@ -283,22 +319,53 @@ class PersonalFinanceMixin:
             if mob_evt:
                 context["mobile_event_ids"].append(mob_evt)
 
-            validate_no_negative_fund_impact(
-                self.db, {db_item.subcategory_id: -round(float(db_item.amount or 0.0), 2)}
+            # Caso A: La fila eliminada es un reembolso vinculado -> restaura el gasto neto original
+            if db_item.reimburses_transaction_id is not None:
+                parent_tx = (
+                    self.db.query(trans_model.Transaction)
+                    .filter(trans_model.Transaction.id == db_item.reimburses_transaction_id)
+                    .first()
+                )
+                if is_target_emergency_fund_expense(self.db, parent_tx):
+                    self.adjust_emergency_fund_balance(round(float(db_item.amount or 0.0), 2))  # type: ignore[attr-defined]
+                self.db.delete(db_item)
+                self.db.commit()
+                logger.info("Reembolso vinculado con ID %s eliminado exitosamente", transaction_id)
+                return True, context
+
+            # Caso B: Transacción ordinaria o gasto original con posibles reembolsos asociados
+            net_impact = round(float(db_item.net_amount), 2)
+            if net_impact > 0.0:
+                validate_no_negative_fund_impact(
+                    self.db, {db_item.subcategory_id: -net_impact}
+                )
+
+            # Desvincular reembolsos hijos de forma segura (ON DELETE SET NULL explícito)
+            unlinked_count = (
+                self.db.query(trans_model.Transaction)
+                .filter(trans_model.Transaction.reimburses_transaction_id == db_item.id)
+                .update(
+                    {
+                        trans_model.Transaction.reimburses_transaction_id: None,
+                        trans_model.Transaction.reimburses_mobile_event_id: None,
+                    },
+                    synchronize_session="fetch",
+                )
             )
+            context["unlinked_reimbursements_count"] = int(unlinked_count or 0)
 
             subcat = (
                 self.db.query(cat_model.Subcategory)
                 .filter(cat_model.Subcategory.id == db_item.subcategory_id)
                 .first()
             )
-            if subcat and is_emergency_fund_subcategory(subcat):
+            if subcat and is_emergency_fund_subcategory(subcat) and net_impact > 0.0:
                 logger.info(
                     "Revirtiendo saldo de fondo de emergencia: deduciendo %.2f por eliminación de transacción %s",
-                    db_item.amount,
+                    net_impact,
                     db_item.id,
                 )
-                self.adjust_emergency_fund_balance(-db_item.amount)
+                self.adjust_emergency_fund_balance(-net_impact)  # type: ignore[attr-defined]
 
             self.db.delete(db_item)
             self.db.commit()

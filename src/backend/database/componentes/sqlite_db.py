@@ -65,7 +65,20 @@ def init_db():
             if cols and "receipt_filename" not in cols:
                 conn.exec_driver_sql("ALTER TABLE transactions ADD COLUMN receipt_filename TEXT")
                 conn.commit()
+            if cols and "is_reimbursable" not in cols:
+                conn.exec_driver_sql("ALTER TABLE transactions ADD COLUMN is_reimbursable BOOLEAN NOT NULL DEFAULT 0")
+                conn.commit()
+            if cols and "reimburses_transaction_id" not in cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE transactions ADD COLUMN reimburses_transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL"
+                )
+                conn.commit()
+            if cols and "reimburses_mobile_event_id" not in cols:
+                conn.exec_driver_sql("ALTER TABLE transactions ADD COLUMN reimburses_mobile_event_id TEXT")
+                conn.commit()
             conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS idx_transactions_mobile_event_id ON transactions (mobile_event_id)")
+            conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS idx_transactions_reimburses_tx_id ON transactions (reimburses_transaction_id)")
+            conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS idx_transactions_reimburses_mob_evt_id ON transactions (reimburses_mobile_event_id)")
 
             cursor_acc = conn.exec_driver_sql("PRAGMA table_info(joint_accounts)")
             acc_cols = [row[1] for row in cursor_acc.fetchall()]

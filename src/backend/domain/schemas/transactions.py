@@ -11,6 +11,9 @@ class TransactionBase(BaseModel):
     description: Optional[str] = None
     applied_strategy_id: Optional[int] = None
     mobile_event_id: Optional[str] = None
+    is_reimbursable: bool = False
+    reimburses_transaction_id: Optional[int] = None
+    reimburses_mobile_event_id: Optional[str] = None
 
 
 class TransactionCreate(TransactionBase):
@@ -24,4 +27,6 @@ class Transaction(TransactionBase):
 
     id: int
     receipt_filename: Optional[str] = None
+    reimbursed_amount: float = 0.0
+    net_amount: Optional[float] = None
 

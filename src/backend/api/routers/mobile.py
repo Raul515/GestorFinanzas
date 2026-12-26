@@ -82,7 +82,10 @@ def sync_transactions(
     _auth: str = Depends(verify_mobile_token),
 ) -> MobileSyncResponse:
     """Ingesta de forma atómica e idempotente un lote de transacciones personales enviadas desde el móvil."""
-    return service.process_mobile_sync(db, request)
+    try:
+        return service.process_mobile_sync(db, request)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.delete("/transactions/{identifier}", response_model=Dict[str, Any])
@@ -94,7 +97,10 @@ def delete_transaction(
     _auth: str = Depends(verify_mobile_token),
 ) -> Dict[str, Any]:
     """Elimina de forma segura una transacción móvil identificada por ID numérico o mobile_event_id."""
-    deleted_id = service.delete_mobile_transaction(db, identifier)
+    try:
+        deleted_id = service.delete_mobile_transaction(db, identifier)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not deleted_id:
         raise HTTPException(
             status_code=404,

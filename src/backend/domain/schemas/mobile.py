@@ -50,6 +50,9 @@ class MobileTransactionPayload(BaseModel):
     created_at_utc: Optional[str] = None
     receipt_base64: Optional[str] = Field(None, description="Optional client-compressed JPEG base64 receipt image")
     receipt_filename: Optional[str] = Field(None, description="Stored receipt filename if already uploaded")
+    is_reimbursable: bool = Field(False, description="Whether the expense expects partial or full reimbursement")
+    reimburses_transaction_id: Optional[int] = Field(None, description="Original expense SQLite ID being reimbursed")
+    reimburses_mobile_event_id: Optional[str] = Field(None, description="Original expense mobile event_id being reimbursed")
 
     @field_validator("description")
     @classmethod
@@ -158,6 +161,11 @@ class MobileHistoricalTransactionItem(BaseModel):
     receipt_filename: Optional[str] = None
     receipt_url: Optional[str] = None
     mobile_event_id: Optional[str] = None
+    is_reimbursable: bool = False
+    reimburses_transaction_id: Optional[int] = None
+    reimburses_mobile_event_id: Optional[str] = None
+    reimbursed_amount: float = 0.0
+    net_amount: Optional[float] = None
 
 
 class MobileMonthlySummaryResponse(BaseModel):

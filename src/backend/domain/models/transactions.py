@@ -1,6 +1,6 @@
 import datetime
-from typing import TYPE_CHECKING, Optional
-from sqlalchemy import String, Float, ForeignKey, Date
+from typing import TYPE_CHECKING, List, Optional
+from sqlalchemy import Boolean, String, Float, ForeignKey, Date
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.ext.hybrid import hybrid_property
 from .base import Base
@@ -42,11 +42,49 @@ class Transaction(Base):
         nullable=True,
         default=None,
     )
+    is_reimbursable: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+    )
+    reimburses_transaction_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("transactions.id", ondelete="SET NULL"),
+        nullable=True,
+        default=None,
+        index=True,
+    )
+    reimburses_mobile_event_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        nullable=True,
+        default=None,
+        index=True,
+    )
 
     subcategory: Mapped["Subcategory"] = relationship("Subcategory", back_populates="transactions")
     applied_strategy: Mapped[Optional["AppliedGuidelineStrategy"]] = relationship(
         "AppliedGuidelineStrategy", back_populates="transactions"
     )
+    reimbursements: Mapped[List["Transaction"]] = relationship(
+        "Transaction",
+        foreign_keys=[reimburses_transaction_id],
+        passive_deletes=True,
+    )
+
+    @property
+    def reimbursed_amount(self) -> float:
+        """Importe total reembolsado sobre este gasto (0.0 si la fila es un reembolso o ingreso)."""
+        if self.reimburses_transaction_id is not None or self.reimburses_mobile_event_id:
+            return 0.0
+        total = sum(float(r.amount or 0.0) for r in (self.reimbursements or []))
+        return round(max(0.0, total), 2)
+
+    @property
+    def net_amount(self) -> float:
+        """Importe neto efectivo del movimiento tras deducir reembolsos vinculados."""
+        gross = round(float(self.amount or 0.0), 2)
+        if self.reimburses_transaction_id is not None or self.reimburses_mobile_event_id:
+            return gross
+        return round(max(0.0, gross - self.reimbursed_amount), 2)
 
     def __init__(self, *args, **kwargs):
         # Soporte de argumentos con nombres en español para retrocompatibilidad

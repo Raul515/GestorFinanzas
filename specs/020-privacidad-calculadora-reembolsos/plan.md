@@ -20,7 +20,7 @@ Ejecución estrictamente **fase a fase** en la rama `feat/spec-020-privacidad-ca
 
 ---
 
-## Fase 2: Backend SSOT — Modelo, Validaciones y Contabilidad Neta de Reembolsos (Bizums) (Pendiente)
+## Fase 2: Backend SSOT — Modelo, Validaciones y Contabilidad Neta de Reembolsos (Bizums) (Completada)
 
 - **Objetivo**: Implementar en SQLite y servicios SSOT el vínculo de reembolsos (`reimburses_transaction_id`, `reimburses_mobile_event_id`, `is_reimbursable`), evitando distorsionar los ingresos y el 50/30/20, con bloqueos `HTTP 400` ante excesos o impactos negativos en huchas.
 - **Entregables**:

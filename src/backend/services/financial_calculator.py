@@ -21,6 +21,23 @@ def calculate_503020_targets(real_income: float) -> Tuple[float, float, float]:
     )
 
 
+def _effective_transaction_amount(tx: Dict[str, Any]) -> float:
+    """
+    Devuelve el importe contable neto efectivo de una transacción para el cómputo 50/30/20 (Spec 020 RF-3):
+    - Los reembolsos vinculados (`reimburses_transaction_id` / `reimburses_mobile_event_id`) aportan 0,00 €
+      (no inflan Ingresos Netos ni generan gastos negativos en ciclos posteriores).
+    - Los gastos originales deducen automáticamente sus reembolsos vinculados (`net_amount`).
+    """
+    if tx.get("reimburses_transaction_id") is not None or bool(tx.get("reimburses_mobile_event_id")):
+        return 0.0
+    if tx.get("net_amount") is not None:
+        return round(max(0.0, float(tx.get("net_amount") or 0.0)), 2)
+    raw_gross = tx.get("cantidad") if tx.get("cantidad") is not None else tx.get("amount")
+    gross = float(raw_gross or 0.0)
+    reimbursed = float(tx.get("reimbursed_amount") or 0.0)
+    return round(max(0.0, gross - reimbursed), 2)
+
+
 def calculate_category_totals(
     categorias: List[Dict[str, Any]],
     todas_subcats: List[Dict[str, Any]],
@@ -60,11 +77,11 @@ def calculate_category_totals(
             tval = 0.0
             if transacciones_m:
                 r_match: List[float] = [
-                    float(t.get("cantidad") or t.get("amount") or 0.0)
-                    for t in transacciones_m 
+                    _effective_transaction_amount(t)
+                    for t in transacciones_m
                     if (t.get("subcategoria_id") if t.get("subcategoria_id") is not None else t.get("subcategory_id")) == s_id
                 ]
-                tval = sum(r_match)
+                tval = round(sum(r_match), 2)
 
             s_real = pval + tval
             t_real += s_real

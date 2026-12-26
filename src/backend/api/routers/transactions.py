@@ -22,8 +22,11 @@ def read_transactions(month: Optional[str] = None, repo: ITransactionRepository 
 
 @router.post("/", response_model=schemas.Transaction)
 def create_transaction(transaction: schemas.TransactionCreate, repo: ITransactionRepository = Depends(get_repo)):
-    """Registra una nueva transacción y sincroniza automáticamente el fondo de emergencia si corresponde."""
-    return repo.create_transaction(transaction)
+    """Registra una nueva transacción (o reembolso vinculado) y sincroniza automáticamente el fondo de emergencia."""
+    try:
+        return repo.create_transaction(transaction)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.delete("/{transaction_id}", response_model=Dict[str, Any])
