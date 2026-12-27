@@ -4,12 +4,105 @@ Orquesta la eliminación de transacciones personales desacoplando la persistenci
 SQLite de los efectos secundarios en disco/sincronización (MobileSyncService / JointSyncService).
 """
 
+import json
 import logging
-from typing import Any, Dict
+import re
+from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
 from backend.domain.schemas import joint as joint_schema
 
 logger = logging.getLogger(__name__)
+
+_TAG_ALLOWED_CHARS_RE = re.compile(r"[^a-z0-9áéíóúüñ_-]+")
+_MULTI_DASH_RE = re.compile(r"-{2,}")
+_INLINE_HASHTAG_RE = re.compile(r"(?<!\S)#([0-9A-Za-zÁÉÍÓÚÜÑáéíóúüñ_-]+)")
+_MAX_TAGS_PER_TX = 8
+_MAX_TAG_LENGTH = 32
+
+
+def normalize_tags(raw_tags: Optional[Union[str, Iterable[str]]]) -> List[str]:
+    """
+    Normaliza una colección o cadena de etiquetas (#hashtags) de forma determinista (Spec 021 RF-3):
+    minúsculas, prefijo '#', espacios -> '-', máx. 32 chars por etiqueta, sin duplicados y máx. 8 etiquetas.
+    """
+    if raw_tags is None:
+        return []
+
+    tokens: List[str] = []
+    if isinstance(raw_tags, str):
+        raw_str = raw_tags.strip()
+        if not raw_str:
+            return []
+        if raw_str.startswith("["):
+            try:
+                parsed = json.loads(raw_str)
+                if isinstance(parsed, list):
+                    tokens = [str(item) for item in parsed]
+                else:
+                    tokens = re.split(r"[,\s;]+", raw_str)
+            except Exception:
+                tokens = re.split(r"[,\s;]+", raw_str)
+        else:
+            tokens = re.split(r"[,;]+", raw_str)
+    else:
+        for item in raw_tags:
+            if item is None:
+                continue
+            s_item = str(item).strip()
+            if "," in s_item or ";" in s_item:
+                tokens.extend(re.split(r"[,;]+", s_item))
+            else:
+                tokens.append(s_item)
+
+    result: List[str] = []
+    seen = set()
+    for raw_tok in tokens:
+        candidate = raw_tok.strip().lower()
+        if not candidate:
+            continue
+        candidate = candidate.lstrip("#").strip()
+        candidate = re.sub(r"\s+", "-", candidate)
+        candidate = _TAG_ALLOWED_CHARS_RE.sub("", candidate)
+        candidate = _MULTI_DASH_RE.sub("-", candidate).strip("-_")
+        if not candidate:
+            continue
+        candidate = candidate[: _MAX_TAG_LENGTH - 1].rstrip("-_")
+        if not candidate:
+            continue
+        normalized = f"#{candidate}"
+        if normalized not in seen:
+            seen.add(normalized)
+            result.append(normalized)
+            if len(result) >= _MAX_TAGS_PER_TX:
+                break
+    return result
+
+
+def extract_hashtags_from_description(
+    description: Optional[str],
+    explicit_tags: Optional[Union[str, Iterable[str]]] = None,
+) -> Tuple[str, List[str]]:
+    """
+    Extrae hashtags embebidos en el concepto (ej. 'Cena Trattoria #viaje-roma') combinándolos
+    con las etiquetas explícitas y devolviendo (concepto_limpio, lista_etiquetas_normalizadas).
+    """
+    raw_desc = str(description or "").strip()
+    inline_found = _INLINE_HASHTAG_RE.findall(raw_desc) if raw_desc else []
+
+    combined_inputs: List[str] = []
+    if explicit_tags is not None:
+        combined_inputs.extend(normalize_tags(explicit_tags))
+    combined_inputs.extend(inline_found)
+    final_tags = normalize_tags(combined_inputs)
+
+    if not inline_found:
+        return raw_desc, final_tags
+
+    cleaned_desc = _INLINE_HASHTAG_RE.sub("", raw_desc)
+    cleaned_desc = re.sub(r"\s{2,}", " ", cleaned_desc).strip(" -–—·,;")
+    if not cleaned_desc:
+        cleaned_desc = raw_desc
+    return cleaned_desc, final_tags
 
 
 def delete_personal_transaction(repo: Any, transaction_id: int) -> bool:

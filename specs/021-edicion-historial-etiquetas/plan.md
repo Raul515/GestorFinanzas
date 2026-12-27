@@ -4,7 +4,7 @@ Ejecución estrictamente **fase a fase** en la rama `feat/spec-021-edicion-histo
 
 ---
 
-## Fase 1: Backend SSOT — Modelo `tags`, Edición Transaccional (`PUT`) con Guardias Contables y Búsqueda por Etiquetas (Pendiente)
+## Fase 1: Backend SSOT — Modelo `tags`, Edición Transaccional (`PUT`) con Guardias Contables y Búsqueda por Etiquetas (Completada)
 
 - **Objetivo**: Construir el soporte persistente y validado en SQLite y FastAPI para etiquetas normalizadas (`tags`) y edición atómica de transacciones (`PUT`) respetando todas las invariantes de `EmergencyFund`, huchas personales (Spec 018), reembolsos Bizum (Spec 020) y pautas/cuenta conjunta.
 - **Entregables**:

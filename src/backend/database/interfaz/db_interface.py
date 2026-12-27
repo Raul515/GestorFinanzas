@@ -118,6 +118,10 @@ class ITransactionRepository(ABC):
         """Actualiza la marca de gasto compartido (is_reimbursable) en una transacción existente."""
         raise NotImplementedError
 
+    def update_transaction(self, transaction_id: int, payload: trans_schema.TransactionUpdate) -> Any:
+        """Edita una transacción existente aplicando todas las guardias contables SSOT."""
+        raise NotImplementedError
+
     # Métodos alias para compatibilidad
     def get_transacciones(self, mes: Optional[str] = None) -> List[Any]:
         return self.get_transactions(mes)

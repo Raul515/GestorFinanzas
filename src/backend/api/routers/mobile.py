@@ -27,6 +27,7 @@ from backend.domain.schemas.mobile import (
     MobileSyncRequest,
     MobileSyncResponse,
     MobileSyncStatusResponse,
+    MobileTransactionUpdatePayload,
     MobileVersionResponse,
     MobileHistoricalTransactionItem,
     MobileSearchResponse,
@@ -87,6 +88,27 @@ def sync_transactions(
         return service.process_mobile_sync(db, request)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.put("/transactions/{identifier}", response_model=MobileHistoricalTransactionItem)
+def update_mobile_transaction(
+    identifier: str,
+    payload: MobileTransactionUpdatePayload,
+    db: Session = Depends(get_db),
+    service: MobileSyncService = Depends(get_sync_service),
+    _auth: str = Depends(verify_mobile_token),
+) -> MobileHistoricalTransactionItem:
+    """Edita una transacción existente por ID o mobile_event_id aplicando guardias SSOT (Spec 021)."""
+    try:
+        updated = service.update_mobile_transaction(db, identifier, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not updated:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No se encontró la transacción con identificador '{identifier}'.",
+        )
+    return updated
 
 
 @router.patch("/transactions/{identifier}/reimbursable", response_model=MobileHistoricalTransactionItem)

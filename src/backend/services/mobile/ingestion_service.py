@@ -1,5 +1,6 @@
 """Ingesta idempotente, catálogo móvil, tombstones y procesamiento de buzones en disco."""
 
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 import json
 import logging
@@ -26,7 +27,9 @@ from backend.domain.schemas.mobile import (
     MobileSyncResponse,
     MobileSyncStatusResponse,
     MobileTransactionPayload,
+    MobileTransactionUpdatePayload,
 )
+from backend.domain.schemas.transactions import TransactionUpdate
 from backend.services.financial_cycle_service import (
     get_active_cycle_start_day,
     get_cycle_rules_orm,
@@ -36,6 +39,7 @@ from backend.services.reimbursement_service import (
     validate_and_resolve_reimbursement_target,
 )
 from backend.services.safety_guard import apply_ef_budget_delta
+from backend.services.transaction_service import extract_hashtags_from_description
 from backend.services.sync_storage import (
     archive_processed_file,
     get_or_create_device_id,
@@ -199,11 +203,28 @@ def get_mobile_catalog(db: Session, local_device_id: Optional[str] = None) -> Mo
     )
     frequent_concepts = [row[0] for row in top_concept_rows if row[0]]
 
+    # Etiquetas más frecuentes en los últimos 12 meses (Spec 021 RF-3)
+    tag_cutoff = date.today() - timedelta(days=365)
+    tagged_txs = (
+        db.query(Transaction)
+        .filter(
+            Transaction.date >= tag_cutoff,
+            Transaction.tags_raw.isnot(None),
+        )
+        .all()
+    )
+    tag_counter: Counter[str] = Counter()
+    for t_row in tagged_txs:
+        for tg in t_row.tags:
+            tag_counter[tg] += 1
+    frequent_tags = [tg for tg, _ in tag_counter.most_common(20)]
+
     return MobileCatalogResponse(
         device_id=device_id,
         last_updated_utc=now_utc,
         personal_subcategories=personal_subcategories,
         frequent_concepts=frequent_concepts,
+        frequent_tags=frequent_tags,
         cycle_start_day=get_active_cycle_start_day(db),
         cycle_rules=[
             MobileCycleRuleItem(
@@ -330,6 +351,13 @@ def process_mobile_sync(
             if target_expense is not None or is_income_cat_canonical(eff_subcat.category):
                 is_reimbursable_flag = False
 
+            clean_desc, normalized_tags = extract_hashtags_from_description(
+                clean_desc,
+                getattr(item, "tags", None),
+            )
+            if not clean_desc:
+                clean_desc = eff_subcat.name
+
             new_tx = Transaction(
                 date=item.date,
                 subcategory_id=eff_subcat.id,
@@ -340,6 +368,7 @@ def process_mobile_sync(
                 is_reimbursable=is_reimbursable_flag,
                 reimburses_transaction_id=target_expense.id if target_expense is not None else None,
                 reimburses_mobile_event_id=clean_reimb_mob_evt if target_expense is not None else None,
+                tags=normalized_tags,
             )
             db.add(new_tx)
             db.flush()
@@ -520,3 +549,87 @@ def set_mobile_transaction_reimbursable(
 
     repo = SQLiteRepository(db)
     return repo.set_transaction_reimbursable(tx.id, is_reimbursable)
+
+
+def update_mobile_transaction(
+    db: Session,
+    identifier: str,
+    payload: MobileTransactionUpdatePayload,
+    save_receipt_cb: Callable[[str, str], Optional[str]],
+    delete_receipt_cb: Callable[[Optional[str]], bool],
+    on_created_export: Optional[Callable[[Session], Path]] = None,
+) -> Optional[Transaction]:
+    """Edita una transacción existente por ID numérico o mobile_event_id reutilizando el motor SSOT."""
+    clean_id = (identifier or "").strip()
+    if not clean_id:
+        return None
+    tx = None
+    if clean_id.isdigit():
+        tx = db.query(Transaction).filter(Transaction.id == int(clean_id)).first()
+    if not tx:
+        tx = db.query(Transaction).filter(Transaction.mobile_event_id == clean_id).first()
+    if not tx:
+        return None
+
+    resolved_subcat_id = payload.subcategory_id
+    if resolved_subcat_id is not None and resolved_subcat_id <= 0 and payload.subcategory_name:
+        is_inc = (payload.type or "").upper() == "INCOME"
+        fallback_cat = "Ingresos Netos" if is_inc else "Deseos (30%)"
+        eff_sub, _ = create_or_get_subcategory(
+            db,
+            payload.subcategory_name,
+            category_name=fallback_cat,
+            on_created_export=on_created_export,
+        )
+        resolved_subcat_id = eff_sub.id
+    elif resolved_subcat_id is None and payload.subcategory_name:
+        matched = (
+            db.query(Subcategory)
+            .filter(func.lower(Subcategory.name) == payload.subcategory_name.strip().lower())
+            .first()
+        )
+        if matched:
+            resolved_subcat_id = matched.id
+
+    update_fields: dict = {}
+    if payload.date is not None:
+        update_fields["date"] = payload.date
+    if payload.amount is not None:
+        update_fields["amount"] = payload.amount
+    if payload.description is not None:
+        update_fields["description"] = payload.description
+    if resolved_subcat_id is not None:
+        update_fields["subcategory_id"] = resolved_subcat_id
+    if payload.is_reimbursable is not None:
+        update_fields["is_reimbursable"] = payload.is_reimbursable
+    if payload.tags is not None:
+        update_fields["tags"] = payload.tags
+
+    from backend.database.componentes.sqlite_crud import SQLiteRepository
+
+    repo = SQLiteRepository(db)
+    old_receipt = tx.receipt_filename
+    updated = repo.update_transaction(tx.id, TransactionUpdate(**update_fields))
+    if not updated:
+        return None
+
+    # Gestión opcional del ticket fotográfico tras pasar todas las guardias contables
+    receipt_changed = False
+    if payload.remove_receipt and old_receipt:
+        delete_receipt_cb(old_receipt)
+        updated.receipt_filename = None
+        receipt_changed = True
+    elif payload.receipt_base64:
+        evt_key = updated.mobile_event_id or f"tx-{updated.id}"
+        saved_fn = save_receipt_cb(evt_key, payload.receipt_base64)
+        if saved_fn:
+            if old_receipt and old_receipt != saved_fn:
+                delete_receipt_cb(old_receipt)
+            updated.receipt_filename = saved_fn
+            receipt_changed = True
+
+    if receipt_changed:
+        db.commit()
+        db.refresh(updated)
+
+    return updated

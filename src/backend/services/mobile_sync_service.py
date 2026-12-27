@@ -20,6 +20,7 @@ from backend.domain.schemas.mobile import (
     MobileSyncRequest,
     MobileSyncResponse,
     MobileSyncStatusResponse,
+    MobileTransactionUpdatePayload,
     MobileVersionResponse,
 )
 from backend.domain.schemas.personal_funds import (
@@ -189,6 +190,24 @@ class MobileSyncService:
             db=db,
             identifier=identifier,
             is_reimbursable=is_reimbursable,
+        )
+        if not updated:
+            return None
+        return summary_service._to_historical_transaction_item(updated)
+
+    def update_mobile_transaction(
+        self,
+        db: Session,
+        identifier: str,
+        payload: MobileTransactionUpdatePayload,
+    ) -> Optional[MobileHistoricalTransactionItem]:
+        updated = ingestion_service.update_mobile_transaction(
+            db=db,
+            identifier=identifier,
+            payload=payload,
+            save_receipt_cb=self.save_receipt_base64,
+            delete_receipt_cb=self.delete_receipt_file,
+            on_created_export=self.export_catalog_file,
         )
         if not updated:
             return None

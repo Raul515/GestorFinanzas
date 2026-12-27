@@ -32,9 +32,11 @@ from backend.domain.schemas import (
 from backend.services.guidelines_application_service import restore_sweep_cushion_if_needed
 from backend.services.personal_funds_service import validate_no_negative_fund_impact
 from backend.services.reimbursement_service import (
+    get_reimbursed_total_for_expense,
     is_target_emergency_fund_expense,
     validate_and_resolve_reimbursement_target,
 )
+from backend.services.transaction_service import extract_hashtags_from_description
 from backend.services.safety_guard import (
     apply_ef_budget_delta,
     get_effective_monthly_budgets,
@@ -199,16 +201,22 @@ class PersonalFinanceMixin:
         if target_expense is not None or (subcat and is_income_category(subcat.category)):
             is_reimbursable_flag = False
 
+        clean_desc, normalized_tags = extract_hashtags_from_description(
+            data.get("description") or "",
+            data.get("tags"),
+        )
+
         db_item = trans_model.Transaction(
             date=data.get("date"),
             subcategory_id=data.get("subcategory_id"),
             amount=amount_val,
-            description=data.get("description") or "",
+            description=clean_desc,
             applied_strategy_id=data.get("applied_strategy_id"),
             mobile_event_id=data.get("mobile_event_id"),
             is_reimbursable=is_reimbursable_flag,
             reimburses_transaction_id=target_expense.id if target_expense is not None else None,
             reimburses_mobile_event_id=clean_reimb_mob_evt if target_expense is not None else None,
+            tags=normalized_tags,
         )
         self.db.add(db_item)
         self.db.commit()
@@ -410,6 +418,168 @@ class PersonalFinanceMixin:
         db_item.is_reimbursable = is_reimbursable
         self.db.commit()
         self.db.refresh(db_item)
+        return db_item
+
+    def update_transaction(
+        self,
+        transaction_id: int,
+        payload: trans_schema.TransactionUpdate,
+    ) -> Optional[trans_model.Transaction]:
+        """
+        Actualiza de forma atómica una transacción existente (Spec 021 RF-1 / RF-3)
+        respetando las guardias SSOT: bloqueo de pautas/conjunta, integridad de reembolsos
+        Bizum (Spec 020), guardia anti-negativos en huchas (Spec 018) y sincronización
+        diferencial exacta del Fondo de Emergencia.
+        """
+        db_item = (
+            self.db.query(trans_model.Transaction)
+            .options(selectinload(trans_model.Transaction.reimbursements))
+            .filter(trans_model.Transaction.id == transaction_id)
+            .first()
+        )
+        if not db_item:
+            return None
+
+        if getattr(db_item, "applied_strategy_id", None) is not None:
+            raise ValueError(
+                "No se puede editar una transacción generada automáticamente por una Pauta o Barrido. "
+                "Deshaz primero la pauta aplicada."
+            )
+        if getattr(db_item, "joint_contribution_uuid", None):
+            raise ValueError(
+                "No se puede editar una transacción vinculada a la Cuenta Conjunta. "
+                "Modifícala desde la pestaña Cuenta Conjunta."
+            )
+
+        new_date = payload.date if payload.date is not None else db_item.date
+        new_subcat_id = (
+            payload.subcategory_id if payload.subcategory_id is not None else db_item.subcategory_id
+        )
+        new_amount = (
+            round(float(payload.amount), 2)
+            if payload.amount is not None
+            else round(float(db_item.amount or 0.0), 2)
+        )
+        if new_amount <= 0.0:
+            raise ValueError("El importe de la transacción debe ser mayor que 0,00 €.")
+
+        old_subcat = (
+            self.db.query(cat_model.Subcategory)
+            .filter(cat_model.Subcategory.id == db_item.subcategory_id)
+            .first()
+        )
+        new_subcat = (
+            old_subcat
+            if new_subcat_id == db_item.subcategory_id
+            else self.db.query(cat_model.Subcategory)
+            .filter(cat_model.Subcategory.id == new_subcat_id)
+            .first()
+        )
+        if not new_subcat:
+            raise ValueError(f"La subcategoría con ID {new_subcat_id} no existe.")
+
+        raw_desc = payload.description if payload.description is not None else (db_item.description or "")
+        base_tags = payload.tags if payload.tags is not None else list(db_item.tags or [])
+        clean_desc, normalized_tags = extract_hashtags_from_description(raw_desc, base_tags)
+
+        old_amount = round(float(db_item.amount or 0.0), 2)
+        old_subcat_id = db_item.subcategory_id
+        ef_delta = 0.0
+        new_is_reimbursable = (
+            payload.is_reimbursable
+            if payload.is_reimbursable is not None
+            else db_item.is_reimbursable
+        )
+
+        # Caso A: La transacción editada es un reembolso vinculado a un gasto padre
+        if db_item.reimburses_transaction_id is not None:
+            if not is_income_category(new_subcat.category):
+                raise ValueError(
+                    "Un reembolso vinculado debe permanecer en una subcategoría de Ingresos Netos."
+                )
+            new_is_reimbursable = False
+            parent_tx = (
+                self.db.query(trans_model.Transaction)
+                .filter(trans_model.Transaction.id == db_item.reimburses_transaction_id)
+                .first()
+            )
+            if parent_tx is not None:
+                other_reimbs = get_reimbursed_total_for_expense(
+                    self.db,
+                    parent_tx.id,
+                    exclude_reimbursement_id=db_item.id,
+                )
+                parent_gross = round(float(parent_tx.amount or 0.0), 2)
+                if round(other_reimbs + new_amount, 2) > parent_gross:
+                    remaining = round(max(0.0, parent_gross - other_reimbs), 2)
+                    raise ValueError(
+                        f"El importe del reembolso ({new_amount:.2f} €) supera el máximo disponible "
+                        f"del gasto original ({remaining:.2f} € sobre {parent_gross:.2f} €)."
+                    )
+                amount_diff = round(new_amount - old_amount, 2)
+                if amount_diff > 0.0 and parent_tx.subcategory_id is not None:
+                    validate_no_negative_fund_impact(
+                        self.db,
+                        {parent_tx.subcategory_id: -amount_diff},
+                    )
+                if abs(amount_diff) > 0.0 and is_target_emergency_fund_expense(self.db, parent_tx):
+                    ef_delta = round(-amount_diff, 2)
+        else:
+            # Caso B: Transacción ordinaria o gasto compartido
+            reimbursed = round(float(db_item.reimbursed_amount or 0.0), 2)
+            old_is_income = bool(old_subcat and is_income_category(old_subcat.category))
+            new_is_income = is_income_category(new_subcat.category)
+
+            if reimbursed > 0.0:
+                if new_is_income:
+                    raise ValueError(
+                        "No puedes cambiar a Ingresos un gasto que ya tiene reembolsos vinculados."
+                    )
+                if new_amount < reimbursed:
+                    raise ValueError(
+                        f"El importe del gasto ({new_amount:.2f} €) no puede ser inferior a los "
+                        f"reembolsos ya vinculados ({reimbursed:.2f} €)."
+                    )
+                if not new_is_reimbursable:
+                    raise ValueError(
+                        "No puedes desmarcar este gasto como compartido porque ya tiene reembolsos "
+                        "vinculados. Elimina primero los reembolsos asociados."
+                    )
+
+            if new_is_income:
+                new_is_reimbursable = False
+
+            old_net = round(max(0.0, old_amount - reimbursed), 2)
+            new_net = round(max(0.0, new_amount - reimbursed), 2)
+
+            fund_deltas: Dict[int, float] = {}
+            if not old_is_income and old_subcat_id is not None and old_net > 0.0:
+                fund_deltas[old_subcat_id] = round(fund_deltas.get(old_subcat_id, 0.0) - old_net, 2)
+            if not new_is_income and new_subcat_id is not None and new_net > 0.0:
+                fund_deltas[new_subcat_id] = round(fund_deltas.get(new_subcat_id, 0.0) + new_net, 2)
+            if any(delta < 0.0 for delta in fund_deltas.values()):
+                validate_no_negative_fund_impact(self.db, fund_deltas)
+
+            old_is_ef = bool(old_subcat and is_emergency_fund_subcategory(old_subcat))
+            new_is_ef = is_emergency_fund_subcategory(new_subcat)
+            if old_is_ef:
+                ef_delta = round(ef_delta - old_net, 2)
+            if new_is_ef:
+                ef_delta = round(ef_delta + new_net, 2)
+
+        db_item.date = new_date
+        db_item.subcategory_id = new_subcat_id
+        db_item.amount = new_amount
+        db_item.description = clean_desc
+        db_item.is_reimbursable = new_is_reimbursable
+        db_item.tags = normalized_tags
+
+        self.db.commit()
+        self.db.refresh(db_item)
+
+        if abs(ef_delta) > 0.0:
+            self.adjust_emergency_fund_balance(ef_delta)  # type: ignore[attr-defined]
+
         return db_item
 
     def delete_transaction(self, transaction_id: int) -> bool:

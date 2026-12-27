@@ -1,6 +1,7 @@
 import datetime
+import json
 from typing import TYPE_CHECKING, List, Optional
-from sqlalchemy import Boolean, String, Float, ForeignKey, Date
+from sqlalchemy import Boolean, String, Text, Float, ForeignKey, Date
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.ext.hybrid import hybrid_property
 from .base import Base
@@ -59,6 +60,12 @@ class Transaction(Base):
         default=None,
         index=True,
     )
+    tags_raw: Mapped[Optional[str]] = mapped_column(
+        "tags",
+        Text,
+        nullable=True,
+        default=None,
+    )
 
     subcategory: Mapped["Subcategory"] = relationship("Subcategory", back_populates="transactions")
     applied_strategy: Mapped[Optional["AppliedGuidelineStrategy"]] = relationship(
@@ -86,6 +93,27 @@ class Transaction(Base):
             return gross
         return round(max(0.0, gross - self.reimbursed_amount), 2)
 
+    @property
+    def tags(self) -> List[str]:
+        """Retorna la lista de etiquetas normalizadas (#hashtags) asociadas al movimiento."""
+        if not self.tags_raw:
+            return []
+        try:
+            parsed = json.loads(self.tags_raw)
+            if isinstance(parsed, list):
+                return [t for t in parsed if isinstance(t, str) and t.strip()]
+        except Exception:
+            pass
+        return []
+
+    @tags.setter
+    def tags(self, value: Optional[List[str]]) -> None:
+        if not value:
+            self.tags_raw = None
+            return
+        cleaned = [t.strip() for t in value if t.strip()]
+        self.tags_raw = json.dumps(cleaned, ensure_ascii=False) if cleaned else None
+
     def __init__(self, *args, **kwargs):
         # Soporte de argumentos con nombres en español para retrocompatibilidad
         if "fecha" in kwargs and "date" not in kwargs:
@@ -96,7 +124,10 @@ class Transaction(Base):
             kwargs["description"] = kwargs.pop("concepto")
         if "subcategoria_id" in kwargs and "subcategory_id" not in kwargs:
             kwargs["subcategory_id"] = kwargs.pop("subcategoria_id")
+        initial_tags = kwargs.pop("tags", None)
         super().__init__(*args, **kwargs)
+        if initial_tags is not None:
+            self.tags = initial_tags
 
 
     @hybrid_property

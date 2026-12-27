@@ -76,6 +76,7 @@ def _to_historical_transaction_item(tx: Transaction) -> MobileHistoricalTransact
         reimburses_mobile_event_id=getattr(tx, "reimburses_mobile_event_id", None),
         reimbursed_amount=reimb_amt,
         net_amount=net_amt,
+        tags=list(getattr(tx, "tags", None) or []),
     )
 
 
@@ -393,6 +394,8 @@ def search_transactions(
         return MobileSearchResponse(query="", total_found=0, items=[])
 
     search_filter = f"%{clean_q}%"
+    tag_token = clean_q.lower().lstrip("#").strip()
+    tag_filter = f"%#{tag_token}%" if tag_token else search_filter
     results = (
         db.query(Transaction)
         .options(
@@ -404,6 +407,8 @@ def search_transactions(
         .filter(
             (Transaction.description.ilike(search_filter))
             | (Subcategory.name.ilike(search_filter))
+            | (Transaction.tags_raw.ilike(search_filter))
+            | (Transaction.tags_raw.ilike(tag_filter))
         )
         .order_by(Transaction.date.desc(), Transaction.id.desc())
         .limit(max(1, min(limit, 200)))

@@ -33,6 +33,7 @@ class MobileCatalogResponse(BaseModel):
     last_updated_utc: str
     personal_subcategories: List[MobileCatalogSubcategory]
     frequent_concepts: List[str] = Field(default_factory=list)
+    frequent_tags: List[str] = Field(default_factory=list)
     cycle_start_day: int = 1
     cycle_rules: List[MobileCycleRuleItem] = Field(default_factory=list)
 
@@ -53,10 +54,27 @@ class MobileTransactionPayload(BaseModel):
     is_reimbursable: bool = Field(False, description="Whether the expense expects partial or full reimbursement")
     reimburses_transaction_id: Optional[int] = Field(None, description="Original expense SQLite ID being reimbursed")
     reimburses_mobile_event_id: Optional[str] = Field(None, description="Original expense mobile event_id being reimbursed")
+    tags: List[str] = Field(default_factory=list, description="Optional normalized #hashtags")
+
+
+class MobileTransactionUpdatePayload(BaseModel):
+    """Payload to update an existing synced transaction from the mobile client (Spec 021)."""
+    date: Optional[datetime.date] = None
+    amount: Optional[float] = Field(default=None, gt=0)
+    description: Optional[str] = None
+    subcategory_id: Optional[int] = None
+    subcategory_name: Optional[str] = None
+    type: Optional[str] = None
+    is_reimbursable: Optional[bool] = None
+    tags: Optional[List[str]] = None
+    receipt_base64: Optional[str] = None
+    remove_receipt: bool = False
 
     @field_validator("description")
     @classmethod
-    def validate_non_empty_description(cls, v: str) -> str:
+    def validate_non_empty_description(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
         stripped = v.strip()
         if not stripped:
             raise ValueError("La descripción o concepto no puede estar vacía.")
@@ -166,6 +184,7 @@ class MobileHistoricalTransactionItem(BaseModel):
     reimburses_mobile_event_id: Optional[str] = None
     reimbursed_amount: float = 0.0
     net_amount: Optional[float] = None
+    tags: List[str] = Field(default_factory=list)
 
 
 class MobileMonthlySummaryResponse(BaseModel):
