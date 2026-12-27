@@ -30,7 +30,7 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 
 ### Companion Móvil (`src/mobile/`)
 - **Stack unificado**: React 19 + TypeScript + Tailwind CSS v3.4 + Vite 6 (`src/mobile/vite.config.ts`).
-- **Versión vigente**: **`1.7.0`** (`code: 18`) con Service Worker **`sw.js` `v22`** (sufijo de hash inyectado automáticamente por Vite al compilar), modo privacidad `👁️` (`gestor_mobile_privacy_mode`), calculadora integrada (`calculator.ts`, sin `eval`) y reembolsos Bizum online/offline.
+- **Versión vigente**: **`1.8.0`** (`code: 19`) con Service Worker **`sw.js` `v23`** (sufijo de hash inyectado automáticamente por Vite al compilar), modo privacidad `👁️` (`gestor_mobile_privacy_mode`), calculadora integrada (`calculator.ts`, sin `eval`), reembolsos Bizum, edición offline (`gestor_mobile_pending_edits`), historial unificado con *swipe* (`✏️ / ⚡ Atajo / 🗑️`) y etiquetas `#hashtags`.
 - **Empaquetado dual**:
   - **PWA**: `npm run build:pwa` genera `src/mobile/dist/`, servido por FastAPI en `/mobile/` (sin edición manual de un `index.html` monolítico).
   - **APK Android**: Capacitor 7 (`npm run build` → `src/mobile/dist-apk/`), compilada en CI con `.github/workflows/build-mobile-apk.yml`.
@@ -80,6 +80,7 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 ### SSOT Contable y Reglas de Negocio
 - **Objetivos 50/30/20**: calculados únicamente en backend vía `calculate_503020_targets(real_income)` sobre ingreso neto real; prohibido duplicar cálculos en Streamlit.
 - **Reembolsos Vinculados / Bizums (`reimbursement_service.py`)**: toda transacción con `reimburses_transaction_id` (o `reimburses_mobile_event_id`) se excluye de `Ingresos Netos` y descuenta directamente sobre el gasto original `E` en el ciclo de `E` (`net_amount = max(0, amount - reimbursed_amount)`), exigiendo `E.is_reimbursable == True` (alternable vía `PATCH .../reimbursable` en PC y Móvil) y bloqueando con `HTTP 400` excesos, objetivos no gasto/no compartidos, borrados de `E` con reembolsos activos o impactos negativos en huchas.
+- **Edición Transaccional (`PUT`) y Etiquetas `#hashtags` (`personal_repo.py`, `transaction_service.py`)**: `update_transaction()` aplica las mismas guardias `HTTP 400` (bloquea filas con `applied_strategy_id` o `joint_contribution_uuid`, integridad bidireccional con Bizums, `validate_no_negative_fund_impact` diferencial y sync diferencial de `EmergencyFund`); `normalize_tags()` y `extract_hashtags_from_description()` normalizan etiquetas (`#minúsculas`, máx. 8 por apunte / 32 chars) y limpian el concepto. Los Atajos Rápidos 1-Tap no copian `#hashtags` para evitar contaminación recurrente.
 - **Huchas de Deseos y Pautas**:
   - `is_wants_reserve_subcategory()` (incluye `"Hucha de Ocio"` de fábrica) valida con `HTTP 400` que el 20 % de Deseos en `80/20` y `Bonus 80/20` vaya solo a huchas/provisiones.
   - `MONTH_END_SWEEP` es entidad independiente con reversión y restauración automática de colchón (`restore_sweep_cushion_if_needed`).
@@ -140,15 +141,14 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 | **018** | Estado Fondos / Huchas y Ciclo `BASE` | Completada | Fusionada en `develop` (`aa1d4c1`) y rama `feat/spec-018-estado-fondos-huchas` eliminada. |
 | **019** | Ciclo Financiero Configurable (Nómina) | Completada | Fusionada en `develop` y rama efímera eliminada; QA aislado 100 % PASS (`51.156` días, 61/61 pytest, `/browser` PC + Móvil `v1.6.0` / `sw.js` `v20`). |
 | **020** | Paquete A1: Privacidad, Calc. y Reembolsos | Completada | Fusionada en `develop` y rama efímera eliminada (Privacidad `👁️`, calculadora teclado, reembolsos Bizum netos con bloqueo `HTTP 400`, toggle `🤝` en PC/Móvil y purga caché `v1.7.0` / `sw.js` `v22`). |
-| **021** | Paquete A2: Edición, Historial y `#hashtags` | En desarrollo | Rama `feat/spec-021-edicion-historial-etiquetas` creada desde `develop`; spec y plan (3 fases) redactados, pendiente de validación antes de Fase 1. |
+| **021** | Paquete A2: Edición, Historial y `#hashtags` | Completada | Fusionada en `develop` y rama efímera eliminada (`PUT` con guardias SSOT, popover `✏️` alineado y filtro `#tag` en PC, `Historial` unificado agrupado con *swipe* `✏️/⚡/🗑️`, cola offline `PENDING_EDITS` y resumen de evento `#` en `v1.8.0` / `sw.js` `v23`). |
 
 ---
 
 ## 5. Foco Actual y Próximos Pasos Activos
 
-1. **Spec 021 activa (`feat/spec-021-edicion-historial-etiquetas`)**: implementar Fases 1–3 del Paquete A2 (Edición `PUT` con guardias SSOT, `Historial` unificado agrupado con *swipe* + `⚡ Atajo 1-Tap` y etiquetas `#hashtags` con resumen de evento en `v1.8.0`).
-2. **Resto de paquetes de Prioridad Alta ([BACKLOG.md](BACKLOG.md))**: Paquete A3 (Barrido móvil), Paquete A4 (Hogar en móvil) y Paquete A5 (App autónoma simple sin IA).
-3. **Mantenimiento**: consolidar `develop` → `main` tras validación real en uso diario de la Spec 020 (`v1.7.0`).
+1. **Siguiente paquete de Prioridad Alta ([BACKLOG.md](BACKLOG.md))**: Paquete A3 (**Barrido y Pautas Deterministas desde el Móvil**), seguido de Paquete A4 (Economía del Hogar y Huchas Conjuntas en Móvil) y Paquete A5 (App Autónoma Simple sin IA).
+2. **Mantenimiento**: consolidar `develop` → `main` tras validación real en uso diario de las Specs 020–021 (`v1.8.0`).
 
 ---
 
