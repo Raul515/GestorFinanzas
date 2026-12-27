@@ -147,7 +147,7 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 
 ## 5. Foco Actual y Próximos Pasos Activos
 
-1. **Siguiente paquete de Prioridad Alta ([BACKLOG.md](BACKLOG.md))**: Paquete A3 (**Barrido y Pautas Deterministas desde el Móvil**), seguido de Paquete A4 (Economía del Hogar y Huchas Conjuntas en Móvil) y Paquete A5 (App Autónoma Simple sin IA).
+1. **Siguiente paquete de Prioridad Alta ([BACKLOG.md](BACKLOG.md))**: Paquete A3 (**Vista Detalle de Huchas Móvil: `+ Aportar` / `Retirar` / `Meta`, Evolución SVG y Desglose**), seguido de Paquete A4 (Barrido y Pautas desde el Móvil), Paquete A5 (Economía del Hogar y Huchas Conjuntas en Móvil) y Paquete A6 (App Autónoma Simple sin IA).
 2. **Mantenimiento**: consolidar `develop` → `main` tras validación real en uso diario de las Specs 020–021 (`v1.8.0`).
 
 ---

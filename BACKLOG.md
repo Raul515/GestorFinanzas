@@ -14,22 +14,28 @@ Orden sugerido de ejecución agrupando ítems de la **misma prioridad** y domini
 | :--- | :--- | :--- | :--- |
 | **A1 — Privacidad, Calculadora y Reembolsos Netos** | ✅ Completado | *Spec 020* | Implementado en Spec 020 (`v1.7.0`): modo privacidad `👁️`, calculadora integrada (`+, -, ÷, ÷2, =`) y compensación neta de reembolsos Bizum en PC y Móvil. |
 | **A2 — Edición Completa, Historial Agrupado y Etiquetas** | ✅ Completado | *Spec 021* | Implementado en Spec 021 (`v1.8.0`): edición `PUT` con guardias SSOT y cola offline, `Historial` unificado agrupado con *swipe* (`✏️ / ⚡ Atajo / 🗑️`) y etiquetas `#hashtags` con resumen neto de evento. |
-| **A3 — Barrido y Pautas Deterministas desde el Móvil** | 🔴 Alta | `#1` | Permite revisar pautas recomendadas y ejecutar/deshacer el barrido de cierre de ciclo (`<= 5 días` antes de la nómina) en `Mi Mes` sin encender el PC. |
-| **A4 — Economía del Hogar y Huchas Conjuntas en Móvil** | 🔴 Alta | `#2` | Switch `[👤 Personal \| 👥 Hogar]` con pagador, tarjeta de liquidación (*quién debe a quién*) y gestión de Huchas Compartidas (`Spec 010 + Spec 016`). |
-| **A5 — App Móvil Autónoma Simple (Sin IA)** | 🔴 Alta | `#3` | Persistencia local completa en dispositivo para operar presupuesto, huchas y 50/30/20 sin depender del PC/Docker (excluyendo módulos de análisis e IA). |
-| **M1 — Pulido UX Móvil y Comparativa 6 Ciclos** | 🟡 Media | `#4`, `#5`, `#9` | Botón `+ Aportar` y micro-celebración en `Huchas`, *Pull-to-Refresh* / *Skeletons* / conmutador de calendario y barras apiladas de últimos 6 ciclos. |
+| **A3 — Vista Detalle de Huchas Móvil (`+ Aportar`, Evolución y Desglose)** | 🔴 Alta | `#1` | Al pulsar cualquier hucha abre vista multi-pantalla estilo Donut (`Acciones: + Aportar / Retirar / Traspasar / Meta` ↔ `Evolución SVG con línea de meta` ↔ `Desglose y movimientos de esa hucha`) + micro-celebración al `100 %`. |
+| **A4 — Barrido y Pautas Deterministas desde el Móvil** | 🔴 Alta | `#2` | Permite revisar pautas recomendadas y ejecutar/deshacer el barrido de cierre de ciclo (`<= 5 días` antes de la nómina) en `Mi Mes` sin encender el PC. |
+| **A5 — Economía del Hogar y Huchas Conjuntas en Móvil** | 🔴 Alta | `#3` | Switch `[👤 Personal \| 👥 Hogar]` con pagador, tarjeta de liquidación (*quién debe a quién*) y gestión de Huchas Compartidas (`Spec 010 + Spec 016`). |
+| **A6 — App Móvil Autónoma Simple (Sin IA)** | 🔴 Alta | `#4` | Persistencia local completa en dispositivo para operar presupuesto, huchas y 50/30/20 sin depender del PC/Docker (excluyendo módulos de análisis e IA). |
+| **M1 — Pulido UX Móvil y Comparativa 6 Ciclos** | 🟡 Media | `#5`, `#9` | *Pull-to-Refresh* / *Skeletons* / conmutador de calendario y barras apiladas de últimos 6 ciclos con resumen de cierre. |
 | **M2 — IA en Streaming, Newsletters y Rendimiento PC** | 🟡 Media | `#6`, `#7`, `#8` | Streaming SSE en Copiloto/Comité, conector MCP Gmail (`gmail.readonly`), paginación en buscador conjunto y downsampling en Altair. |
 
 ---
 
 ## Prioridad Alta
 
-1. **Pautas Deterministas y Barrido de Cierre de Ciclo desde el Móvil (`Spec 008 + Spec 019`)** *(Backend + Móvil)*:
+1. **Vista de Detalle de Huchas Móvil (Acciones `+ Aportar` / `Retirar` / `Meta`, Gráfico de Evolución y Desglose + Micro-Celebración)** *(Frontend/UX + Backend ligero — Siguiente en orden)*:
+   - **Tarjetas principales limpias**: al tocar cualquier fondo/hucha en `PersonalFundsView.tsx`, abre una vista de detalle multi-pantalla con *swipe* coherente con la vista de detalle del Donut en `Mi Mes` (sin calendario):
+     1. **Acciones** *(en el lugar del calendario)*: operar directamente sobre esa hucha con **`+ Aportar`** (crea la transacción de aportación sin volver a `Captura`), **`💸 Retirar`**, **`🔄 Traspasar`** y **`🎯 Meta`** (con micro-celebración visual al alcanzar el `100 %` de la meta).
+     2. **Evolución**: gráfico lineal interactivo SVG con la progresión temporal del saldo acumulado de la hucha (y línea horizontal punteada marcando la meta configurada si existe).
+     3. **Desglose**: composición transparente del saldo (`Presupuestado + Aportaciones + Ajustes + Traspasos In - Retiradas - Traspasos Out`), métricas clave (ritmo mensual medio, meses estimados hasta la meta) e historial filtrado exclusivo de esa hucha.
+2. **Pautas Deterministas y Barrido de Cierre de Ciclo desde el Móvil (`Spec 008 + Spec 019`)** *(Backend + Móvil)*:
    - Durante la ventana de cierre del ciclo financiero (`<= 5 días` antes de la nómina), mostrar en `Mi Mes` la tarjeta de **Pauta / Barrido recomendado** y permitir ejecutar o deshacer el barrido del remanente `Sin Asignar` hacia tus huchas directamente desde el móvil usando el motor SSOT backend.
-2. **Huchas Conjuntas y Gastos del Hogar en Móvil (`Spec 010 + Spec 016`)** *(Backend + Móvil)*:
+3. **Huchas Conjuntas y Gastos del Hogar en Móvil (`Spec 010 + Spec 016`)** *(Backend + Móvil)*:
    - Selector táctil `[👤 Personal | 👥 Hogar]` en captura rápida móvil con elección de pagador (`[Pagué Yo]` / `[Pagó Mi Pareja]` / `[Cuenta Común]`), imputando a `joint_transactions` y mostrando liquidación (*quién debe a quién*).
    - Visualización de saldo y meta de las huchas de amortización compartidas (`JointSinkingFund`) con aportaciones o traspasos rápidos desde el móvil.
-3. **App Móvil Autónoma / Independiente del PC (Versión Simple sin Módulos de IA)** *(Arquitectura Móvil)*:
+4. **App Móvil Autónoma / Independiente del PC (Versión Simple sin Módulos de IA)** *(Arquitectura Móvil)*:
    - Persistencia local completa en el dispositivo (SQLite embebido en Capacitor o IndexedDB estructurado) para operar catálogo, presupuestos, histórico completo, Fondo de Emergencia, huchas y cálculo 50/30/20 de forma 100 % autónoma sin tener el PC/Docker encendido.
    - **Alcance simplificado**: enfocada únicamente en gestión financiera diaria y huchas, **sin** incluir los módulos de análisis de inversión ni IA (Radar Macro, Screener, Deep Dive, Copiloto ni Comité LangGraph). Copias/exportación directa y sincronización opcional con PC cuando esté disponible.
 
@@ -37,8 +43,6 @@ Orden sugerido de ejecución agrupando ítems de la **misma prioridad** y domini
 
 ## Prioridad Media
 
-4. **Botón Directo `+ Aportar` y Micro-Celebración de Metas en `Huchas` Móvil** *(Frontend/UX)*:
-   - Acción directa `+ Aportar` en cada tarjeta de `PersonalFundsView.tsx` (generando el apunte de aportación sin tener que volver a `Captura`) y detalle visual celebratorio al alcanzar el `100 %` de una meta.
 5. **Pulido Nativo de Interacción Móvil (*Pull-to-Refresh*, *Skeleton Loaders* y Conmutador de Calendario)** *(Frontend/UX)*:
    - Deslizar hacia abajo para recargar en `Mi Mes` y `Huchas`, esqueletos de carga suaves al cambiar de ciclo y opción en ajustes móviles para alternar en el Calendario Global entre puntos por bloque y puntos simples (`🔴 Gasto` / `🟢 Ingreso`).
 6. **Streaming de Respuestas de IA (`SSE` + `st.write_stream`) y Acceso Compacto al Copiloto en Móvil** *(Backend + PC/Móvil)*:
