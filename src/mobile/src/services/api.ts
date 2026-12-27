@@ -394,7 +394,15 @@ export const fetchLatestVersion = async (): Promise<MobileVersionInfo | null> =>
 
 export const getApkDownloadUrl = (): string => `${getBaseApiUrl()}/api/mobile/download-apk`;
 
-export const deleteMobileTransaction = async (idOrEventId: string | number): Promise<boolean> => {
+export interface DeleteMobileTransactionResult {
+  ok: boolean;
+  blocked?: boolean;
+  errorMessage?: string;
+}
+
+export const deleteMobileTransactionDetailed = async (
+  idOrEventId: string | number
+): Promise<DeleteMobileTransactionResult> => {
   try {
     const res = await fetchWithTimeout(
       `${getBaseApiUrl()}/api/mobile/transactions/${encodeURIComponent(String(idOrEventId))}`,
@@ -404,10 +412,60 @@ export const deleteMobileTransaction = async (idOrEventId: string | number): Pro
       },
       6000
     );
-    return res.ok || res.status === 404;
+    if (res.ok || res.status === 404) {
+      return { ok: true };
+    }
+    if (res.status === 400 || res.status === 409) {
+      const data = await res.json().catch(() => ({}));
+      return {
+        ok: false,
+        blocked: true,
+        errorMessage: data.detail || "No se puede eliminar este movimiento por una restricción contable.",
+      };
+    }
+    return { ok: false, blocked: false };
   } catch (err) {
-    console.warn("Error de red en deleteMobileTransaction:", err);
-    return false;
+    console.warn("Error de red en deleteMobileTransactionDetailed:", err);
+    return { ok: false, blocked: false };
+  }
+};
+
+export const deleteMobileTransaction = async (idOrEventId: string | number): Promise<boolean> => {
+  const res = await deleteMobileTransactionDetailed(idOrEventId);
+  return res.ok;
+};
+
+export const updateMobileTransactionReimbursable = async (
+  idOrEventId: string | number,
+  isReimbursable: boolean
+): Promise<{ ok: boolean; item?: HistoricalTransactionItem; errorMessage?: string }> => {
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/transactions/${encodeURIComponent(String(idOrEventId))}/reimbursable`,
+      {
+        method: "PATCH",
+        headers: {
+          ...getCommonHeaders(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ is_reimbursable: Boolean(isReimbursable) }),
+      },
+      6000
+    );
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      return { ok: true, item: data as HistoricalTransactionItem };
+    }
+    return {
+      ok: false,
+      errorMessage: data.detail || "No se pudo actualizar el estado compartido del gasto.",
+    };
+  } catch (err) {
+    console.warn("Error de red en updateMobileTransactionReimbursable:", err);
+    return {
+      ok: false,
+      errorMessage: "Sin conexión con el servidor para actualizar este movimiento sincronizado.",
+    };
   }
 };
 

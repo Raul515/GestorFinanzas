@@ -9,14 +9,14 @@ const DEFAULT_ASSETS = [
   "/mobile/icon-192.svg",
   "/mobile/icon-512.svg"
 ];
-const CACHE_NAME = "gestor-finanzas-mobile-v1.7.0-8b036c3270";
+const CACHE_NAME = "gestor-finanzas-mobile-v1.7.0-9605000c0f";
 const ASSETS_TO_CACHE = [
   "/mobile/",
-  "/mobile/assets/index-Cn5h6Tyx.js",
-  "/mobile/assets/index-DER1PaXN.css",
-  "/mobile/assets/web-CpZuNU8q.js",
-  "/mobile/assets/web-DSs4nIRd.js",
-  "/mobile/assets/web-IJ7_eBTn.js",
+  "/mobile/assets/index-CnqRiSAj.js",
+  "/mobile/assets/index-DrH7LeSN.css",
+  "/mobile/assets/web-CmW4oM_S.js",
+  "/mobile/assets/web-DFDixLlZ.js",
+  "/mobile/assets/web-QmTHO3fr.js",
   "/mobile/icon-192.png",
   "/mobile/icon-192.svg",
   "/mobile/icon-512.png",

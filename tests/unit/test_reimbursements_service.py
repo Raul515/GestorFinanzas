@@ -160,6 +160,16 @@ def test_reimbursement_validations_reject_excess_and_invalid_targets(db_session,
             subcategory_id=seed_data["sub_ocio_id"],
             amount=50.0,
             description="Regalo conjunto",
+            is_reimbursable=True,
+        )
+    )
+    non_shared_tx = repo.create_transaction(
+        TransactionCreate(
+            date=datetime.date(2026, 12, 5),
+            subcategory_id=seed_data["sub_ocio_id"],
+            amount=25.0,
+            description="Café individual",
+            is_reimbursable=False,
         )
     )
 
@@ -174,6 +184,25 @@ def test_reimbursement_validations_reject_excess_and_invalid_targets(db_session,
                 reimburses_transaction_id=income_tx.id,
             )
         )
+
+    # 1b. Prohibido vincular a un gasto NO marcado como 🤝 Compartido (Fase 4)
+    with pytest.raises(ValueError, match="compartido"):
+        repo.create_transaction(
+            TransactionCreate(
+                date=datetime.date(2026, 12, 6),
+                subcategory_id=seed_data["sub_salario_id"],
+                amount=10.0,
+                description="Bizum sobre gasto no compartido",
+                reimburses_transaction_id=non_shared_tx.id,
+            )
+        )
+
+    # Toggle retroactivo a compartido habilita la vinculación
+    toggled = repo.set_transaction_reimbursable(non_shared_tx.id, True)
+    assert toggled is not None and toggled.is_reimbursable is True
+    # Y se puede volver a desmarcar mientras no tenga reembolsos
+    toggled_off = repo.set_transaction_reimbursable(non_shared_tx.id, False)
+    assert toggled_off is not None and toggled_off.is_reimbursable is False
 
     # 2. Primer reembolso válido de 30 €
     reimb_1 = repo.create_transaction(
@@ -210,6 +239,18 @@ def test_reimbursement_validations_reject_excess_and_invalid_targets(db_session,
             )
         )
 
+    # 5. Prohibido desmarcar como compartido si ya tiene reembolsos vinculados
+    with pytest.raises(ValueError, match="reembolsos vinculados"):
+        repo.set_transaction_reimbursable(expense_tx.id, False)
+
+    # 6. Prohibido borrar el gasto original mientras tenga reembolsos vinculados (Opción A)
+    with pytest.raises(ValueError, match="Elimina primero los reembolsos asociados"):
+        repo.delete_transaction(expense_tx.id)
+
+    # Borrando primero el reembolso, ya sí se puede eliminar el gasto original
+    assert repo.delete_transaction(reimb_1.id) is True
+    assert repo.delete_transaction(expense_tx.id) is True
+
 
 def test_reimbursement_personal_fund_negative_guard_and_emergency_fund_sync(db_session, seed_data):
     """Protege huchas personales contra saldos negativos y mantiene sincronizado EmergencyFund al crear y borrar."""
@@ -222,6 +263,7 @@ def test_reimbursement_personal_fund_negative_guard_and_emergency_fund_sync(db_s
             subcategory_id=seed_data["sub_hucha_ocio_id"],
             amount=100.0,
             description="Aportación hucha viaje",
+            is_reimbursable=True,
         )
     )
     withdraw_from_fund(
@@ -275,6 +317,7 @@ def test_reimbursement_personal_fund_negative_guard_and_emergency_fund_sync(db_s
             subcategory_id=seed_data["sub_emergencia_id"],
             amount=100.0,
             description="Dotación EF",
+            is_reimbursable=True,
         )
     )
     assert db_session.query(EmergencyFund).first().current_balance == 100.0
@@ -290,12 +333,16 @@ def test_reimbursement_personal_fund_negative_guard_and_emergency_fund_sync(db_s
     )
     assert db_session.query(EmergencyFund).first().current_balance == 60.0
 
-    # Borrar el gasto original (cuyo impacto neto es 60 €) deja EF en 0 € y desvincula el reembolso
+    # Bloqueo estricto al intentar borrar ef_tx mientras tiene ef_reimb vinculado
+    with pytest.raises(ValueError, match="Elimina primero los reembolsos asociados"):
+        repo.delete_transaction(ef_tx.id)
+    assert db_session.query(EmergencyFund).first().current_balance == 60.0
+
+    # Borrar primero el reembolso restaura EF a 100 € y después borrar ef_tx lo deja en 0 €
+    repo.delete_transaction(ef_reimb.id)
+    assert db_session.query(EmergencyFund).first().current_balance == 100.0
     repo.delete_transaction(ef_tx.id)
     assert db_session.query(EmergencyFund).first().current_balance == 0.0
-    remaining_txs = repo.get_transactions("2026-12")
-    unlinked = next(t for t in remaining_txs if t.id == ef_reimb.id)
-    assert unlinked.reimburses_transaction_id is None
 
 
 def test_mobile_offline_batch_resolves_reimburses_mobile_event_id(db_session, seed_data, tmp_path: Path):

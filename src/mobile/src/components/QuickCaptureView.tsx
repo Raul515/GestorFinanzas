@@ -155,12 +155,13 @@ export const QuickCaptureView = ({
     const candidates: ReimbursableCandidate[] = [];
     const seenEventIds = new Set<string>();
 
-    // 1. Gastos de historyCache (ya tienen id SQLite y reimbursed_amount del servidor)
+    // 1. Gastos de historyCache marcados explícitamente como 🤝 Compartido (Spec 020 Fase 4)
     for (const h of historyCache) {
       if (
         !h.date ||
         h.date < cutoffIso ||
         h.type === "INCOME" ||
+        !h.is_reimbursable ||
         h.reimburses_transaction_id != null ||
         h.reimburses_mobile_event_id
       ) {
@@ -186,17 +187,18 @@ export const QuickCaptureView = ({
         date: h.date,
         grossAmount: gross,
         remainingAmount: remaining,
-        isReimbursable: Boolean(h.is_reimbursable),
+        isReimbursable: true,
       });
     }
 
-    // 2. Gastos locales aún no presentes en historyCache (ej. recién creados offline)
+    // 2. Gastos locales marcados como 🤝 Compartido aún no presentes en historyCache
     for (const lt of localTransactions) {
       if (
         lt.status === "SYNC_ERROR" ||
         !lt.date ||
         lt.date < cutoffIso ||
         lt.type === "INCOME" ||
+        !lt.is_reimbursable ||
         isLinkedMobileReimbursement(lt) ||
         (lt.event_id && seenEventIds.has(lt.event_id))
       ) {
@@ -216,16 +218,11 @@ export const QuickCaptureView = ({
         date: lt.date,
         grossAmount: gross,
         remainingAmount: remaining,
-        isReimbursable: Boolean(lt.is_reimbursable),
+        isReimbursable: true,
       });
     }
 
-    return candidates.sort((a, b) => {
-      if (a.isReimbursable !== b.isReimbursable) {
-        return a.isReimbursable ? -1 : 1;
-      }
-      return b.date.localeCompare(a.date);
-    });
+    return candidates.sort((a, b) => b.date.localeCompare(a.date));
   }, [localTransactions, historyCache]);
 
   const selectedReimburseTarget = useMemo(
@@ -657,6 +654,17 @@ export const QuickCaptureView = ({
                 if (target && !concept.trim()) {
                   setConcept(`Reembolso Bizum - ${target.description}`);
                 }
+                // Autoseleccionar canónicamente 'Devoluciones y Reembolsos' (Spec 020 Fase 4)
+                const incomeSubcats = subcategories.filter((s) => isIncomeSubcategory(s));
+                const canonicalReimbSub =
+                  incomeSubcats.find((s) => s.name.toLowerCase().includes("devoluciones y reembolsos")) ||
+                  incomeSubcats.find((s) => {
+                    const n = s.name.toLowerCase();
+                    return n.includes("reembolso") || n.includes("devolucion") || n.includes("devolución");
+                  });
+                if (canonicalReimbSub) {
+                  setSelectedSubcat(canonicalReimbSub);
+                }
               }
             }}
             className="w-full rounded-xl bg-[#070B12] border border-white/[0.08] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 focus:outline-none focus:border-sky-500/60"
@@ -664,8 +672,7 @@ export const QuickCaptureView = ({
             <option value="">No vincular (Ingreso ordinario)</option>
             {reimbursableCandidates.map((cand) => (
               <option key={cand.key} value={cand.key}>
-                {cand.isReimbursable ? "🤝 " : ""}
-                {cand.description} ({formatDateDisplay(cand.date)}) — Pendiente: {formatEuro(cand.remainingAmount)}
+                🤝 {cand.description} ({formatDateDisplay(cand.date)}) — Pendiente: {formatEuro(cand.remainingAmount)}
               </option>
             ))}
           </select>
@@ -730,32 +737,8 @@ export const QuickCaptureView = ({
         />
       </div>
 
-      {/* Fila integrada: Concepto, Píldora Gasto Compartido y Adjunto de Foto del Ticket (Fase 12 + Spec 020) */}
-      <div className="my-0.5 flex items-start gap-1.5">
-        <div className="flex-1 min-w-0">
-          <ConceptSuggestions
-            concept={concept}
-            onChangeConcept={(val) => setConcept(val)}
-            frequentConcepts={frequentConcepts}
-          />
-        </div>
-
-        {txType === "EXPENSE" && (
-          <button
-            type="button"
-            onClick={() => setIsReimbursable((prev) => !prev)}
-            className={`h-[34px] px-2.5 flex items-center gap-1 rounded-xl border text-[10.5px] font-bold active:scale-95 transition-all shadow-sm shrink-0 ${
-              isReimbursable
-                ? "bg-sky-500/20 border-sky-400/50 text-sky-300"
-                : "bg-[#0F172A] border-white/[0.08] text-slate-400 hover:text-slate-200"
-            }`}
-            title="Marcar gasto compartido (esperas Bizum/reembolso)"
-          >
-            <Users className="w-3.5 h-3.5" />
-            <span>Compartido</span>
-          </button>
-        )}
-
+      {/* Concepto + Píldora Gasto Compartido + Cámara (Fila 1) y Chips Frecuentes a 100 % de ancho (Fila 2) */}
+      <div className="my-0.5 w-full">
         <input
           type="file"
           accept="image/*"
@@ -764,32 +747,57 @@ export const QuickCaptureView = ({
           onChange={handlePhotoCapture}
           className="hidden"
         />
-        {!receiptBase64 ? (
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="h-[34px] w-[38px] flex items-center justify-center rounded-xl bg-[#0F172A] border border-white/[0.08] text-slate-300 hover:text-emerald-400 active:scale-95 transition-all shadow-sm shrink-0"
-            title="Adjuntar foto del ticket"
-          >
-            <Camera className="w-4 h-4 text-emerald-400" />
-          </button>
-        ) : (
-          <div className="h-[34px] flex items-center gap-1.5 px-1.5 bg-emerald-500/10 border border-emerald-500/30 rounded-xl shrink-0">
-            <img
-              src={receiptBase64}
-              alt="Ticket adjunto"
-              className="w-6 h-6 object-cover rounded-lg border border-emerald-500/40"
-            />
-            <button
-              type="button"
-              onClick={() => setReceiptBase64(null)}
-              className="p-1 rounded-full text-slate-400 hover:text-rose-400 active:bg-slate-800"
-              title="Quitar foto"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
+        <ConceptSuggestions
+          concept={concept}
+          onChangeConcept={(val) => setConcept(val)}
+          frequentConcepts={frequentConcepts}
+          rightSlot={
+            <div className="flex items-center gap-1.5 shrink-0">
+              {txType === "EXPENSE" && (
+                <button
+                  type="button"
+                  onClick={() => setIsReimbursable((prev) => !prev)}
+                  className={`h-[34px] px-2.5 flex items-center gap-1 rounded-xl border text-[10.5px] font-bold active:scale-95 transition-all shadow-sm shrink-0 ${
+                    isReimbursable
+                      ? "bg-sky-500/20 border-sky-400/50 text-sky-300"
+                      : "bg-[#0F172A] border-white/[0.08] text-slate-400 hover:text-slate-200"
+                  }`}
+                  title="Marcar gasto compartido (esperas Bizum/reembolso)"
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>Compartido</span>
+                </button>
+              )}
+
+              {!receiptBase64 ? (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="h-[34px] w-[38px] flex items-center justify-center rounded-xl bg-[#0F172A] border border-white/[0.08] text-slate-300 hover:text-emerald-400 active:scale-95 transition-all shadow-sm shrink-0"
+                  title="Adjuntar foto del ticket"
+                >
+                  <Camera className="w-4 h-4 text-emerald-400" />
+                </button>
+              ) : (
+                <div className="h-[34px] flex items-center gap-1.5 px-1.5 bg-emerald-500/10 border border-emerald-500/30 rounded-xl shrink-0">
+                  <img
+                    src={receiptBase64}
+                    alt="Ticket adjunto"
+                    className="w-6 h-6 object-cover rounded-lg border border-emerald-500/40"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setReceiptBase64(null)}
+                    className="p-1 rounded-full text-slate-400 hover:text-rose-400 active:bg-slate-800"
+                    title="Quitar foto"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+          }
+        />
       </div>
 
       {/* Teclado Numérico Ergonómico con Calculadora Integrada */}

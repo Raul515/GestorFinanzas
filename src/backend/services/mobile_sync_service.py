@@ -179,6 +179,21 @@ class MobileSyncService:
             delete_receipt_cb=self.delete_receipt_file,
         )
 
+    def set_mobile_transaction_reimbursable(
+        self,
+        db: Session,
+        identifier: str,
+        is_reimbursable: bool,
+    ) -> Optional[MobileHistoricalTransactionItem]:
+        updated = ingestion_service.set_mobile_transaction_reimbursable(
+            db=db,
+            identifier=identifier,
+            is_reimbursable=is_reimbursable,
+        )
+        if not updated:
+            return None
+        return summary_service._to_historical_transaction_item(updated)
+
     def search_transactions(
         self, db: Session, query_text: str, limit: int = 50
     ) -> MobileSearchResponse:

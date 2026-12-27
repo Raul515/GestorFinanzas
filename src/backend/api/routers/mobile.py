@@ -37,6 +37,7 @@ from backend.domain.schemas.personal_funds import (
     PersonalFundsOverviewResponse,
     PersonalFundSummaryItem,
 )
+from backend.domain.schemas.transactions import TransactionReimbursableUpdate
 from backend.services.mobile_sync_service import MobileSyncService
 
 logger = logging.getLogger(__name__)
@@ -86,6 +87,27 @@ def sync_transactions(
         return service.process_mobile_sync(db, request)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.patch("/transactions/{identifier}/reimbursable", response_model=MobileHistoricalTransactionItem)
+def update_mobile_transaction_reimbursable(
+    identifier: str,
+    payload: TransactionReimbursableUpdate,
+    db: Session = Depends(get_db),
+    service: MobileSyncService = Depends(get_sync_service),
+    _auth: str = Depends(verify_mobile_token),
+) -> MobileHistoricalTransactionItem:
+    """Marca o desmarca una transacción de gasto existente como compartida (🤝 Compartido) desde el móvil."""
+    try:
+        updated = service.set_mobile_transaction_reimbursable(db, identifier, payload.is_reimbursable)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not updated:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No se encontró la transacción con identificador '{identifier}'.",
+        )
+    return updated
 
 
 @router.delete("/transactions/{identifier}", response_model=Dict[str, Any])

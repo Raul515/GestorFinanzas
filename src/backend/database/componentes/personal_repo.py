@@ -333,26 +333,25 @@ class PersonalFinanceMixin:
                 logger.info("Reembolso vinculado con ID %s eliminado exitosamente", transaction_id)
                 return True, context
 
-            # Caso B: Transacción ordinaria o gasto original con posibles reembolsos asociados
+            # Caso B: Transacción ordinaria o gasto original — bloqueo estricto si tiene reembolsos vinculados (Spec 020 Fase 4)
+            linked_reimbs = (
+                self.db.query(trans_model.Transaction)
+                .filter(trans_model.Transaction.reimburses_transaction_id == db_item.id)
+                .all()
+            )
+            if linked_reimbs:
+                reimb_sum = round(sum(float(r.amount or 0.0) for r in linked_reimbs), 2)
+                raise ValueError(
+                    f"No se puede eliminar este gasto porque tiene {len(linked_reimbs)} reembolso(s) "
+                    f"vinculado(s) ({reimb_sum:,.2f} €). Elimina primero los reembolsos asociados para "
+                    "no distorsionar tus Ingresos Netos."
+                )
+
             net_impact = round(float(db_item.net_amount), 2)
             if net_impact > 0.0:
                 validate_no_negative_fund_impact(
                     self.db, {db_item.subcategory_id: -net_impact}
                 )
-
-            # Desvincular reembolsos hijos de forma segura (ON DELETE SET NULL explícito)
-            unlinked_count = (
-                self.db.query(trans_model.Transaction)
-                .filter(trans_model.Transaction.reimburses_transaction_id == db_item.id)
-                .update(
-                    {
-                        trans_model.Transaction.reimburses_transaction_id: None,
-                        trans_model.Transaction.reimburses_mobile_event_id: None,
-                    },
-                    synchronize_session="fetch",
-                )
-            )
-            context["unlinked_reimbursements_count"] = (unlinked_count or 0)
 
             subcat = (
                 self.db.query(cat_model.Subcategory)
@@ -375,6 +374,43 @@ class PersonalFinanceMixin:
             self.db.rollback()
             logger.error("Error al eliminar la transacción con ID %s: %s", transaction_id, exc)
             raise
+
+    def set_transaction_reimbursable(
+        self,
+        transaction_id: int,
+        is_reimbursable: bool,
+    ) -> Optional[trans_model.Transaction]:
+        """Marca o desmarca una transacción de gasto existente como compartida (🤝 Compartido)."""
+        db_item = (
+            self.db.query(trans_model.Transaction)
+            .options(selectinload(trans_model.Transaction.reimbursements))
+            .filter(trans_model.Transaction.id == transaction_id)
+            .first()
+        )
+        if not db_item:
+            return None
+
+        if db_item.reimburses_transaction_id is not None or db_item.reimburses_mobile_event_id:
+            raise ValueError("No se puede marcar un reembolso vinculado como gasto compartido.")
+
+        subcat = (
+            self.db.query(cat_model.Subcategory)
+            .filter(cat_model.Subcategory.id == db_item.subcategory_id)
+            .first()
+        )
+        if subcat and is_income_category(subcat.category):
+            raise ValueError("Solo los gastos pueden marcarse como compartidos.")
+
+        if not is_reimbursable and db_item.reimbursed_amount > 0.0:
+            raise ValueError(
+                "No puedes desmarcar este gasto como compartido porque ya tiene reembolsos vinculados. "
+                "Elimina primero los reembolsos asociados."
+            )
+
+        db_item.is_reimbursable = is_reimbursable
+        self.db.commit()
+        self.db.refresh(db_item)
+        return db_item
 
     def delete_transaction(self, transaction_id: int) -> bool:
         """Elimina físicamente una transacción contable por su identificador."""

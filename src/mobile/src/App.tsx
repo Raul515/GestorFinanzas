@@ -53,9 +53,11 @@ import {
 } from "./services/storage";
 import {
   computeOfflineMonthlySummary,
+  isLinkedMobileReimbursement,
   overlayPendingTransactionsOnSummary,
   projectOfflinePersonalFundsOverview,
 } from "./services/offlineEngine";
+import { classifyBudgetBlock } from "./utils/categories";
 import { getCurrentFinancialMonthString } from "./utils/financialCycle";
 import {
   getBaseApiUrl,
@@ -65,7 +67,8 @@ import {
   createSubcategoryOnTheFly,
   fetchLatestVersion,
   getApkDownloadUrl,
-  deleteMobileTransaction,
+  deleteMobileTransactionDetailed,
+  updateMobileTransactionReimbursable,
   fetchMonthlySummary,
   searchMobileTransactions,
   fetchHistoryCache,
@@ -200,21 +203,35 @@ function AppContent() {
         saveStoredHistoryCache(remoteHistory);
 
         // Reconciliación bidireccional: purgar transacciones SYNCED eliminadas desde PC/Streamlit
-        const serverEventIds = new Set(
-          remoteHistory.map((t) => t.mobile_event_id).filter(Boolean) as string[]
-        );
+        // y sincronizar el estado compartido (is_reimbursable) actualizado desde PC
+        const serverByEventId = new Map<string, HistoricalTransactionItem>();
+        remoteHistory.forEach((t) => {
+          if (t.mobile_event_id) serverByEventId.set(t.mobile_event_id, t);
+        });
         const serverDates = remoteHistory.map((t) => t.date).filter(Boolean).sort();
         const minServerDate = serverDates.length > 0 ? serverDates[0] : null;
 
         setTransactions((prev) => {
-          const reconciled = prev.filter((t) => {
-            if (t.status !== "SYNCED") return true;
-            if (minServerDate && t.date >= minServerDate) {
-              return serverEventIds.has(t.event_id);
+          let changed = false;
+          const reconciled: MobileTransaction[] = [];
+          for (const t of prev) {
+            if (t.status !== "SYNCED") {
+              reconciled.push(t);
+              continue;
             }
-            return true;
-          });
-          if (reconciled.length !== prev.length) {
+            if (minServerDate && t.date >= minServerDate && !serverByEventId.has(t.event_id)) {
+              changed = true;
+              continue;
+            }
+            const srv = serverByEventId.get(t.event_id);
+            if (srv && Boolean(t.is_reimbursable) !== Boolean(srv.is_reimbursable)) {
+              changed = true;
+              reconciled.push({ ...t, is_reimbursable: Boolean(srv.is_reimbursable) });
+            } else {
+              reconciled.push(t);
+            }
+          }
+          if (changed) {
             saveStoredTransactions(reconciled);
             return reconciled;
           }
@@ -293,8 +310,8 @@ function AppContent() {
       if (pendingDeletes.length > 0) {
         for (const delId of pendingDeletes) {
           try {
-            const ok = await deleteMobileTransaction(delId);
-            if (ok) {
+            const delRes = await deleteMobileTransactionDetailed(delId);
+            if (delRes.ok || delRes.blocked) {
               removePendingDelete(delId);
             }
           } catch {
@@ -467,59 +484,277 @@ function AppContent() {
     }
   };
 
+  const purgeTransactionFromLocalCaches = useCallback(
+    (deletedTx: MobileTransaction) => {
+      const targetEvt = deletedTx.event_id;
+      const isDeletedReimb = isLinkedMobileReimbursement(deletedTx);
+      const deletedAmt = Math.round((Number(deletedTx.amount) || 0) * 100) / 100;
+
+      // 1. Purgar de historyCache (usado por Buscar y Selector de Reembolsos)
+      setHistoryCache((prev) => {
+        let changed = false;
+        const next: HistoricalTransactionItem[] = [];
+        for (const item of prev) {
+          if (item.mobile_event_id && item.mobile_event_id === targetEvt) {
+            changed = true;
+            continue;
+          }
+          if (
+            isDeletedReimb &&
+            ((deletedTx.reimburses_transaction_id && item.id === deletedTx.reimburses_transaction_id) ||
+              (deletedTx.reimburses_mobile_event_id && item.mobile_event_id === deletedTx.reimburses_mobile_event_id))
+          ) {
+            const nextReimb = Math.round(Math.max(0, (Number(item.reimbursed_amount) || 0) - deletedAmt) * 100) / 100;
+            const gross = Math.round((Number(item.amount) || 0) * 100) / 100;
+            changed = true;
+            next.push({
+              ...item,
+              reimbursed_amount: nextReimb,
+              net_amount: Math.round(Math.max(0, gross - nextReimb) * 100) / 100,
+            });
+            continue;
+          }
+          next.push(item);
+        }
+        if (changed) {
+          saveStoredHistoryCache(next);
+          return next;
+        }
+        return prev;
+      });
+
+      // 2. Purgar de rawSummariesMap (usado por Calendario y Mi Mes) y recalcular totales en caché
+      setMonthlySummariesMap((prevMap) => {
+        let mapChanged = false;
+        const nextMap = { ...prevMap };
+        const subcatMap = new Map(catalog.personal_subcategories.map((s) => [s.id, s]));
+
+        Object.entries(prevMap).forEach(([mKey, summary]) => {
+          if (!summary || !Array.isArray(summary.transactions)) return;
+          const hadDeleted = summary.transactions.some((t) => t.mobile_event_id === targetEvt);
+          const hasReimbParent =
+            isDeletedReimb &&
+            summary.transactions.some(
+              (t) =>
+                (deletedTx.reimburses_transaction_id && t.id === deletedTx.reimburses_transaction_id) ||
+                (deletedTx.reimburses_mobile_event_id && t.mobile_event_id === deletedTx.reimburses_mobile_event_id)
+            );
+          if (!hadDeleted && !hasReimbParent) return;
+
+          mapChanged = true;
+          let incomeDelta = 0;
+          let spentDelta = 0;
+          let needsDelta = 0;
+          let wantsDelta = 0;
+          let savingsDelta = 0;
+          const subcatDelta: Record<number, number> = {};
+
+          const applyBlockDelta = (subId: number, delta: number) => {
+            if (!delta) return;
+            spentDelta = Math.round((spentDelta + delta) * 100) / 100;
+            const block = classifyBudgetBlock(subcatMap.get(subId));
+            if (block === "NEEDS") needsDelta = Math.round((needsDelta + delta) * 100) / 100;
+            else if (block === "SAVINGS") savingsDelta = Math.round((savingsDelta + delta) * 100) / 100;
+            else wantsDelta = Math.round((wantsDelta + delta) * 100) / 100;
+            subcatDelta[subId] = Math.round(((subcatDelta[subId] || 0) + delta) * 100) / 100;
+          };
+
+          const filteredTxs: HistoricalTransactionItem[] = [];
+          for (const item of summary.transactions) {
+            if (item.mobile_event_id === targetEvt) {
+              if (!isDeletedReimb) {
+                const effAmt =
+                  typeof item.net_amount === "number"
+                    ? item.net_amount
+                    : Math.max(0, (Number(item.amount) || 0) - (Number(item.reimbursed_amount) || 0));
+                if (item.type === "INCOME") {
+                  incomeDelta = Math.round((incomeDelta - (Number(item.amount) || 0)) * 100) / 100;
+                } else {
+                  applyBlockDelta(item.subcategory_id, -effAmt);
+                }
+              }
+              continue;
+            }
+            if (
+              isDeletedReimb &&
+              ((deletedTx.reimburses_transaction_id && item.id === deletedTx.reimburses_transaction_id) ||
+                (deletedTx.reimburses_mobile_event_id && item.mobile_event_id === deletedTx.reimburses_mobile_event_id))
+            ) {
+              const prevReimb = Number(item.reimbursed_amount) || 0;
+              const nextReimb = Math.round(Math.max(0, prevReimb - deletedAmt) * 100) / 100;
+              const restored = Math.round((prevReimb - nextReimb) * 100) / 100;
+              const gross = Math.round((Number(item.amount) || 0) * 100) / 100;
+              applyBlockDelta(item.subcategory_id, restored);
+              filteredTxs.push({
+                ...item,
+                reimbursed_amount: nextReimb,
+                net_amount: Math.round(Math.max(0, gross - nextReimb) * 100) / 100,
+              });
+              continue;
+            }
+            filteredTxs.push(item);
+          }
+
+          const nextIncome = Math.round(Math.max(0, summary.total_income + incomeDelta) * 100) / 100;
+          const nextSpent = Math.round(Math.max(0, summary.total_spent + spentDelta) * 100) / 100;
+          const nextNeedsBudget = incomeDelta !== 0 ? Math.round(nextIncome * 50) / 100 : summary.needs.budget;
+          const nextWantsBudget = incomeDelta !== 0 ? Math.round(nextIncome * 30) / 100 : summary.wants.budget;
+          const nextSavingsBudget = incomeDelta !== 0 ? Math.round(nextIncome * 20) / 100 : summary.savings.budget;
+          const nextNeedsSpent = Math.round(Math.max(0, summary.needs.spent + needsDelta) * 100) / 100;
+          const nextWantsSpent = Math.round(Math.max(0, summary.wants.spent + wantsDelta) * 100) / 100;
+          const nextSavingsSpent = Math.round(Math.max(0, summary.savings.spent + savingsDelta) * 100) / 100;
+          const calcPct = (s: number, b: number) => (b > 0 ? Math.round((s / b) * 1000) / 10 : s > 0 ? 100 : 0);
+
+          const updatedSummary = {
+            ...summary,
+            total_income: nextIncome,
+            total_spent: nextSpent,
+            remaining_budget: Math.round((nextIncome - nextSpent) * 100) / 100,
+            needs: {
+              ...summary.needs,
+              spent: nextNeedsSpent,
+              budget: nextNeedsBudget,
+              remaining: Math.round((nextNeedsBudget - nextNeedsSpent) * 100) / 100,
+              progress_percentage: calcPct(nextNeedsSpent, nextNeedsBudget),
+            },
+            wants: {
+              ...summary.wants,
+              spent: nextWantsSpent,
+              budget: nextWantsBudget,
+              remaining: Math.round((nextWantsBudget - nextWantsSpent) * 100) / 100,
+              progress_percentage: calcPct(nextWantsSpent, nextWantsBudget),
+            },
+            savings: {
+              ...summary.savings,
+              spent: nextSavingsSpent,
+              budget: nextSavingsBudget,
+              remaining: Math.round((nextSavingsBudget - nextSavingsSpent) * 100) / 100,
+              progress_percentage: calcPct(nextSavingsSpent, nextSavingsBudget),
+            },
+            subcategories: (summary.subcategories || []).map((sc) => ({
+              ...sc,
+              spent: Math.round(Math.max(0, sc.spent + (subcatDelta[sc.subcategory_id] || 0)) * 100) / 100,
+            })),
+            transactions: filteredTxs,
+          };
+
+          nextMap[mKey] = updatedSummary;
+          upsertStoredMonthlySummary(updatedSummary);
+          if (mKey === activeCycleMonth) {
+            saveStoredMonthlySummary(updatedSummary);
+          }
+        });
+
+        return mapChanged ? nextMap : prevMap;
+      });
+    },
+    [catalog.personal_subcategories, activeCycleMonth]
+  );
+
   const handleDeleteTransaction = async (tx: MobileTransaction) => {
     // Buscar la versión actual en memoria (puede haber pasado a SYNCED antes de pulsar Deshacer)
     const liveTx = transactions.find((t) => t.event_id === tx.event_id) || tx;
 
-    // 1. Eliminar inmediatamente del estado y almacenamiento local (desvinculando reembolsos locales pendientes si apuntaban a este gasto)
-    setTransactions((prev) => {
-      const updated = prev
-        .filter((t) => t.event_id !== liveTx.event_id)
-        .map((t) =>
-          t.status === "PENDING_SYNC" && t.reimburses_mobile_event_id === liveTx.event_id
-            ? { ...t, reimburses_mobile_event_id: null, reimburses_transaction_id: null }
-            : t
+    // Salvaguarda local (Opción A): bloquear borrado si tiene reembolsos vinculados
+    const hasLocalReimb = transactions.some(
+      (r) =>
+        r.status !== "SYNC_ERROR" &&
+        isLinkedMobileReimbursement(r) &&
+        r.reimburses_mobile_event_id === liveTx.event_id
+    );
+    const cachedMatch = historyCache.find((h) => h.mobile_event_id === liveTx.event_id);
+    if (hasLocalReimb || Number(cachedMatch?.reimbursed_amount || 0) > 0) {
+      if (typeof window !== "undefined") {
+        window.alert(
+          "No se puede eliminar este gasto porque tiene reembolsos Bizum vinculados. Elimina primero los reembolsos asociados."
         );
+      }
+      return;
+    }
+
+    // 1. Si ya estaba sincronizado y estamos online, validar/ejecutar primero en servidor
+    if (liveTx.status === "SYNCED" && isServerOnline && isPaired) {
+      try {
+        const delRes = await deleteMobileTransactionDetailed(liveTx.event_id);
+        if (delRes.blocked) {
+          if (typeof window !== "undefined") {
+            window.alert(delRes.errorMessage || "No se puede eliminar este gasto porque tiene reembolsos vinculados.");
+          }
+          await refreshHeavyData(true);
+          return;
+        }
+        if (!delRes.ok) {
+          addPendingDelete(liveTx.event_id);
+        }
+      } catch {
+        addPendingDelete(liveTx.event_id);
+      }
+    } else if (liveTx.status === "SYNCED") {
+      addPendingDelete(liveTx.event_id);
+    }
+
+    // 2. Purgar inmediatamente de transactions, historyCache y rawSummariesMap (0 registros fantasma)
+    setTransactions((prev) => {
+      const updated = prev.filter((t) => t.event_id !== liveTx.event_id);
       saveStoredTransactions(updated);
       return updated;
     });
+    purgeTransactionFromLocalCaches(liveTx);
 
-    // Revertir incremento optimista de Deseos si aplica
-    if (liveTx.status === "SYNCED" && liveTx.type !== "INCOME" && monthlySummary?.wants) {
-      const isWants = catalog.personal_subcategories.some(
-        (s) => s.id === liveTx.subcategory_id && (s.category_name.toLowerCase().includes("deseo") || s.category_id === 3)
+    // 3. Reconciliar SSOT con el servidor si estamos online
+    if (liveTx.status === "SYNCED" && isServerOnline && isPaired) {
+      await refreshHeavyData(true);
+    }
+  };
+
+  const handleToggleTransactionReimbursable = async (
+    tx: MobileTransaction,
+    nextValue: boolean
+  ) => {
+    const liveTx = transactions.find((t) => t.event_id === tx.event_id) || tx;
+
+    if (liveTx.status === "PENDING_SYNC") {
+      setTransactions((prev) => {
+        const updated = prev.map((t) =>
+          t.event_id === liveTx.event_id ? { ...t, is_reimbursable: nextValue } : t
+        );
+        saveStoredTransactions(updated);
+        return updated;
+      });
+      return;
+    }
+
+    if (!isServerOnline || !isPaired) {
+      if (typeof window !== "undefined") {
+        window.alert("Necesitas conexión con el servidor para cambiar el estado compartido de un gasto ya sincronizado.");
+      }
+      return;
+    }
+
+    const res = await updateMobileTransactionReimbursable(liveTx.event_id, nextValue);
+    if (!res.ok) {
+      if (typeof window !== "undefined") {
+        window.alert(res.errorMessage || "No se pudo actualizar el estado compartido del gasto.");
+      }
+      return;
+    }
+
+    // Actualizar optimistamente en transactions y historyCache y refrescar SSOT
+    setTransactions((prev) => {
+      const updated = prev.map((t) =>
+        t.event_id === liveTx.event_id ? { ...t, is_reimbursable: nextValue } : t
       );
-      if (isWants && liveTx.amount > 0) {
-        const baseForMonth = rawSummariesMap[monthlySummary.month] || monthlySummary;
-        const newSpent = Math.max(0, baseForMonth.wants.spent - liveTx.amount);
-        const updatedSummary = {
-          ...baseForMonth,
-          wants: {
-            ...baseForMonth.wants,
-            spent: newSpent,
-            remaining: baseForMonth.wants.budget - newSpent,
-          },
-        };
-        saveStoredMonthlySummary(updatedSummary);
-        setMonthlySummariesMap(upsertStoredMonthlySummary(updatedSummary));
-      }
-    }
-
-    // 2. Si la transacción ya estaba subida al servidor, solicitar borrado remoto o encolarlo
-    if (liveTx.status === "SYNCED") {
-      if (isServerOnline && isPaired) {
-        try {
-          const ok = await deleteMobileTransaction(liveTx.event_id);
-          if (!ok) {
-            addPendingDelete(liveTx.event_id);
-          }
-        } catch {
-          addPendingDelete(liveTx.event_id);
-        }
-      } else {
-        addPendingDelete(liveTx.event_id);
-      }
-    }
+      saveStoredTransactions(updated);
+      return updated;
+    });
+    setHistoryCache((prev) => {
+      const updated = prev.map((h) =>
+        h.mobile_event_id === liveTx.event_id ? { ...h, is_reimbursable: nextValue } : h
+      );
+      saveStoredHistoryCache(updated);
+      return updated;
+    });
+    await refreshHeavyData(true);
   };
 
   const handleExportJson = () => {
@@ -771,9 +1006,11 @@ function AppContent() {
         ) : activeTab === "history" ? (
           <HistoryView
             transactions={transactions}
+            historyCache={historyCache}
             isSyncing={isSyncing}
             onTriggerSync={handleTriggerSync}
             onDeleteTransaction={handleDeleteTransaction}
+            onToggleReimbursable={handleToggleTransactionReimbursable}
             onExportJson={handleExportJson}
           />
         ) : (

@@ -114,6 +114,10 @@ class ITransactionRepository(ABC):
         """Elimina una transacción existente y revierte efectos colaterales (ej. fondo de emergencia)."""
         pass
 
+    def set_transaction_reimbursable(self, transaction_id: int, is_reimbursable: bool) -> Any:
+        """Actualiza la marca de gasto compartido (is_reimbursable) en una transacción existente."""
+        raise NotImplementedError
+
     # Métodos alias para compatibilidad
     def get_transacciones(self, mes: Optional[str] = None) -> List[Any]:
         return self.get_transactions(mes)

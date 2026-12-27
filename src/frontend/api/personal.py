@@ -236,6 +236,24 @@ def create_reembolso_vinculado(
     return False, detail
 
 
+def delete_transaction_detailed(transaction_id: int) -> Tuple[bool, str]:
+    """Elimina una transacción en el backend retornando (ok, mensaje) con detalle HTTP 400."""
+    resp = http.request(
+        "DELETE",
+        f"/transactions/{transaction_id}",
+        raw_response=True,
+        default=None,
+        log_context=f"delete_transaction({transaction_id})",
+    )
+    if resp is None:
+        return False, "No se pudo conectar con el servidor backend."
+    if resp.status_code == 200:
+        http.clear_cache_hook("clear_annual_cache")
+        http.logger.info("Transacción %s eliminada exitosamente en el backend", transaction_id)
+        return True, "Transacción eliminada correctamente."
+    return False, http.safe_error_detail(resp, "Error al intentar eliminar la transacción.")
+
+
 def delete_transaction(transaction_id: int) -> bool:
     """Elimina una transacción por su identificador en el backend."""
     res = http.request(
@@ -249,6 +267,29 @@ def delete_transaction(transaction_id: int) -> bool:
         http.logger.info("Transacción %s eliminada exitosamente en el backend", transaction_id)
         return True
     return False
+
+
+def toggle_transaction_reimbursable(transaction_id: int, is_reimbursable: bool) -> Tuple[bool, str]:
+    """Marca o desmarca una transacción de gasto existente como compartida (🤝 Compartido)."""
+    resp = http.request(
+        "PATCH",
+        f"/transactions/{transaction_id}/reimbursable",
+        json={"is_reimbursable": is_reimbursable},
+        raw_response=True,
+        default=None,
+        log_context=f"toggle_transaction_reimbursable({transaction_id})",
+    )
+    if resp is None:
+        return False, "No se pudo conectar con el servidor backend."
+    if resp.status_code == 200:
+        http.clear_cache_hook("clear_annual_cache")
+        msg = (
+            "Gasto marcado como 🤝 Compartido."
+            if is_reimbursable
+            else "Gasto desmarcado como compartido."
+        )
+        return True, msg
+    return False, http.safe_error_detail(resp, "No se pudo actualizar el estado compartido del gasto.")
 
 
 def save_presupuestos_bulk(

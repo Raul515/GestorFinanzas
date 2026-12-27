@@ -100,6 +100,11 @@ def validate_and_resolve_reimbursement_target(
             "Solo se puede vincular un reembolso a una transacción de gasto (no a un ingreso)."
         )
 
+    if not getattr(target_tx, "is_reimbursable", False):
+        raise ValueError(
+            "Solo se puede vincular un reembolso a un gasto marcado como compartido (🤝 Compartido)."
+        )
+
     expense_gross = round(float(target_tx.amount or 0.0), 2)
     already_reimbursed = get_reimbursed_total_for_expense(db, target_tx.id)
     remaining = round(max(0.0, expense_gross - already_reimbursed), 2)

@@ -55,7 +55,7 @@ Ejecución estrictamente **fase a fase** en la rama `feat/spec-020-privacidad-ca
 
 ---
 
-## Fase 4: Refinamiento QA Real — Filtro Estricto Compartidos, Toggle `🤝`, Bloqueo Borrado `HTTP 400`, Layout Chips y Purga Caché Móvil (`sw.js v22`) (Pendiente)
+## Fase 4: Refinamiento QA Real — Filtro Estricto Compartidos, Toggle `🤝`, Bloqueo Borrado `HTTP 400`, Layout Chips y Purga Caché Móvil (`sw.js v22`) (Completada)
 
 - **Objetivo**: Corregir los 5 hallazgos detectados en pruebas reales PC/Móvil: limitar reembolsos exclusivamente a gastos marcados `🤝 Compartido` (con salvaguarda toggle `🤝` en ambos historiales), autoseleccionar `"Devoluciones y Reembolsos"`, bloquear con `HTTP 400` el borrado de gastos con reembolsos vinculados, corregir el recorte visual de chips de conceptos (filtrando `[Pauta%`) y purgar íntegramente `historyCache` y `rawSummariesMap` al eliminar movimientos en móvil.
 - **Entregables**:

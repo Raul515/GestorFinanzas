@@ -1,6 +1,6 @@
 # Especificación 020: Paquete A1 — Modo Privacidad, Calculadora en Teclado y Compensación de Reembolsos (Bizums)
 
-- **Estado**: En desarrollo (Fases 1–3 completadas; Fase 4 de refinamiento QA aprobada y pendiente de implementación en `feat/spec-020-privacidad-calculadora-reembolsos`)
+- **Estado**: Completada (Fases 1–4 verificadas en rama `feat/spec-020-privacidad-calculadora-reembolsos`)
 - **Rama de trabajo**: `feat/spec-020-privacidad-calculadora-reembolsos` (nacida de `develop`)
 - **Ámbito**: Perfil Personal — Companion Móvil PWA/APK (`v1.7.0` / `sw.js v22`), Backend FastAPI/SQLite y Frontend PC (Streamlit). La Cuenta Conjunta (Spec 010) no se ve afectada.
 - **Ítems de `BACKLOG.md` cubiertos**: `#1` (Modo Privacidad `👁️`), `#2` (Gastos Divididos y Compensación de Reembolsos / Bizums) y `#3` (Teclado Numérico con Calculadora Integrada `+, -, ÷2, =`).

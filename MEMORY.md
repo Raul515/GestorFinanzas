@@ -30,7 +30,7 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 
 ### Companion Móvil (`src/mobile/`)
 - **Stack unificado**: React 19 + TypeScript + Tailwind CSS v3.4 + Vite 6 (`src/mobile/vite.config.ts`).
-- **Versión vigente**: **`1.7.0`** (`code: 18`) con Service Worker **`sw.js` `v21`** (sufijo de hash inyectado automáticamente por Vite al compilar), modo privacidad `👁️` (`gestor_mobile_privacy_mode`), calculadora integrada (`calculator.ts`, sin `eval`) y reembolsos Bizum online/offline.
+- **Versión vigente**: **`1.7.0`** (`code: 18`) con Service Worker **`sw.js` `v22`** (sufijo de hash inyectado automáticamente por Vite al compilar), modo privacidad `👁️` (`gestor_mobile_privacy_mode`), calculadora integrada (`calculator.ts`, sin `eval`) y reembolsos Bizum online/offline.
 - **Empaquetado dual**:
   - **PWA**: `npm run build:pwa` genera `src/mobile/dist/`, servido por FastAPI en `/mobile/` (sin edición manual de un `index.html` monolítico).
   - **APK Android**: Capacitor 7 (`npm run build` → `src/mobile/dist-apk/`), compilada en CI con `.github/workflows/build-mobile-apk.yml`.
@@ -79,7 +79,7 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 
 ### SSOT Contable y Reglas de Negocio
 - **Objetivos 50/30/20**: calculados únicamente en backend vía `calculate_503020_targets(real_income)` sobre ingreso neto real; prohibido duplicar cálculos en Streamlit.
-- **Reembolsos Vinculados / Bizums (`reimbursement_service.py`)**: toda transacción con `reimburses_transaction_id` (o `reimburses_mobile_event_id`) se excluye de `Ingresos Netos` y descuenta directamente sobre el gasto original `E` en el ciclo de `E` (`net_amount = max(0, amount - reimbursed_amount)`), con bloqueo `HTTP 400` ante excesos, objetivos no gasto o impacto negativo en huchas.
+- **Reembolsos Vinculados / Bizums (`reimbursement_service.py`)**: toda transacción con `reimburses_transaction_id` (o `reimburses_mobile_event_id`) se excluye de `Ingresos Netos` y descuenta directamente sobre el gasto original `E` en el ciclo de `E` (`net_amount = max(0, amount - reimbursed_amount)`), exigiendo `E.is_reimbursable == True` (alternable vía `PATCH .../reimbursable` en PC y Móvil) y bloqueando con `HTTP 400` excesos, objetivos no gasto/no compartidos, borrados de `E` con reembolsos activos o impactos negativos en huchas.
 - **Huchas de Deseos y Pautas**:
   - `is_wants_reserve_subcategory()` (incluye `"Hucha de Ocio"` de fábrica) valida con `HTTP 400` que el 20 % de Deseos en `80/20` y `Bonus 80/20` vaya solo a huchas/provisiones.
   - `MONTH_END_SWEEP` es entidad independiente con reversión y restauración automática de colchón (`restore_sweep_cushion_if_needed`).
@@ -139,15 +139,15 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 | **017** | Unificación SSOT y Modularización (Fases 1–6) | Completada | Eliminación de duplicados PC/Backend/Móvil, mixins y desacoplamiento de vistas. |
 | **018** | Estado Fondos / Huchas y Ciclo `BASE` | Completada | Fusionada en `develop` (`aa1d4c1`) y rama `feat/spec-018-estado-fondos-huchas` eliminada. |
 | **019** | Ciclo Financiero Configurable (Nómina) | Completada | Fusionada en `develop` y rama efímera eliminada; QA aislado 100 % PASS (`51.156` días, 61/61 pytest, `/browser` PC + Móvil `v1.6.0` / `sw.js` `v20`). |
-| **020** | Paquete A1: Privacidad, Calc. y Reembolsos | En desarrollo | Fases 1–3 completadas en `feat/spec-020-privacidad-calculadora-reembolsos`; Fase 4 de refinamiento QA (`sw.js` `v22`) definida y pendiente de implementación. |
+| **020** | Paquete A1: Privacidad, Calc. y Reembolsos | Completada | Fusionada en `develop` y rama efímera eliminada (Privacidad `👁️`, calculadora teclado, reembolsos Bizum netos con bloqueo `HTTP 400`, toggle `🤝` en PC/Móvil y purga caché `v1.7.0` / `sw.js` `v22`). |
 
 ---
 
 ## 5. Foco Actual y Próximos Pasos Activos
 
-1. **Fusión de Spec 020 (`feat/spec-020-privacidad-calculadora-reembolsos`)**: validar en uso real y fusionar a `develop` (Fases 1–3 completadas con 100 % de pruebas en verde).
-2. **Siguientes paquetes de Prioridad Alta ([BACKLOG.md](BACKLOG.md))**: Paquete A2 (Edición + Historial agrupado + Etiquetas `#hashtags`), Paquete A3 (Barrido móvil), Paquete A4 (Hogar en móvil) y Paquete A5 (App autónoma simple).
-3. **Mantenimiento**: consolidar a `main` tras validación real de cada paquete.
+1. **Siguiente paquete de Prioridad Alta ([BACKLOG.md](BACKLOG.md))**: Paquete A2 (Edición completa de movimientos + Historial agrupado + Etiquetas `#hashtags`).
+2. **Resto de paquetes de Prioridad Alta**: Paquete A3 (Barrido móvil), Paquete A4 (Hogar en móvil) y Paquete A5 (App autónoma simple sin IA).
+3. **Mantenimiento**: consolidar `develop` → `main` tras validación real en uso diario de la Spec 020 (`v1.7.0`).
 
 ---
 

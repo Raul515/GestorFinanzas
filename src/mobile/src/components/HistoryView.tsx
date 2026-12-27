@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
-import { RefreshCw, Trash2, CheckCircle2, Clock, Download, ArrowUpRight, AlertTriangle, Camera } from "lucide-react";
-import { MobileTransaction } from "../types";
+import { RefreshCw, Trash2, CheckCircle2, Clock, Download, ArrowUpRight, AlertTriangle, Camera, Users } from "lucide-react";
+import { HistoricalTransactionItem, MobileTransaction } from "../types";
 import { getSubcategoryEmoji } from "../utils/categories";
 import { formatDateDisplay, formatEuro } from "../utils/formatters";
 import { usePrivacyMode } from "../context/PrivacyContext";
@@ -10,17 +10,21 @@ import { ReceiptViewerModal } from "./ReceiptViewerModal";
 
 interface HistoryViewProps {
   transactions: MobileTransaction[];
+  historyCache?: HistoricalTransactionItem[];
   isSyncing: boolean;
   onTriggerSync: () => void;
   onDeleteTransaction: (tx: MobileTransaction) => void;
+  onToggleReimbursable?: (tx: MobileTransaction, nextValue: boolean) => Promise<void> | void;
   onExportJson: () => void;
 }
 
 export const HistoryView = ({
   transactions,
+  historyCache = [],
   isSyncing,
   onTriggerSync,
   onDeleteTransaction,
+  onToggleReimbursable,
   onExportJson,
 }: HistoryViewProps) => {
   usePrivacyMode();
@@ -30,6 +34,16 @@ export const HistoryView = ({
   const pendingTx = transactions.filter((t) => t.status === "PENDING_SYNC");
   const errorTx = transactions.filter((t) => t.status === "SYNC_ERROR");
   const syncedTx = transactions.filter((t) => t.status === "SYNCED");
+
+  const serverMetaByEvt = useMemo(() => {
+    const map = new Map<string, HistoricalTransactionItem>();
+    for (const h of historyCache) {
+      if (h.mobile_event_id) {
+        map.set(h.mobile_event_id, h);
+      }
+    }
+    return map;
+  }, [historyCache]);
 
   const localReimbByEvt = useMemo(() => {
     const map = new Map<string, number>();
@@ -43,18 +57,40 @@ export const HistoryView = ({
     return map;
   }, [transactions]);
 
+  const getEffectiveReimbursedForTx = (tx: MobileTransaction): number => {
+    if (isLinkedMobileReimbursement(tx) || tx.type === "INCOME") return 0;
+    const srv = tx.event_id ? serverMetaByEvt.get(tx.event_id) : undefined;
+    const srvReimb = Number(srv?.reimbursed_amount || 0);
+    const pendingLocalReimb = transactions
+      .filter(
+        (r) =>
+          r.status === "PENDING_SYNC" &&
+          isLinkedMobileReimbursement(r) &&
+          ((r.reimburses_mobile_event_id && r.reimburses_mobile_event_id === tx.event_id) ||
+            (srv && srv.id > 0 && r.reimburses_transaction_id === srv.id))
+      )
+      .reduce((acc, r) => acc + (Number(r.amount) || 0), 0);
+    if (srv) {
+      return Math.round(Math.min(tx.amount, srvReimb + pendingLocalReimb) * 100) / 100;
+    }
+    return Math.round(Math.min(tx.amount, localReimbByEvt.get(tx.event_id) || 0) * 100) / 100;
+  };
+
   const totalExpenses = transactions
     .filter((t) => t.status !== "SYNC_ERROR" && t.type !== "INCOME" && !isLinkedMobileReimbursement(t))
     .reduce((sum, t) => {
-      const reimb = t.event_id ? localReimbByEvt.get(t.event_id) || 0 : 0;
+      const reimb = getEffectiveReimbursedForTx(t);
       return sum + Math.max(0, (Number(t.amount) || 0) - reimb);
     }, 0);
   const totalIncome = transactions
     .filter((t) => t.status !== "SYNC_ERROR" && t.type === "INCOME" && !isLinkedMobileReimbursement(t))
     .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
 
+  const txToDeleteReimbursed = txToDelete ? getEffectiveReimbursedForTx(txToDelete) : 0;
+  const isDeleteBlocked = txToDeleteReimbursed > 0;
+
   const handleConfirmDelete = () => {
-    if (txToDelete) {
+    if (txToDelete && !isDeleteBlocked) {
       onDeleteTransaction(txToDelete);
       setTxToDelete(null);
     }
@@ -162,7 +198,7 @@ export const HistoryView = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {tx.receipt_base64 && (
                       <button
                         type="button"
@@ -175,19 +211,40 @@ export const HistoryView = ({
                     )}
                     {(() => {
                       const isReimb = isLinkedMobileReimbursement(tx);
-                      const reimbAmt = !isReimb && tx.type !== "INCOME" ? localReimbByEvt.get(tx.event_id) || 0 : 0;
+                      const reimbAmt = getEffectiveReimbursedForTx(tx);
                       const netAmt = Math.max(0, tx.amount - reimbAmt);
+                      const canToggleShared = !isReimb && tx.type !== "INCOME" && reimbAmt <= 0 && Boolean(onToggleReimbursable);
                       return (
-                        <div className="text-right">
-                          <span className={`font-mono font-black text-sm ${isReimb ? "text-sky-400" : tx.type === "INCOME" ? "text-emerald-400" : "text-amber-300"}`}>
-                            {tx.type === "INCOME" || isReimb ? "+" : "-"}{formatEuro(reimbAmt > 0 ? netAmt : tx.amount)}
-                          </span>
-                          {reimbAmt > 0 && (
-                            <div className="text-[9.5px] text-slate-400 font-mono">
-                              Bruto: {formatEuro(tx.amount)}
-                            </div>
+                        <>
+                          {canToggleShared && (
+                            <button
+                              type="button"
+                              onClick={() => onToggleReimbursable?.(tx, !tx.is_reimbursable)}
+                              className={`p-1.5 rounded-xl border active:scale-95 transition-all ${
+                                tx.is_reimbursable
+                                  ? "bg-sky-500/20 border-sky-400/50 text-sky-300"
+                                  : "bg-[#172033] border-white/[0.07] text-slate-500 hover:text-sky-300"
+                              }`}
+                              title={
+                                tx.is_reimbursable
+                                  ? "Quitar marca de gasto compartido"
+                                  : "Marcar como gasto compartido (para vincular Bizums)"
+                              }
+                            >
+                              <Users className="w-3.5 h-3.5" />
+                            </button>
                           )}
-                        </div>
+                          <div className="text-right">
+                            <span className={`font-mono font-black text-sm ${isReimb ? "text-sky-400" : tx.type === "INCOME" ? "text-emerald-400" : "text-amber-300"}`}>
+                              {tx.type === "INCOME" || isReimb ? "+" : "-"}{formatEuro(reimbAmt > 0 ? netAmt : tx.amount)}
+                            </span>
+                            {reimbAmt > 0 && (
+                              <div className="text-[9.5px] text-slate-400 font-mono">
+                                Bruto: {formatEuro(tx.amount)}
+                              </div>
+                            )}
+                          </div>
+                        </>
                       );
                     })()}
                     <button
@@ -303,7 +360,7 @@ export const HistoryView = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {(tx.receipt_base64 || tx.receipt_filename) && (
                       <button
                         type="button"
@@ -320,22 +377,43 @@ export const HistoryView = ({
                     )}
                     {(() => {
                       const isReimb = isLinkedMobileReimbursement(tx);
-                      const reimbAmt = !isReimb && tx.type !== "INCOME" ? localReimbByEvt.get(tx.event_id) || 0 : 0;
+                      const reimbAmt = getEffectiveReimbursedForTx(tx);
                       const netAmt = Math.max(0, tx.amount - reimbAmt);
+                      const canToggleShared = !isReimb && tx.type !== "INCOME" && reimbAmt <= 0 && Boolean(onToggleReimbursable);
                       return (
-                        <div className="text-right">
-                          <div className="flex items-center justify-end gap-1 font-mono font-black text-sm">
-                            <span className={isReimb ? "text-sky-400" : tx.type === "INCOME" ? "text-emerald-400" : "text-slate-200"}>
-                              {tx.type === "INCOME" || isReimb ? "+" : "-"}{formatEuro(reimbAmt > 0 ? netAmt : tx.amount)}
-                            </span>
-                            <ArrowUpRight className={`w-3 h-3 ${tx.type === "INCOME" || isReimb ? "text-emerald-400" : "text-emerald-500"}`} />
-                          </div>
-                          {reimbAmt > 0 && (
-                            <div className="text-[9.5px] text-slate-400 font-mono">
-                              Bruto: {formatEuro(tx.amount)}
-                            </div>
+                        <>
+                          {canToggleShared && (
+                            <button
+                              type="button"
+                              onClick={() => onToggleReimbursable?.(tx, !tx.is_reimbursable)}
+                              className={`p-1.5 rounded-xl border active:scale-95 transition-all ${
+                                tx.is_reimbursable
+                                  ? "bg-sky-500/20 border-sky-400/50 text-sky-300"
+                                  : "bg-[#172033] border-white/[0.07] text-slate-500 hover:text-sky-300"
+                              }`}
+                              title={
+                                tx.is_reimbursable
+                                  ? "Quitar marca de gasto compartido"
+                                  : "Marcar como gasto compartido (para vincular Bizums)"
+                              }
+                            >
+                              <Users className="w-3.5 h-3.5" />
+                            </button>
                           )}
-                        </div>
+                          <div className="text-right">
+                            <div className="flex items-center justify-end gap-1 font-mono font-black text-sm">
+                              <span className={isReimb ? "text-sky-400" : tx.type === "INCOME" ? "text-emerald-400" : "text-slate-200"}>
+                                {tx.type === "INCOME" || isReimb ? "+" : "-"}{formatEuro(reimbAmt > 0 ? netAmt : tx.amount)}
+                              </span>
+                              <ArrowUpRight className={`w-3 h-3 ${tx.type === "INCOME" || isReimb ? "text-emerald-400" : "text-emerald-500"}`} />
+                            </div>
+                            {reimbAmt > 0 && (
+                              <div className="text-[9.5px] text-slate-400 font-mono">
+                                Bruto: {formatEuro(tx.amount)}
+                              </div>
+                            )}
+                          </div>
+                        </>
                       );
                     })()}
                     <button
@@ -382,18 +460,31 @@ export const HistoryView = ({
               </div>
             </div>
 
+            {isDeleteBlocked && (
+              <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-[11px] text-rose-200 leading-snug">
+                🔒 <strong>Borrado bloqueado:</strong> este gasto tiene{" "}
+                <strong>{formatEuro(txToDeleteReimbursed)}</strong> en reembolsos Bizum vinculados.
+                Elimina primero los reembolsos asociados para no distorsionar tus Ingresos Netos.
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => setTxToDelete(null)}
                 className="py-2.5 px-3 rounded-xl bg-[#172033] hover:bg-[#202b44] text-slate-300 text-xs font-bold transition-all active:scale-95 border border-white/[0.08]"
               >
-                Cancelar
+                {isDeleteBlocked ? "Entendido" : "Cancelar"}
               </button>
               <button
                 type="button"
+                disabled={isDeleteBlocked}
                 onClick={handleConfirmDelete}
-                className="py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-all shadow-md shadow-rose-950/50 active:scale-95 flex items-center justify-center gap-1.5"
+                className={`py-2.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                  isDeleteBlocked
+                    ? "bg-slate-800 text-slate-500 cursor-not-allowed border border-white/[0.06]"
+                    : "bg-rose-600 hover:bg-rose-500 text-white shadow-md shadow-rose-950/50 active:scale-95"
+                }`}
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Eliminar</span>

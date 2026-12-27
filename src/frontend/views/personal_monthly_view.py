@@ -303,9 +303,9 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
         else:
             st.caption(
                 f"Listado de transacciones registradas para {nombre_mes}. "
-                "Pulsa en 💸 para vincular un Bizum/reembolso a un gasto, en 📷 para ver el ticket o en 🗑️ para eliminar."
+                "Pulsa en 🤝 para marcar/desmarcar un gasto como compartido, en 💸 para vincular un Bizum (solo en compartidos), en 📷 para ver el ticket o en 🗑️ para eliminar."
             )
-            h_col1, h_col2, h_col3, h_col4, h_col5, h_col6 = st.columns([1.3, 2.0, 2.0, 1.9, 2.4, 1.8])
+            h_col1, h_col2, h_col3, h_col4, h_col5, h_col6 = st.columns([1.2, 1.9, 1.9, 1.9, 2.3, 2.2])
             with h_col1:
                 st.markdown("**Fecha**")
             with h_col2:
@@ -337,11 +337,20 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
                 for s in todas_subcats
                 if (s.get("categoria_id") if s.get("categoria_id") is not None else s.get("category_id")) in income_cat_ids
             ]
+            # Priorizar estrictamente la subcategoría canónica 'Devoluciones y Reembolsos' (Spec 020 Fase 4)
             default_reimb_subcat_id: Optional[int] = None
-            for s in income_subcats:
-                sname_low = str(s.get("nombre") or s.get("name") or "").lower()
-                if any(k in sname_low for k in ("bizum", "otros", "extra", "reembolso")):
-                    default_reimb_subcat_id = int(s["id"])
+            for match_terms in (
+                ("devoluciones y reembolsos",),
+                ("reembolso", "devolucion", "devolución"),
+                ("bizum",),
+                ("otros", "extra"),
+            ):
+                for s in income_subcats:
+                    sname_low = str(s.get("nombre") or s.get("name") or "").lower()
+                    if any(term in sname_low for term in match_terms):
+                        default_reimb_subcat_id = int(s["id"])
+                        break
+                if default_reimb_subcat_id is not None:
                     break
             if default_reimb_subcat_id is None and income_subcats:
                 default_reimb_subcat_id = int(income_subcats[0]["id"])
@@ -351,6 +360,7 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
                 key=lambda x: str(x.get('fecha') or x.get('date') or ''),
                 reverse=True,
             )
+            has_any_receipt = any(bool(t.get("receipt_filename")) for t in sorted_transacciones)
 
             for tx in sorted_transacciones:
                 tx_id = tx.get("id")
@@ -399,15 +409,22 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
                 is_income_row = bool(
                     cat_obj and ((cat_obj.get("tipo") or cat_obj.get("type")) == "ingreso" or cat_nombre == ingresos_name)
                 )
+                can_toggle_shared = (
+                    tx_id is not None
+                    and not is_income_row
+                    and not is_reimb_row
+                    and reimbursed_amt <= 0.0
+                )
                 can_add_reimbursement = (
                     tx_id is not None
                     and not is_income_row
                     and not is_reimb_row
+                    and is_shared_flag
                     and net_amt > 0.0
                     and default_reimb_subcat_id is not None
                 )
 
-                r_col1, r_col2, r_col3, r_col4, r_col5, r_col6 = st.columns([1.3, 2.0, 2.0, 1.9, 2.4, 1.8])
+                r_col1, r_col2, r_col3, r_col4, r_col5, r_col6 = st.columns([1.2, 1.9, 1.9, 1.9, 2.3, 2.2])
                 with r_col1:
                     st.write(tx_fecha)
                 with r_col2:
@@ -440,12 +457,14 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
                         st.write(tx_desc)
                 with r_col6:
                     receipt_fn = tx.get("receipt_filename")
-                    action_slots = (1 if receipt_fn else 0) + (1 if can_add_reimbursement else 0) + 1
-                    act_cols = st.columns(action_slots)
-                    col_cursor = 0
+                    if has_any_receipt:
+                        col_rx, col_shared, col_reimb, col_del = st.columns(4)
+                    else:
+                        col_rx = None
+                        col_shared, col_reimb, col_del = st.columns(3)
 
-                    if receipt_fn:
-                        with act_cols[col_cursor]:
+                    if col_rx is not None and receipt_fn:
+                        with col_rx:
                             if st.button("📷", key=f"btn_view_rx_{mes_key}_{tx_id}", help="Ver foto del ticket"):
                                 open_receipt_dialog(
                                     receipt_filename=str(receipt_fn),
@@ -453,14 +472,36 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
                                     amount_label=f"{tx_monto:,.2f} €",
                                     date_label=tx_fecha,
                                 )
-                        col_cursor += 1
 
-                    if can_add_reimbursement and default_reimb_subcat_id is not None:
-                        with act_cols[col_cursor]:
-                            with st.popover("💸", help="Registrar Bizum / reembolso recibido sobre este gasto"):
+                    if can_toggle_shared and tx_id is not None:
+                        with col_shared:
+                            toggle_help = (
+                                "Quitar marca de gasto compartido"
+                                if is_shared_flag
+                                else "Marcar como gasto compartido (para poder vincular Bizums)"
+                            )
+                            toggle_type = "primary" if is_shared_flag else "secondary"
+                            if st.button(
+                                "🤝",
+                                key=f"btn_toggle_shared_{mes_key}_{tx_id}",
+                                help=toggle_help,
+                                type=toggle_type,
+                            ):
+                                ok_t, msg_t = api_client.toggle_transaction_reimbursable(
+                                    int(tx_id), not is_shared_flag
+                                )
+                                if ok_t:
+                                    st.toast(msg_t, icon="🤝")
+                                    st.rerun()
+                                else:
+                                    st.error(msg_t)
+
+                    if can_add_reimbursement and default_reimb_subcat_id is not None and tx_id is not None:
+                        with col_reimb:
+                            with st.popover("💸", help="Registrar Bizum / reembolso recibido sobre este gasto compartido"):
                                 st.markdown(f"**💸 Reembolso sobre:** {tx_desc}")
                                 st.caption(
-                                    f"Pagado: {tx_monto:,.2f} € · Pendiente máx.: **{net_amt:,.2f} €**"
+                                    f"Pagado: {tx_monto:,.2f} € · Pendiente máx.: **{net_amt:,.2f} €** · Subcat.: *Devoluciones y Reembolsos*"
                                 )
                                 default_reimb_amt = (
                                     round(net_amt / 2.0, 2)
@@ -504,27 +545,35 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
                                         st.rerun()
                                     else:
                                         st.error(msg_r)
-                        col_cursor += 1
 
-                    with act_cols[col_cursor]:
+                    with col_del:
                         with st.popover("🗑️", help="Eliminar transacción"):
                             st.markdown(f"¿Eliminar apunte de **{tx_monto:,.2f} €**?")
                             st.caption(f"{sub_nombre} ({tx_fecha})")
                             if reimbursed_amt > 0.0:
-                                st.warning(
-                                    f"⚠️ Este gasto tiene **{reimbursed_amt:,.2f} €** en reembolsos vinculados. "
-                                    "Al eliminarlo, dichos apuntes quedarán desvinculados."
+                                st.error(
+                                    f"🔒 **Borrado bloqueado**: este gasto tiene **{reimbursed_amt:,.2f} €** "
+                                    "en reembolsos Bizum vinculados. Elimina primero los reembolsos asociados "
+                                    "para no distorsionar tus Ingresos Netos."
                                 )
                             is_pauta_tx = bool(tx.get("applied_strategy_id") or str(tx_desc).startswith("[Pauta "))
                             if is_pauta_tx:
                                 st.warning("⚠️ **Estrategia Vinculada**: Al eliminar esta transacción, se anulará la estrategia completa y se revertirán también sus transacciones hermanas.")
-                            if st.button("Confirmar", key=f"btn_del_tx_{mes_key}_{tx_id}", type="primary", width="stretch"):
-                                if tx_id is not None and api_client.delete_transaction(int(tx_id)):
-                                    msg = "Estrategia y transacciones revertidas correctamente" if is_pauta_tx else "Transacción eliminada correctamente"
-                                    st.toast(msg, icon="🗑️")
-                                    st.rerun()
-                                else:
-                                    st.error("Error al intentar eliminar la transacción.")
+                            if st.button(
+                                "Confirmar",
+                                key=f"btn_del_tx_{mes_key}_{tx_id}",
+                                type="primary",
+                                width="stretch",
+                                disabled=(reimbursed_amt > 0.0),
+                            ):
+                                if tx_id is not None:
+                                    ok_del, err_del = api_client.delete_transaction_detailed(int(tx_id))
+                                    if ok_del:
+                                        msg = "Estrategia y transacciones revertidas correctamente" if is_pauta_tx else "Transacción eliminada correctamente"
+                                        st.toast(msg, icon="🗑️")
+                                        st.rerun()
+                                    else:
+                                        st.error(err_del)
 
     # Personalizar Presupuesto del Mes (Opcional)
     with st.expander(f"✏️ Personalizar Presupuesto de {nombre_mes} (Opcional)"):

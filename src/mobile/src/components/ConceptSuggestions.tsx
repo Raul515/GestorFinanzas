@@ -1,35 +1,47 @@
-import { ChangeEvent } from "react";
+import { ChangeEvent, ReactNode } from "react";
 import { Tag } from "lucide-react";
 
 interface ConceptSuggestionsProps {
   concept: string;
   onChangeConcept: (val: string) => void;
   frequentConcepts: string[];
+  rightSlot?: ReactNode;
 }
 
 export const ConceptSuggestions = ({
   concept,
   onChangeConcept,
   frequentConcepts,
+  rightSlot,
 }: ConceptSuggestionsProps) => {
-  const suggestions = frequentConcepts.slice(0, 6);
+  const suggestions = frequentConcepts
+    .filter((item) => {
+      const trimmed = (item || "").trim().toLowerCase();
+      return trimmed.length > 0 && !trimmed.startsWith("[pauta") && !trimmed.startsWith("reembolso bizum -");
+    })
+    .slice(0, 8);
 
   return (
     <div className="w-full flex flex-col gap-1.5">
-      <div className="relative flex items-center">
-        <Tag className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
-        <input
-          type="text"
-          value={concept}
-          onChange={(e: ChangeEvent<HTMLInputElement>) => onChangeConcept(e.target.value)}
-          placeholder="Concepto (ej. Desayuno, Supermercado)..."
-          maxLength={100}
-          className="w-full bg-[#0F172A] border border-white/[0.08] rounded-xl pl-9 pr-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500/60 focus:ring-1 focus:ring-emerald-500/30 transition-all shadow-sm"
-        />
+      {/* Fila 1: Input de concepto + controles laterales (Compartido / Cámara) */}
+      <div className="w-full flex items-center gap-1.5">
+        <div className="relative flex items-center flex-1 min-w-0">
+          <Tag className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
+          <input
+            type="text"
+            value={concept}
+            onChange={(e: ChangeEvent<HTMLInputElement>) => onChangeConcept(e.target.value)}
+            placeholder="Concepto (ej. Desayuno, Supermercado)..."
+            maxLength={100}
+            className="w-full bg-[#0F172A] border border-white/[0.08] rounded-xl pl-9 pr-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500/60 focus:ring-1 focus:ring-emerald-500/30 transition-all shadow-sm"
+          />
+        </div>
+        {rightSlot}
       </div>
 
+      {/* Fila 2: Chips de conceptos frecuentes a 100 % de ancho (de borde a borde) */}
       {suggestions.length > 0 && (
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-0.5">
+        <div className="w-full flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-0.5">
           {suggestions.map((item, idx) => (
             <button
               key={idx}

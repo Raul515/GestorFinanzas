@@ -29,6 +29,25 @@ def create_transaction(transaction: schemas.TransactionCreate, repo: ITransactio
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
+@router.patch("/{transaction_id}/reimbursable", response_model=schemas.Transaction)
+def update_transaction_reimbursable(
+    transaction_id: int,
+    payload: schemas.TransactionReimbursableUpdate,
+    repo: ITransactionRepository = Depends(get_repo),
+):
+    """Activa o desactiva la marca de gasto compartido (🤝 Compartido) sobre un gasto existente."""
+    try:
+        updated = repo.set_transaction_reimbursable(transaction_id, payload.is_reimbursable)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if not updated:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Transaction not found",
+        )
+    return updated
+
+
 @router.delete("/{transaction_id}", response_model=Dict[str, Any])
 def delete_transaction(transaction_id: int, repo: ITransactionRepository = Depends(get_repo)) -> Dict[str, Any]:
     """

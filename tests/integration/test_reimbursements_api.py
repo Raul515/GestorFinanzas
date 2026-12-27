@@ -79,13 +79,70 @@ def test_reimbursements_rest_api_flow_and_http_400_guards(client, seed_data):
     assert updated_exp["reimbursed_amount"] == 60.0
     assert updated_exp["net_amount"] == 30.0
 
-    # 7. Borrar el reembolso restaura net_amount = 90.0
+    # 6b. Bloqueo estricto HTTP 400 al intentar borrar gasto original con reembolsos vinculados (Fase 4)
+    r_del_blocked = client.delete(f"/transactions/{exp_data['id']}")
+    assert r_del_blocked.status_code == 400
+    assert "Elimina primero los reembolsos asociados" in r_del_blocked.json()["detail"]
+
+    # 6c. Bloqueo HTTP 400 al intentar desmarcar is_reimbursable si ya tiene reembolsos
+    r_unmark_blocked = client.patch(
+        f"/transactions/{exp_data['id']}/reimbursable",
+        json={"is_reimbursable": False},
+    )
+    assert r_unmark_blocked.status_code == 400
+
+    # 7. Borrar el reembolso restaura net_amount = 90.0 y habilita desmarcar / borrar el gasto original
     r_del = client.delete(f"/transactions/{bizum_data['id']}")
     assert r_del.status_code == 200
     items_after = client.get("/transactions/?month=2026-12").json()
     restored_exp = next(i for i in items_after if i["id"] == exp_data["id"])
     assert restored_exp["reimbursed_amount"] == 0.0
     assert restored_exp["net_amount"] == 90.0
+
+    # 8. Gasto NO compartido: bloquea reembolso (HTTP 400), pero PATCH /reimbursable lo habilita
+    r_plain = client.post(
+        "/transactions/",
+        json={
+            "date": "2026-12-14",
+            "subcategory_id": seed_data["sub_ocio_id"],
+            "amount": 40.0,
+            "description": "Entradas sin marcar",
+            "is_reimbursable": False,
+        },
+    )
+    assert r_plain.status_code == 200
+    plain_id = r_plain.json()["id"]
+
+    r_reimb_plain_fail = client.post(
+        "/transactions/",
+        json={
+            "date": "2026-12-14",
+            "subcategory_id": seed_data["sub_salario_id"],
+            "amount": 20.0,
+            "description": "Bizum no permitido aún",
+            "reimburses_transaction_id": plain_id,
+        },
+    )
+    assert r_reimb_plain_fail.status_code == 400
+
+    r_patch_on = client.patch(
+        f"/transactions/{plain_id}/reimbursable",
+        json={"is_reimbursable": True},
+    )
+    assert r_patch_on.status_code == 200
+    assert r_patch_on.json()["is_reimbursable"] is True
+
+    r_reimb_plain_ok = client.post(
+        "/transactions/",
+        json={
+            "date": "2026-12-14",
+            "subcategory_id": seed_data["sub_salario_id"],
+            "amount": 20.0,
+            "description": "Bizum tras marcar compartido",
+            "reimburses_transaction_id": plain_id,
+        },
+    )
+    assert r_reimb_plain_ok.status_code == 200
 
 
 def test_mobile_sync_reimbursement_api_and_excess_http_400(client, seed_data):
@@ -155,3 +212,52 @@ def test_mobile_sync_reimbursement_api_and_excess_http_400(client, seed_data):
         },
     )
     assert sync_excess.status_code == 400
+
+    # Bloqueo HTTP 400 al intentar borrar desde móvil un gasto con reembolsos vinculados
+    del_exp_blocked = client.delete("/api/mobile/transactions/evt-exp-100", headers=headers)
+    assert del_exp_blocked.status_code == 400
+
+    # Toggle PATCH /api/mobile/transactions/{identifier}/reimbursable y filtrado [Pauta% en catálogo
+    r_pauta = client.post(
+        "/transactions/",
+        json={
+            "date": "2026-12-20",
+            "subcategory_id": seed_data["sub_ocio_id"],
+            "amount": 15.0,
+            "description": "[Pauta] Barrido automático",
+        },
+    )
+    assert r_pauta.status_code == 200
+    cat_res = client.get("/api/mobile/catalog", headers=headers)
+    assert cat_res.status_code == 200
+    concepts = cat_res.json()["frequent_concepts"]
+    assert not any(c.startswith("[Pauta") for c in concepts)
+
+    # Sincronizar un gasto no compartido y activarlo con PATCH móvil
+    sync_plain = client.post(
+        "/api/mobile/sync",
+        headers=headers,
+        json={
+            "device_id": "test-phone",
+            "transactions": [
+                {
+                    "event_id": "evt-exp-plain-200",
+                    "type": "EXPENSE",
+                    "amount": 25.0,
+                    "description": "Pizzas grupo",
+                    "date": "2026-12-21",
+                    "subcategory_id": seed_data["sub_ocio_id"],
+                    "subcategory_name": "Ocio y Salidas",
+                    "is_reimbursable": False,
+                }
+            ],
+        },
+    )
+    assert sync_plain.status_code == 200
+    patch_mob = client.patch(
+        "/api/mobile/transactions/evt-exp-plain-200/reimbursable",
+        headers=headers,
+        json={"is_reimbursable": True},
+    )
+    assert patch_mob.status_code == 200
+    assert patch_mob.json()["is_reimbursable"] is True

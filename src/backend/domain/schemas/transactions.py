@@ -21,6 +21,11 @@ class TransactionCreate(TransactionBase):
     pass
 
 
+class TransactionReimbursableUpdate(BaseModel):
+    """Esquema para marcar o desmarcar un gasto existente como compartido (🤝 Compartido)."""
+    is_reimbursable: bool
+
+
 class Transaction(TransactionBase):
     """Esquema de respuesta para transacción persistida."""
     model_config = ConfigDict(from_attributes=True)

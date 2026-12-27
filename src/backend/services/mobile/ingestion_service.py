@@ -189,6 +189,8 @@ def get_mobile_catalog(db: Session, local_device_id: Optional[str] = None) -> Mo
             Transaction.date >= cutoff_date,
             Transaction.description.isnot(None),
             func.trim(Transaction.description) != "",
+            ~func.trim(Transaction.description).ilike("[Pauta%"),
+            ~func.trim(Transaction.description).ilike("Reembolso Bizum -%"),
         )
         .group_by(func.trim(Transaction.description))
         .order_by(func.count(Transaction.id).desc())
@@ -495,3 +497,26 @@ def delete_mobile_transaction(
         logger.info("Transacción móvil eliminada con éxito (ID: %s, event_id: %s)", tx_id, tx_mob_id)
         return tx_id
     return None
+
+
+def set_mobile_transaction_reimbursable(
+    db: Session,
+    identifier: str,
+    is_reimbursable: bool,
+) -> Optional[Transaction]:
+    """Activa o desactiva la marca de gasto compartido de una transacción por ID numérico o mobile_event_id."""
+    clean_id = (identifier or "").strip()
+    if not clean_id:
+        return None
+    tx = None
+    if clean_id.isdigit():
+        tx = db.query(Transaction).filter(Transaction.id == int(clean_id)).first()
+    if not tx:
+        tx = db.query(Transaction).filter(Transaction.mobile_event_id == clean_id).first()
+    if not tx:
+        return None
+
+    from backend.database.componentes.sqlite_crud import SQLiteRepository
+
+    repo = SQLiteRepository(db)
+    return repo.set_transaction_reimbursable(tx.id, is_reimbursable)
