@@ -52,3 +52,33 @@ Ejecución estrictamente **fase a fase** en la rama `feat/spec-020-privacidad-ca
   .\venv\Scripts\pytest -v tests/unit/test_reimbursements_service.py tests/integration/test_reimbursements_api.py tests/integration/test_mobile_api.py
   .\venv\Scripts\python -m compileall -q src tests
   ```
+
+---
+
+## Fase 4: Refinamiento QA Real — Filtro Estricto Compartidos, Toggle `🤝`, Bloqueo Borrado `HTTP 400`, Layout Chips y Purga Caché Móvil (`sw.js v22`) (Pendiente)
+
+- **Objetivo**: Corregir los 5 hallazgos detectados en pruebas reales PC/Móvil: limitar reembolsos exclusivamente a gastos marcados `🤝 Compartido` (con salvaguarda toggle `🤝` en ambos historiales), autoseleccionar `"Devoluciones y Reembolsos"`, bloquear con `HTTP 400` el borrado de gastos con reembolsos vinculados, corregir el recorte visual de chips de conceptos (filtrando `[Pauta%`) y purgar íntegramente `historyCache` y `rawSummariesMap` al eliminar movimientos en móvil.
+- **Entregables**:
+  1. **Backend SSOT** (`reimbursement_service.py`, `personal_repo.py`, `schemas/transactions.py`, `routers/transactions.py`, `routers/mobile.py`, `mobile/ingestion_service.py`, `mobile_sync_service.py`):
+     - Reforzar en `validate_and_resolve_reimbursement_target()` la exigencia `target_tx.is_reimbursable == True` (`HTTP 400`).
+     - Bloquear con `HTTP 400` la eliminación de un gasto original en `delete_transaction_with_context()` si tiene reembolsos vinculados (`reimbursed_amount > 0`).
+     - Añadir `PATCH /transactions/{id}/reimbursable` y `PATCH /api/mobile/transactions/{identifier}/reimbursable` para alternar `is_reimbursable` a posteriori (validando que sea gasto y bloqueando desactivar si ya tiene reembolsos).
+     - Filtrar descripciones automáticas `[Pauta%` en `frequent_concepts` de `get_mobile_catalog()`.
+  2. **Frontend PC** (`src/frontend/api/personal.py`, `api_client.py`, `views/personal_monthly_view.py`):
+     - Añadir `toggle_transaction_reimbursable()` y manejo explícito de detalle `HTTP 400` en `delete_transaction()`.
+     - Mostrar el botón `💸` únicamente en filas de gasto marcadas como `is_reimbursable == True` con pendiente `> 0`, priorizando estrictamente `"Devoluciones y Reembolsos"` como subcategoría destino.
+     - Añadir botón toggle `🤝` en filas de gasto del historial mensual para activar/desactivar el estado compartido en 1 clic.
+     - En popover `🗑️`, mostrar aviso bloqueante cuando `reimbursed_amt > 0` indicando que deben eliminarse primero los reembolsos vinculados.
+  3. **Companion Móvil** (`App.tsx`, `services/api.ts`, `components/QuickCaptureView.tsx`, `components/ConceptSuggestions.tsx`, `components/HistoryView.tsx`, `public-pwa/sw.js`):
+     - Filtrar `reimbursableCandidates` exclusivamente a `is_reimbursable === true` y autoseleccionar `"Devoluciones y Reembolsos"` al elegir un gasto a compensar.
+     - Separar los chips de conceptos frecuentes (`ConceptSuggestions.tsx` / `QuickCaptureView.tsx`) en una fila independiente de ancho completo (`w-full`) debajo de `[Input + 🤝 Compartido + 📷]`.
+     - Añadir botón toggle `🤝` en filas de gasto de `HistoryView.tsx` (sincronizado vía `PATCH /api/mobile/transactions/{identifier}/reimbursable` si está `SYNCED` o actualizado localmente si `PENDING_SYNC`).
+     - Purgar de forma inmediata y atómica `historyCache` y `rawSummariesMap` en `handleDeleteTransaction()` (online y offline), lanzar `refreshHeavyData(true)` tras `DELETE` exitoso y revertir + avisar si el servidor bloquea con `HTTP 400` (gasto con reembolsos vinculados).
+     - Subir marcador `sw.js` `v21` → `v22` manteniendo versión `1.7.0` (`code: 18`) y recompilar `src/mobile/dist/` (`npm run build:pwa`).
+  4. **Pruebas Automatizadas**: actualizar y ampliar `tests/unit/test_reimbursements_service.py` y `tests/integration/test_reimbursements_api.py` cubriendo validación `is_reimbursable`, bloqueo `HTTP 400` al borrar gasto con reembolsos, `PATCH .../reimbursable` (PC y Móvil) y filtrado `[Pauta%` en catálogo móvil.
+- **Verificación**:
+  ```powershell
+  Set-Location src/mobile; npx tsc --noEmit; npm run build:pwa
+  .\venv\Scripts\pytest -v tests/unit/test_reimbursements_service.py tests/integration/test_reimbursements_api.py tests/unit/test_mobile_sync_service.py tests/integration/test_mobile_api.py
+  .\venv\Scripts\python -m compileall -q src tests
+  ```

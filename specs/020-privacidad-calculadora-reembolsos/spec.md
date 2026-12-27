@@ -1,8 +1,8 @@
 # Especificación 020: Paquete A1 — Modo Privacidad, Calculadora en Teclado y Compensación de Reembolsos (Bizums)
 
-- **Estado**: Completada (Fases 1–3 verificadas en rama `feat/spec-020-privacidad-calculadora-reembolsos`)
+- **Estado**: En desarrollo (Fases 1–3 completadas; Fase 4 de refinamiento QA aprobada y pendiente de implementación en `feat/spec-020-privacidad-calculadora-reembolsos`)
 - **Rama de trabajo**: `feat/spec-020-privacidad-calculadora-reembolsos` (nacida de `develop`)
-- **Ámbito**: Perfil Personal — Companion Móvil PWA/APK (`v1.7.0` / `sw.js v21`), Backend FastAPI/SQLite y Frontend PC (Streamlit). La Cuenta Conjunta (Spec 010) no se ve afectada.
+- **Ámbito**: Perfil Personal — Companion Móvil PWA/APK (`v1.7.0` / `sw.js v22`), Backend FastAPI/SQLite y Frontend PC (Streamlit). La Cuenta Conjunta (Spec 010) no se ve afectada.
 - **Ítems de `BACKLOG.md` cubiertos**: `#1` (Modo Privacidad `👁️`), `#2` (Gastos Divididos y Compensación de Reembolsos / Bizums) y `#3` (Teclado Numérico con Calculadora Integrada `+, -, ÷2, =`).
 
 ---
@@ -56,20 +56,28 @@ Este paquete resuelve tres necesidades de altísima frecuencia en el uso diario 
   2. **Deducción directa sobre el gasto original (`E`)**: el gasto efectivo de `E` en su subcategoría y bloque pasa a ser `net_amount(E) = round(max(0.0, E.amount - sum(R.amount)), 2)`.
   3. **Imputación inter-ciclo (si el Bizum llega días después en el siguiente ciclo)**: el descuento de `R` se imputa siempre al **gasto original `E`** (en el ciclo de `E`), garantizando que nunca aparezca un gasto negativo en el ciclo siguiente.
   4. **Validación estricta (`HTTP 400`)**:
-     - Solo se puede vincular un reembolso a una transacción de **gasto** (no a un ingreso ni a otro reembolso).
+     - Solo se puede vincular un reembolso a una transacción de **gasto marcada como compartida (`is_reimbursable == True`)** (no a un ingreso, no a otro reembolso y no a gastos no compartidos).
      - `sum(reimbursements_for_E) + R.amount <= E.amount` (prohibido reembolsar más del importe pagado).
      - Si el gasto original `E` pertenece a una hucha personal y el reembolso reduciría el saldo de la hucha por debajo de `0,00 €`, aplica `validate_no_negative_fund_impact()` (`HTTP 400`).
-  5. **Borrado seguro**:
+  5. **Borrado seguro con bloqueo estricto (Opción A — `HTTP 400`)**:
      - Borrar un reembolso `R` restaura automáticamente el importe bruto/neto de `E`.
-     - Si se borra el gasto original `E`, sus reembolsos vinculados quedan desvinculados (`reimburses_transaction_id = NULL` vía `ondelete="SET NULL"`) con advertencia previa en la confirmación de borrado.
+     - **Bloqueo estricto de borrado sobre el gasto original `E`**: mientras `E` tenga uno o más reembolsos vinculados (`reimbursed_amount > 0`), el backend **prohíbe eliminar `E` (`HTTP 400`)** indicando que deben eliminarse primero los reembolsos asociados (evitando así convertir Bizums en ingresos fantasma o borrar apuntes en cascada sin revisión).
+  6. **Salvaguarda para despistes — Cambio retroactivo de estado `🤝 Compartido` (`PATCH`)**:
+     - Endpoints `PATCH /transactions/{id}/reimbursable` (PC) y `PATCH /api/mobile/transactions/{identifier}/reimbursable` (Móvil autenticado) permitiendo marcar o desmarcar `is_reimbursable` en cualquier gasto existente desde el historial de **ambas interfaces (PC y Móvil)**.
+     - Validación `HTTP 400`: solo aplicable a gastos (no a ingresos ni reembolsos), y prohibido desactivar (`False`) si el gasto ya tiene reembolsos vinculados (`reimbursed_amount > 0`).
 - **Interfaz PC (Streamlit — `personal_monthly_view.py`)**:
   - En el formulario de nueva transacción: checkbox opcional *"Compartido / Espero reembolso"* (`is_reimbursable`).
   - En el historial mensual:
     - Los gastos con reembolsos vinculados muestran claramente el desglose: **`90,00 € → Neto: 30,00 €`** *(Reembolsado: 60,00 €)* y badge `🤝 Pendiente reembolso` si está marcado como reembolsable y aún no compensado.
-    - Acción rápida **`💸 Reembolso`** (popover) en cada fila de gasto para registrar en 1 paso un Bizum/reembolso vinculado (`amount`, `date`, `description`) con validación en vivo del máximo reembolsable.
-- **Interfaz Móvil (PWA `v1.7.0` / `code: 18` / `sw.js v21`)**:
-  - En `Captura` (modo `Gasto`): píldora opcional discreta `🤝 Compartido` (`is_reimbursable`).
-  - En `Captura` (modo `Ingreso`): opción rápida **"🔗 Compensar un gasto reciente"** que despliega un selector con los gastos recientes de los últimos 30 días (priorizando los marcados como `🤝 Compartido` con saldo pendiente de reembolsar) y valida el importe máximo.
+    - Botón toggle rápido **`🤝`** en las filas de gasto para activar o desactivar el estado compartido a posteriori (deshabilitado si ya tiene reembolsos vinculados).
+    - Acción rápida **`💸 Reembolso`** (popover) visible **únicamente** en filas de gastos marcados como **`🤝 Compartido` (`is_reimbursable == True`)** con saldo pendiente `> 0`, asignando automáticamente por defecto la subcategoría canónica **`"Devoluciones y Reembolsos"`** y validando en vivo el máximo reembolsable.
+    - En el popover de borrado `🗑️`: si el gasto tiene reembolsos vinculados (`reimbursed_amount > 0`), muestra bloqueo/aviso explícito indicando que primero deben borrarse los reembolsos asociados.
+- **Interfaz Móvil (PWA `v1.7.0` / `code: 18` / `sw.js v22`)**:
+  - En `Captura` (modo `Gasto`): píldora opcional discreta `🤝 Compartido` (`is_reimbursable`); la fila de chips de conceptos frecuentes (`ConceptSuggestions.tsx`) se muestra a **100 % de ancho** debajo de la fila `[Input Concepto + 🤝 Compartido + 📷]` y excluye descripciones automáticas del sistema (`[Pauta%`) desde `get_mobile_catalog()`.
+  - En `Captura` (modo `Ingreso`): selector **"🔗 Compensar un gasto reciente (Bizum)"** visible **únicamente** cuando existen gastos marcados como **`🤝 Compartido` (`is_reimbursable === true`)** con saldo pendiente `> 0`. Al seleccionar uno, **autoselecciona automáticamente la subcategoría `"Devoluciones y Reembolsos"`** y valida que el importe no supere el pendiente.
+  - En `Historial` (`HistoryView.tsx` + `App.tsx`):
+    - Botón táctil **`🤝`** en filas de gasto para marcar/desmarcar como compartido a posteriori (online vía `PATCH` o local si `PENDING_SYNC`, bloqueado si ya tiene reembolsos vinculados).
+    - Al eliminar una transacción (`handleDeleteTransaction`): si tiene reembolsos vinculados bloquea el borrado (y revierte ante `HTTP 400` del servidor); tras borrado válido, **purga inmediatamente** el apunte de `transactions`, `historyCache` y `rawSummariesMap` (recalculando totales en caché offline) y lanza `refreshHeavyData(true)` si el servidor está online para evitar registros fantasma en Calendario/Buscar/Reembolsos.
   - En `Mi Mes`, `Historial`, `Buscar` y `DayTransactionsSheet`: muestran el **importe neto** del gasto compensado (con detalle del reembolso vinculado) y respetan `net_amount` en el Donut, barras 50/30/20, calendarios y gráfico lineal (tanto online como offline en `offlineEngine.ts` y `monthlyAnalytics.ts`).
 
 ---
@@ -78,4 +86,4 @@ Este paquete resuelve tres necesidades de altísima frecuencia en el uso diario 
 
 1. **Modo Privacidad (`RF-1`)**: activar `👁️` enmascara el 100 % de importes en las 5 pestañas y modales, persiste tras recargar la PWA y deja visible únicamente la cifra en tecleo activo en `Captura`.
 2. **Calculadora (`RF-2`)**: `47,80 ÷ 2` produce `23,90`; `12,40 + 3,50` produce `15,90`; `20 - 5,50` produce `14,50`; división por 0 y valores negativos se manejan sin errores ni `NaN`.
-3. **Reembolsos (`RF-3`)**: con un gasto de `90 €` en Deseos y `60 €` en Bizums vinculados, `Ingresos Netos` no cambia, `Deseos` computa exactamente `30,00 €`, intentar vincular `40 €` extra devuelve `HTTP 400`, y PC + Móvil (`v1.7.0`) coinciden al céntimo.
+3. **Reembolsos (`RF-3`)**: con un gasto marcado como `🤝 Compartido` de `90 €` en Deseos y `60 €` en Bizums vinculados (asignados automáticamente a `Devoluciones y Reembolsos`), `Ingresos Netos` no cambia, `Deseos` computa exactamente `30,00 €`, intentar vincular `40 €` extra o vincular sobre un gasto no compartido devuelve `HTTP 400`, intentar borrar el gasto mientras tenga Bizums vinculados devuelve `HTTP 400`, el toggle `🤝` funciona en ambos historiales (PC y Móvil), el borrado purga al instante todas las cachés móviles sin dejar registros fantasma, y PC + Móvil (`v1.7.0` / `sw.js v22`) coinciden al céntimo.

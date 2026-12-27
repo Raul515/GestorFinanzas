@@ -139,7 +139,7 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 | **017** | Unificación SSOT y Modularización (Fases 1–6) | Completada | Eliminación de duplicados PC/Backend/Móvil, mixins y desacoplamiento de vistas. |
 | **018** | Estado Fondos / Huchas y Ciclo `BASE` | Completada | Fusionada en `develop` (`aa1d4c1`) y rama `feat/spec-018-estado-fondos-huchas` eliminada. |
 | **019** | Ciclo Financiero Configurable (Nómina) | Completada | Fusionada en `develop` y rama efímera eliminada; QA aislado 100 % PASS (`51.156` días, 61/61 pytest, `/browser` PC + Móvil `v1.6.0` / `sw.js` `v20`). |
-| **020** | Paquete A1: Privacidad, Calc. y Reembolsos | Completada | Fases 1–3 en `feat/spec-020-privacidad-calculadora-reembolsos` (Privacidad `👁️`, calculadora teclado y reembolsos Bizum netos PC + Móvil `v1.7.0` / `sw.js` `v21`, pendiente de fusión a `develop`). |
+| **020** | Paquete A1: Privacidad, Calc. y Reembolsos | En desarrollo | Fases 1–3 completadas en `feat/spec-020-privacidad-calculadora-reembolsos`; Fase 4 de refinamiento QA (`sw.js` `v22`) definida y pendiente de implementación. |
 
 ---
 
