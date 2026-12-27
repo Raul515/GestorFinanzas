@@ -42,7 +42,7 @@ Ejecución estrictamente **fase a fase** en la rama `feat/spec-021-edicion-histo
 
 ---
 
-## Fase 3: Companion Móvil (`v1.8.0` / `code: 19` / `sw.js v23`) — Historial Unificado Agrupado, *Swipe* (`✏️ / ⚡ Atajo / 🗑️`), Cola Offline `PENDING_EDITS` y Buscador de Eventos `#` (Pendiente)
+## Fase 3: Companion Móvil (`v1.8.0` / `code: 19` / `sw.js v23`) — Historial Unificado Agrupado, *Swipe* (`✏️ / ⚡ Atajo / 🗑️`), Cola Offline `PENDING_EDITS` y Buscador de Eventos `#` (Completada)
 
 - **Objetivo**: Completar la experiencia móvil moderna en `Captura`, `Historial` y `Buscar` con operativa 100 % online y offline.
 - **Entregables**:

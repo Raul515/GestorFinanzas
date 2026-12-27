@@ -219,6 +219,7 @@ export const syncTransactionsWithBackend = async (
       is_reimbursable: Boolean(t.is_reimbursable),
       reimburses_transaction_id: t.reimburses_transaction_id ?? null,
       reimburses_mobile_event_id: t.reimburses_mobile_event_id ?? null,
+      tags: t.tags || [],
     })),
   };
 
@@ -465,6 +466,81 @@ export const updateMobileTransactionReimbursable = async (
     return {
       ok: false,
       errorMessage: "Sin conexión con el servidor para actualizar este movimiento sincronizado.",
+    };
+  }
+};
+
+export interface UpdateMobileTransactionPayload {
+  date?: string;
+  amount?: number;
+  description?: string;
+  subcategory_id?: number;
+  subcategory_name?: string;
+  type?: "EXPENSE" | "INCOME";
+  is_reimbursable?: boolean;
+  tags?: string[];
+  receipt_base64?: string | null;
+  remove_receipt?: boolean;
+}
+
+export interface UpdateMobileTransactionResult {
+  ok: boolean;
+  item?: HistoricalTransactionItem;
+  isUnauthorized?: boolean;
+  isValidationError?: boolean;
+  isNetworkError?: boolean;
+  errorMessage?: string;
+}
+
+export const updateMobileTransaction = async (
+  idOrEventId: string | number,
+  payload: UpdateMobileTransactionPayload
+): Promise<UpdateMobileTransactionResult> => {
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/transactions/${encodeURIComponent(String(idOrEventId))}`,
+      {
+        method: "PUT",
+        headers: {
+          ...getCommonHeaders(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      },
+      10000
+    );
+
+    if (isAuthError(res.status)) {
+      return {
+        ok: false,
+        isUnauthorized: true,
+        errorMessage: "Token de emparejamiento inválido o expirado.",
+      };
+    }
+
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      return { ok: true, item: data as HistoricalTransactionItem };
+    }
+
+    if (res.status === 400 || res.status === 404 || res.status === 422) {
+      return {
+        ok: false,
+        isValidationError: true,
+        errorMessage: data.detail || `Error al editar el movimiento (HTTP ${res.status}).`,
+      };
+    }
+
+    return {
+      ok: false,
+      errorMessage: data.detail || `Error HTTP ${res.status} al editar el movimiento.`,
+    };
+  } catch (err) {
+    console.warn("Error de red en updateMobileTransaction:", err);
+    return {
+      ok: false,
+      isNetworkError: true,
+      errorMessage: "Sin conexión con el servidor. La edición se encolará localmente.",
     };
   }
 };

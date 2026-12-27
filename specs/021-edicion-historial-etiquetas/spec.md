@@ -1,6 +1,6 @@
 # Especificación 021: Paquete A2 — Edición Completa de Movimientos, Historial Agrupado con Swipe-to-Action y Etiquetas Libres (`#hashtags`)
 
-- **Estado**: Aprobada (Pendiente de iniciar Fase 1 en rama `feat/spec-021-edicion-historial-etiquetas`)
+- **Estado**: Implementada (Fases 1–3 completadas; pendiente de validación real y fusión a `develop`)
 - **Rama de trabajo**: `feat/spec-021-edicion-historial-etiquetas` (nacida de `develop`)
 - **Ámbito**: Perfil Personal — Backend FastAPI/SQLite, Frontend PC (Streamlit) y Companion Móvil PWA/APK (`v1.8.0` / `code: 19` / `sw.js v23`). La Cuenta Conjunta (Spec 010) no se ve afectada.
 - **Ítems de `BACKLOG.md` cubiertos**: `#1` (Edición de Movimientos + *Swipe-to-Action* + Historial Agrupado por Día `F3 + B3`) y `#2` (Etiquetas / Hashtags Libres `#viaje-roma`, `#navidad`, `#coche`).

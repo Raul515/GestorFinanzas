@@ -67,6 +67,9 @@ declare module "react/jsx-runtime" {
   export const jsxs: any;
   export const Fragment: any;
   export namespace JSX {
+    interface IntrinsicAttributes {
+      key?: any;
+    }
     interface IntrinsicElements {
       [elemName: string]: any;
     }
@@ -78,6 +81,9 @@ declare module "react/jsx-dev-runtime" {
   export const jsxDEV: any;
   export const Fragment: any;
   export namespace JSX {
+    interface IntrinsicAttributes {
+      key?: any;
+    }
     interface IntrinsicElements {
       [elemName: string]: any;
     }
@@ -94,6 +100,9 @@ declare global {
     type ReactNode = any;
   }
   namespace JSX {
+    interface IntrinsicAttributes {
+      key?: any;
+    }
     interface IntrinsicElements {
       [elemName: string]: any;
     }
@@ -147,6 +156,11 @@ declare module "lucide-react" {
   export const Divide: any;
   export const Equal: any;
   export const Minus: any;
+  export const Hash: any;
+  export const Save: any;
+  export const CalendarRange: any;
+  export const MoreVertical: any;
+  export const Pencil: any;
 }
 
 declare namespace NodeJS {

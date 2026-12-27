@@ -1,54 +1,116 @@
 import { useMemo, useState } from "react";
-import { RefreshCw, Trash2, CheckCircle2, Clock, Download, ArrowUpRight, AlertTriangle, Camera, Users } from "lucide-react";
-import { HistoricalTransactionItem, MobileTransaction } from "../types";
-import { getSubcategoryEmoji } from "../utils/categories";
-import { formatDateDisplay, formatEuro } from "../utils/formatters";
+import {
+  RefreshCw,
+  CheckCircle2,
+  Clock,
+  Download,
+  AlertTriangle,
+  Camera,
+  Users,
+  CalendarRange,
+} from "lucide-react";
+import {
+  HistoricalTransactionItem,
+  MobileCycleRuleItem,
+  MobileTransaction,
+  QueuedTransactionEdit,
+  SubcategoryItem,
+  UnifiedTransactionItem,
+} from "../types";
+import { classifyBudgetBlock, ExpenseBudgetBlock } from "../utils/categories";
+import { formatDateDisplay, formatEuro, getLocalDateString } from "../utils/formatters";
+import { getCurrentFinancialMonthString, getCycleDateRange } from "../utils/financialCycle";
 import { usePrivacyMode } from "../context/PrivacyContext";
-import { getReceiptImageUrl } from "../services/api";
 import { isLinkedMobileReimbursement } from "../services/offlineEngine";
 import { ReceiptViewerModal } from "./ReceiptViewerModal";
+import { SwipeableTransactionCard } from "./SwipeableTransactionCard";
 
 interface HistoryViewProps {
   transactions: MobileTransaction[];
   historyCache?: HistoricalTransactionItem[];
+  subcategories: SubcategoryItem[];
+  cycleRules?: MobileCycleRuleItem[];
+  pendingEdits?: QueuedTransactionEdit[];
   isSyncing: boolean;
   onTriggerSync: () => void;
-  onDeleteTransaction: (tx: MobileTransaction) => void;
-  onToggleReimbursable?: (tx: MobileTransaction, nextValue: boolean) => Promise<void> | void;
+  onEditTransaction: (item: UnifiedTransactionItem) => void;
+  onDeleteTransaction: (item: UnifiedTransactionItem) => void;
+  onCreatePreset?: (item: UnifiedTransactionItem) => void;
+  onToggleReimbursable?: (item: UnifiedTransactionItem, nextValue: boolean) => Promise<void> | void;
   onExportJson: () => void;
 }
+
+const getDayLabel = (isoDate: string, todayIso: string, yesterdayIso: string): string => {
+  if (isoDate === todayIso) return "Hoy";
+  if (isoDate === yesterdayIso) return "Ayer";
+  return formatDateDisplay(isoDate);
+};
 
 export const HistoryView = ({
   transactions,
   historyCache = [],
+  subcategories,
+  cycleRules,
+  pendingEdits = [],
   isSyncing,
   onTriggerSync,
+  onEditTransaction,
   onDeleteTransaction,
+  onCreatePreset,
   onToggleReimbursable,
   onExportJson,
 }: HistoryViewProps) => {
   usePrivacyMode();
-  const [txToDelete, setTxToDelete] = useState<MobileTransaction | null>(null);
+  const [itemToDelete, setItemToDelete] = useState<UnifiedTransactionItem | null>(null);
   const [viewingReceipt, setViewingReceipt] = useState<string | null>(null);
+  const [openSwipeKey, setOpenSwipeKey] = useState<string | null>(null);
 
-  const pendingTx = transactions.filter((t) => t.status === "PENDING_SYNC");
-  const errorTx = transactions.filter((t) => t.status === "SYNC_ERROR");
-  const syncedTx = transactions.filter((t) => t.status === "SYNCED");
+  // Filtros rápidos (RF-2)
+  const [scopeFilter, setScopeFilter] = useState<"CYCLE" | "ALL_12M">("CYCLE");
+  const [onlyWithReceipt, setOnlyWithReceipt] = useState(false);
+  const [onlyIncome, setOnlyIncome] = useState(false);
+  const [onlyShared, setOnlyShared] = useState(false);
+  const [blockFilter, setBlockFilter] = useState<ExpenseBudgetBlock | null>(null);
+
+  const todayIso = useMemo(() => getLocalDateString(), []);
+  const yesterdayIso = useMemo(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    return getLocalDateString(d);
+  }, []);
+
+  const activeCycleRange = useMemo(() => {
+    const curMonth = getCurrentFinancialMonthString(cycleRules);
+    return getCycleDateRange(curMonth, cycleRules);
+  }, [cycleRules]);
+
+  const subcatById = useMemo(
+    () => new Map(subcategories.map((s) => [s.id, s])),
+    [subcategories]
+  );
+
+  const pendingEditMap = useMemo(() => {
+    const map = new Map<string, QueuedTransactionEdit>();
+    pendingEdits.forEach((e) => {
+      map.set(e.identifier, e);
+      if (e.mobile_event_id) map.set(e.mobile_event_id, e);
+      if (e.server_id) map.set(String(e.server_id), e);
+    });
+    return map;
+  }, [pendingEdits]);
 
   const serverMetaByEvt = useMemo(() => {
     const map = new Map<string, HistoricalTransactionItem>();
     for (const h of historyCache) {
-      if (h.mobile_event_id) {
-        map.set(h.mobile_event_id, h);
-      }
+      if (h.mobile_event_id) map.set(h.mobile_event_id, h);
     }
     return map;
   }, [historyCache]);
 
-  const localReimbByEvt = useMemo(() => {
+  const localPendingReimbByEvt = useMemo(() => {
     const map = new Map<string, number>();
     for (const t of transactions) {
-      if (t.status === "SYNC_ERROR" || !isLinkedMobileReimbursement(t)) continue;
+      if (t.status !== "PENDING_SYNC" || !isLinkedMobileReimbursement(t)) continue;
       if (t.reimburses_mobile_event_id) {
         const k = t.reimburses_mobile_event_id.trim();
         map.set(k, Math.round(((map.get(k) || 0) + (Number(t.amount) || 0)) * 100) / 100);
@@ -57,87 +119,300 @@ export const HistoryView = ({
     return map;
   }, [transactions]);
 
-  const getEffectiveReimbursedForTx = (tx: MobileTransaction): number => {
-    if (isLinkedMobileReimbursement(tx) || tx.type === "INCOME") return 0;
-    const srv = tx.event_id ? serverMetaByEvt.get(tx.event_id) : undefined;
-    const srvReimb = Number(srv?.reimbursed_amount || 0);
-    const pendingLocalReimb = transactions
-      .filter(
-        (r) =>
-          r.status === "PENDING_SYNC" &&
-          isLinkedMobileReimbursement(r) &&
-          ((r.reimburses_mobile_event_id && r.reimburses_mobile_event_id === tx.event_id) ||
-            (srv && srv.id > 0 && r.reimburses_transaction_id === srv.id))
-      )
-      .reduce((acc, r) => acc + (Number(r.amount) || 0), 0);
-    if (srv) {
-      return Math.round(Math.min(tx.amount, srvReimb + pendingLocalReimb) * 100) / 100;
+  const localPendingReimbById = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const t of transactions) {
+      if (t.status !== "PENDING_SYNC" || !isLinkedMobileReimbursement(t)) continue;
+      if (t.reimburses_transaction_id && t.reimburses_transaction_id > 0) {
+        const idK = Number(t.reimburses_transaction_id);
+        map.set(idK, Math.round(((map.get(idK) || 0) + (Number(t.amount) || 0)) * 100) / 100);
+      }
     }
-    return Math.round(Math.min(tx.amount, localReimbByEvt.get(tx.event_id) || 0) * 100) / 100;
+    return map;
+  }, [transactions]);
+
+  // Convertir transacciones locales en formato unificado
+  const buildLocalUnified = (tx: MobileTransaction): UnifiedTransactionItem => {
+    const srv = tx.event_id ? serverMetaByEvt.get(tx.event_id) : undefined;
+    const isReimb = isLinkedMobileReimbursement(tx);
+    const srvReimb = Number(srv?.reimbursed_amount || 0);
+    const localReimb =
+      (tx.event_id ? localPendingReimbByEvt.get(tx.event_id) || 0 : 0) +
+      (srv?.id ? localPendingReimbById.get(srv.id) || 0 : 0);
+    const effReimb =
+      isReimb || tx.type === "INCOME"
+        ? 0
+        : Math.round(Math.min(tx.amount, srvReimb + localReimb) * 100) / 100;
+    const subObj = subcatById.get(tx.subcategory_id);
+    const pendingEdit = pendingEditMap.get(tx.event_id) || (srv?.id ? pendingEditMap.get(String(srv.id)) : undefined);
+    const effAmount = pendingEdit?.amount ?? tx.amount;
+
+    return {
+      key: `mob:${tx.event_id}`,
+      identifier: tx.event_id,
+      serverId: srv?.id ?? null,
+      mobileEventId: tx.event_id,
+      date: pendingEdit?.date ?? tx.date,
+      amount: effAmount,
+      description: pendingEdit?.description ?? tx.description,
+      type: pendingEdit?.type ?? (isReimb || tx.type === "INCOME" ? "INCOME" : "EXPENSE"),
+      subcategory_id: pendingEdit?.subcategory_id ?? tx.subcategory_id,
+      subcategory_name: pendingEdit?.subcategory_name ?? tx.subcategory_name,
+      category_name: subObj?.category_name || srv?.category_name || "Cuenta Personal",
+      status: tx.status,
+      hasPendingEdit: Boolean(pendingEdit),
+      receipt_base64: pendingEdit?.remove_receipt ? null : pendingEdit?.receipt_base64 ?? tx.receipt_base64,
+      receipt_filename: pendingEdit?.remove_receipt ? null : tx.receipt_filename ?? srv?.receipt_filename,
+      receipt_url: pendingEdit?.remove_receipt ? null : srv?.receipt_url,
+      is_reimbursable: pendingEdit?.is_reimbursable ?? Boolean(tx.is_reimbursable),
+      reimburses_transaction_id: tx.reimburses_transaction_id ?? null,
+      reimburses_mobile_event_id: tx.reimburses_mobile_event_id ?? null,
+      reimbursed_amount: effReimb,
+      net_amount: isReimb ? effAmount : Math.round(Math.max(0, effAmount - effReimb) * 100) / 100,
+      tags: pendingEdit?.tags ?? tx.tags ?? srv?.tags ?? [],
+      origin: "MOBILE",
+      rawLocal: tx,
+      rawServer: srv,
+    };
   };
 
-  const totalExpenses = transactions
-    .filter((t) => t.status !== "SYNC_ERROR" && t.type !== "INCOME" && !isLinkedMobileReimbursement(t))
-    .reduce((sum, t) => {
-      const reimb = getEffectiveReimbursedForTx(t);
-      return sum + Math.max(0, (Number(t.amount) || 0) - reimb);
-    }, 0);
-  const totalIncome = transactions
-    .filter((t) => t.status !== "SYNC_ERROR" && t.type === "INCOME" && !isLinkedMobileReimbursement(t))
-    .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+  const pendingItems = useMemo(
+    () =>
+      transactions
+        .filter((t) => t.status === "PENDING_SYNC")
+        .map(buildLocalUnified)
+        .sort((a, b) => b.date.localeCompare(a.date)),
+    [transactions, serverMetaByEvt, localPendingReimbByEvt, localPendingReimbById, pendingEditMap, subcatById]
+  );
 
-  const txToDeleteReimbursed = txToDelete ? getEffectiveReimbursedForTx(txToDelete) : 0;
-  const isDeleteBlocked = txToDeleteReimbursed > 0;
+  const errorItems = useMemo(
+    () => transactions.filter((t) => t.status === "SYNC_ERROR").map(buildLocalUnified),
+    [transactions, serverMetaByEvt, pendingEditMap, subcatById]
+  );
+
+  // Feed Unificado PC + Móvil (Opción 1A: combina historyCache + transacciones sincronizadas/locales deduplicadas)
+  const unifiedFeed = useMemo(() => {
+    const byEventId = new Set<string>();
+    const list: UnifiedTransactionItem[] = [];
+
+    // 1. Incluir todos los registros del servidor (PC + Móvil ya sincronizados)
+    for (const h of historyCache) {
+      if (h.mobile_event_id) byEventId.add(h.mobile_event_id);
+      const pendingEdit =
+        (h.mobile_event_id ? pendingEditMap.get(h.mobile_event_id) : undefined) ||
+        pendingEditMap.get(String(h.id));
+      const isReimb = h.reimburses_transaction_id != null || Boolean(h.reimburses_mobile_event_id);
+      const localExtraReimb =
+        (h.mobile_event_id ? localPendingReimbByEvt.get(h.mobile_event_id) || 0 : 0) +
+        (h.id > 0 ? localPendingReimbById.get(h.id) || 0 : 0);
+      const effAmount = pendingEdit?.amount ?? h.amount;
+      const effReimb =
+        isReimb || h.type === "INCOME"
+          ? 0
+          : Math.round(Math.min(effAmount, (Number(h.reimbursed_amount) || 0) + localExtraReimb) * 100) / 100;
+
+      list.push({
+        key: h.mobile_event_id ? `srv:${h.mobile_event_id}` : `srv-id:${h.id}`,
+        identifier: h.mobile_event_id || String(h.id),
+        serverId: h.id,
+        mobileEventId: h.mobile_event_id || null,
+        date: pendingEdit?.date ?? h.date,
+        amount: effAmount,
+        description: pendingEdit?.description ?? h.description,
+        type: pendingEdit?.type ?? (h.type === "INCOME" || isReimb ? "INCOME" : "EXPENSE"),
+        subcategory_id: pendingEdit?.subcategory_id ?? h.subcategory_id,
+        subcategory_name: pendingEdit?.subcategory_name ?? h.subcategory_name,
+        category_name: h.category_name,
+        status: "SYNCED",
+        hasPendingEdit: Boolean(pendingEdit),
+        receipt_base64: pendingEdit?.remove_receipt ? null : pendingEdit?.receipt_base64 ?? null,
+        receipt_filename: pendingEdit?.remove_receipt ? null : h.receipt_filename,
+        receipt_url: pendingEdit?.remove_receipt ? null : h.receipt_url,
+        is_reimbursable: pendingEdit?.is_reimbursable ?? Boolean(h.is_reimbursable),
+        reimburses_transaction_id: h.reimburses_transaction_id ?? null,
+        reimburses_mobile_event_id: h.reimburses_mobile_event_id ?? null,
+        reimbursed_amount: effReimb,
+        net_amount: isReimb ? effAmount : Math.round(Math.max(0, effAmount - effReimb) * 100) / 100,
+        tags: pendingEdit?.tags ?? h.tags ?? [],
+        origin: h.mobile_event_id ? "MOBILE" : "PC",
+        rawServer: h,
+      });
+    }
+
+    // 2. Añadir transacciones locales SYNCED que aún no hayan entrado en historyCache
+    for (const tx of transactions) {
+      if (tx.status !== "SYNCED" || byEventId.has(tx.event_id)) continue;
+      byEventId.add(tx.event_id);
+      list.push(buildLocalUnified(tx));
+    }
+
+    return list.sort((a, b) => {
+      const cmpDate = b.date.localeCompare(a.date);
+      if (cmpDate !== 0) return cmpDate;
+      return (b.serverId || 0) - (a.serverId || 0);
+    });
+  }, [historyCache, transactions, pendingEditMap, localPendingReimbByEvt, localPendingReimbById, subcatById]);
+
+  // Aplicar filtros rápidos sobre el feed unificado
+  const filteredFeed = useMemo(() => {
+    return unifiedFeed.filter((item) => {
+      if (scopeFilter === "CYCLE") {
+        if (item.date < activeCycleRange.startDate || item.date > activeCycleRange.endDate) {
+          return false;
+        }
+      }
+      if (onlyWithReceipt && !(item.receipt_base64 || item.receipt_filename || item.receipt_url)) {
+        return false;
+      }
+      if (onlyIncome && item.type !== "INCOME") {
+        return false;
+      }
+      if (onlyShared && !item.is_reimbursable) {
+        return false;
+      }
+      if (blockFilter) {
+        if (item.type === "INCOME") return false;
+        const subObj = subcatById.get(item.subcategory_id);
+        const blk = classifyBudgetBlock(
+          subObj || { category_id: 0, category_name: item.category_name }
+        );
+        if (blk !== blockFilter) return false;
+      }
+      return true;
+    });
+  }, [unifiedFeed, scopeFilter, activeCycleRange, onlyWithReceipt, onlyIncome, onlyShared, blockFilter, subcatById]);
+
+  // Agrupación por día con cálculo neto diario
+  const groupedByDay = useMemo(() => {
+    const groups: Array<{
+      date: string;
+      label: string;
+      dayNetExpenses: number;
+      dayIncome: number;
+      items: UnifiedTransactionItem[];
+    }> = [];
+    const map = new Map<string, (typeof groups)[number]>();
+
+    for (const item of filteredFeed) {
+      let group = map.get(item.date);
+      if (!group) {
+        group = {
+          date: item.date,
+          label: getDayLabel(item.date, todayIso, yesterdayIso),
+          dayNetExpenses: 0,
+          dayIncome: 0,
+          items: [],
+        };
+        map.set(item.date, group);
+        groups.push(group);
+      }
+      group.items.push(item);
+
+      const isReimb =
+        item.reimburses_transaction_id != null || Boolean(item.reimburses_mobile_event_id);
+      if (!isReimb) {
+        if (item.type === "INCOME") {
+          group.dayIncome = Math.round((group.dayIncome + item.amount) * 100) / 100;
+        } else {
+          const net = typeof item.net_amount === "number" ? item.net_amount : item.amount;
+          group.dayNetExpenses = Math.round((group.dayNetExpenses + net) * 100) / 100;
+        }
+      }
+    }
+    return groups;
+  }, [filteredFeed, todayIso, yesterdayIso]);
+
+  // Totales de la vista filtrada (incluyendo pendientes locales si caen en el alcance)
+  const visibleTotals = useMemo(() => {
+    let expenses = 0;
+    let income = 0;
+    const allForSummary = [
+      ...pendingItems.filter((p) =>
+        scopeFilter === "CYCLE"
+          ? p.date >= activeCycleRange.startDate && p.date <= activeCycleRange.endDate
+          : true
+      ),
+      ...filteredFeed,
+    ];
+    for (const item of allForSummary) {
+      const isReimb =
+        item.reimburses_transaction_id != null || Boolean(item.reimburses_mobile_event_id);
+      if (isReimb) continue;
+      if (item.type === "INCOME") {
+        income += item.amount;
+      } else {
+        expenses += typeof item.net_amount === "number" ? item.net_amount : item.amount;
+      }
+    }
+    return {
+      expenses: Math.round(expenses * 100) / 100,
+      income: Math.round(income * 100) / 100,
+    };
+  }, [pendingItems, filteredFeed, scopeFilter, activeCycleRange]);
+
+  const totalPendingOps = pendingItems.length + pendingEdits.length;
+  const isDeleteBlocked = Number(itemToDelete?.reimbursed_amount || 0) > 0;
 
   const handleConfirmDelete = () => {
-    if (txToDelete && !isDeleteBlocked) {
-      onDeleteTransaction(txToDelete);
-      setTxToDelete(null);
+    if (itemToDelete && !isDeleteBlocked) {
+      onDeleteTransaction(itemToDelete);
+      setItemToDelete(null);
     }
   };
 
   return (
-    <div className="flex-1 flex flex-col max-w-sm mx-auto w-full px-3 py-2.5 overflow-y-auto no-scrollbar gap-3.5 relative">
-      {/* Tarjeta de Resumen y Estado de Sincronización */}
-      <div className="p-4 rounded-2xl bg-[#0F172A] border border-white/[0.08] flex flex-col gap-3 shadow-sm">
-        <div className="flex items-center justify-between">
+    <div className="flex-1 flex flex-col max-w-sm mx-auto w-full px-3 py-2.5 overflow-y-auto no-scrollbar gap-3 relative">
+      {/* Tarjeta de Resumen y Sincronización */}
+      <div className="p-3.5 rounded-2xl bg-[#0F172A] border border-white/[0.08] flex flex-col gap-2.5 shadow-sm">
+        <div className="flex items-center justify-between gap-2">
           <div>
-            <div className="text-[11px] text-slate-400 font-medium">Gastos en Memoria Local</div>
-            <div className="text-xl font-black text-slate-100 font-mono tracking-tight mt-0.5">
-              -{formatEuro(totalExpenses)}
+            <div className="text-[10.5px] text-slate-400 font-semibold">
+              {scopeFilter === "CYCLE" ? "Gasto Neto en Este Ciclo" : "Gasto Neto (12 meses)"}
             </div>
-            {totalIncome > 0 && (
+            <div className="text-xl font-black text-slate-100 font-mono tracking-tight mt-0.5">
+              -{formatEuro(visibleTotals.expenses)}
+            </div>
+            {visibleTotals.income > 0 && (
               <div className="text-[10.5px] font-bold text-emerald-400 font-mono mt-0.5">
-                Ingresos: +{formatEuro(totalIncome)}
+                Ingresos: +{formatEuro(visibleTotals.income)}
               </div>
             )}
           </div>
 
           <button
             type="button"
-            disabled={isSyncing || pendingTx.length === 0}
+            disabled={isSyncing || totalPendingOps === 0}
             onClick={onTriggerSync}
-            className={`flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-black transition-all shadow-sm ${
-              pendingTx.length > 0
+            className={`flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-black transition-all shadow-sm shrink-0 ${
+              totalPendingOps > 0
                 ? "bg-emerald-500 hover:bg-emerald-400 text-slate-950 active:scale-95 shadow-[0_0_12px_rgba(16,185,129,0.3)]"
                 : "bg-[#172033] text-slate-500 cursor-not-allowed border border-white/[0.04]"
             }`}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? "animate-spin" : ""}`} />
-            <span>{isSyncing ? "Enviando..." : pendingTx.length > 0 ? `Subir (${pendingTx.length})` : "Al día"}</span>
+            <span>
+              {isSyncing
+                ? "Enviando..."
+                : totalPendingOps > 0
+                ? `Subir (${totalPendingOps})`
+                : "Al día"}
+            </span>
           </button>
         </div>
 
-        {/* Barra de estado y exportación JSON */}
-        <div className="pt-2.5 border-t border-white/[0.06] flex items-center justify-between text-xs text-slate-400">
+        <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-xs text-slate-400">
           <span className="flex items-center gap-1.5">
             <span
               className={`w-2 h-2 rounded-full ${
-                pendingTx.length > 0 ? "bg-amber-400 animate-pulse shadow-[0_0_6px_rgba(251,191,36,0.6)]" : "bg-emerald-400"
+                totalPendingOps > 0
+                  ? "bg-amber-400 animate-pulse shadow-[0_0_6px_rgba(251,191,36,0.6)]"
+                  : "bg-emerald-400"
               }`}
             />
-            <span className="text-[11.5px] font-medium text-slate-300">
-              {pendingTx.length > 0 ? `${pendingTx.length} pendientes de subir` : "Todo sincronizado"}
+            <span className="text-[11px] font-medium text-slate-300">
+              {totalPendingOps > 0
+                ? `${pendingItems.length} nuevos · ${pendingEdits.length} edic. pendientes`
+                : "Todo sincronizado"}
             </span>
           </span>
           <button
@@ -151,289 +426,193 @@ export const HistoryView = ({
         </div>
       </div>
 
-      {/* Sección 1: Gastos Pendientes de Sincronizar */}
-      <div>
-        <div className="flex items-center justify-between px-1 mb-2">
-          <h4 className="text-[11px] font-extrabold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
-            <Clock className="w-3.5 h-3.5" />
-            <span>Pendientes de Subir ({pendingTx.length})</span>
-          </h4>
-        </div>
-
-        {pendingTx.length === 0 ? (
-          <div className="p-4 rounded-2xl bg-[#0F172A] border border-white/[0.06] text-center text-xs text-slate-500">
-            No hay movimientos pendientes en la memoria local.
-          </div>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {pendingTx.map((tx) => {
-              const emoji = getSubcategoryEmoji(tx.subcategory_name);
-              return (
-                <div
-                  key={tx.event_id}
-                  className="p-3 rounded-2xl bg-[#0F172A] border border-amber-500/25 flex items-center justify-between gap-3 shadow-sm"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-lg shrink-0">
-                      {emoji}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-slate-100 truncate flex items-center gap-1.5">
-                        <span className="truncate">{tx.description}</span>
-                        {isLinkedMobileReimbursement(tx) ? (
-                          <span className="px-1.5 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[9px] font-extrabold shrink-0">
-                            💸 Reembolso
-                          </span>
-                        ) : tx.is_reimbursable ? (
-                          <span className="px-1.5 py-0.5 rounded-md bg-sky-500/10 border border-sky-500/25 text-sky-300 text-[9px] font-bold shrink-0">
-                            🤝
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="text-[10.5px] text-slate-400 flex items-center gap-1.5 mt-0.5">
-                        <span className="truncate">{tx.subcategory_name}</span>
-                        <span className="text-slate-600">•</span>
-                        <span>{formatDateDisplay(tx.date)}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {tx.receipt_base64 && (
-                      <button
-                        type="button"
-                        onClick={() => setViewingReceipt(tx.receipt_base64 || null)}
-                        className="p-1.5 rounded-xl text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 hover:bg-emerald-500/20 active:scale-95 transition-all"
-                        title="Ver foto del ticket"
-                      >
-                        <Camera className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                    {(() => {
-                      const isReimb = isLinkedMobileReimbursement(tx);
-                      const reimbAmt = getEffectiveReimbursedForTx(tx);
-                      const netAmt = Math.max(0, tx.amount - reimbAmt);
-                      const canToggleShared = !isReimb && tx.type !== "INCOME" && reimbAmt <= 0 && Boolean(onToggleReimbursable);
-                      return (
-                        <>
-                          {canToggleShared && (
-                            <button
-                              type="button"
-                              onClick={() => onToggleReimbursable?.(tx, !tx.is_reimbursable)}
-                              className={`p-1.5 rounded-xl border active:scale-95 transition-all ${
-                                tx.is_reimbursable
-                                  ? "bg-sky-500/20 border-sky-400/50 text-sky-300"
-                                  : "bg-[#172033] border-white/[0.07] text-slate-500 hover:text-sky-300"
-                              }`}
-                              title={
-                                tx.is_reimbursable
-                                  ? "Quitar marca de gasto compartido"
-                                  : "Marcar como gasto compartido (para vincular Bizums)"
-                              }
-                            >
-                              <Users className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          <div className="text-right">
-                            <span className={`font-mono font-black text-sm ${isReimb ? "text-sky-400" : tx.type === "INCOME" ? "text-emerald-400" : "text-amber-300"}`}>
-                              {tx.type === "INCOME" || isReimb ? "+" : "-"}{formatEuro(reimbAmt > 0 ? netAmt : tx.amount)}
-                            </span>
-                            {reimbAmt > 0 && (
-                              <div className="text-[9.5px] text-slate-400 font-mono">
-                                Bruto: {formatEuro(tx.amount)}
-                              </div>
-                            )}
-                          </div>
-                        </>
-                      );
-                    })()}
-                    <button
-                      type="button"
-                      title="Eliminar gasto"
-                      onClick={() => setTxToDelete(tx)}
-                      className="p-1.5 rounded-xl text-slate-500 hover:text-rose-400 active:bg-white/[0.06] transition-colors"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* Sección 1b: Errores de Validación (Cola Envenenada) */}
-      {errorTx.length > 0 && (
+      {/* Bloque superior: Pendientes de sincronizar (solo si existen) */}
+      {pendingItems.length > 0 && (
         <div>
-          <div className="flex items-center justify-between px-1 mb-2">
-            <h4 className="text-[11px] font-extrabold uppercase tracking-wider text-rose-400 flex items-center gap-1.5">
-              <AlertTriangle className="w-3.5 h-3.5" />
-              <span>Rechazados por Validación ({errorTx.length})</span>
+          <div className="flex items-center justify-between px-1 mb-1.5">
+            <h4 className="text-[11px] font-extrabold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5" />
+              <span>Pendientes de Subir ({pendingItems.length})</span>
             </h4>
           </div>
           <div className="flex flex-col gap-2">
-            {errorTx.map((tx) => {
-              const emoji = getSubcategoryEmoji(tx.subcategory_name);
-              return (
-                <div
-                  key={tx.event_id}
-                  className="p-3 rounded-2xl bg-[#0F172A] border border-rose-500/35 flex items-center justify-between gap-3 shadow-sm"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-lg shrink-0">
-                      {emoji}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-slate-100 truncate">{tx.description}</div>
-                      <div className="text-[10.5px] text-rose-300/80 flex items-center gap-1.5 mt-0.5">
-                        <span className="truncate">{tx.subcategory_name}</span>
-                        <span>•</span>
-                        <span>{formatDateDisplay(tx.date)}</span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="font-mono font-black text-sm text-rose-400">
-                      {tx.type === "INCOME" ? "+" : "-"}{formatEuro(tx.amount)}
-                    </span>
-                    <button
-                      type="button"
-                      title="Eliminar apunte con error"
-                      onClick={() => setTxToDelete(tx)}
-                      className="p-1.5 rounded-xl text-rose-400 hover:text-rose-300 active:bg-white/[0.06] transition-colors"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+            {pendingItems.map((item) => (
+              <SwipeableTransactionCard
+                key={item.key}
+                item={item}
+                isOpen={openSwipeKey === item.key}
+                onOpenChange={(open) => setOpenSwipeKey(open ? item.key : null)}
+                showDate
+                onEdit={onEditTransaction}
+                onDelete={(it) => setItemToDelete(it)}
+                onCreatePreset={onCreatePreset}
+                onToggleReimbursable={onToggleReimbursable}
+                onViewReceipt={(url) => setViewingReceipt(url)}
+              />
+            ))}
           </div>
         </div>
       )}
 
-      {/* Sección 2: Gastos Sincronizados y Confirmados */}
-      <div>
-        <div className="flex items-center justify-between px-1 mb-2">
-          <h4 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Confirmados en Base de Datos ({syncedTx.length})</span>
-          </h4>
+      {/* Errores de validación (Cola Envenenada) */}
+      {errorItems.length > 0 && (
+        <div>
+          <div className="flex items-center justify-between px-1 mb-1.5">
+            <h4 className="text-[11px] font-extrabold uppercase tracking-wider text-rose-400 flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>Rechazados por Validación ({errorItems.length})</span>
+            </h4>
+          </div>
+          <div className="flex flex-col gap-2">
+            {errorItems.map((item) => (
+              <SwipeableTransactionCard
+                key={item.key}
+                item={item}
+                isOpen={openSwipeKey === item.key}
+                onOpenChange={(open) => setOpenSwipeKey(open ? item.key : null)}
+                showDate
+                onEdit={onEditTransaction}
+                onDelete={(it) => setItemToDelete(it)}
+                onViewReceipt={(url) => setViewingReceipt(url)}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Barra de Filtros Rápidos (Alcance + Tipo + Bloque) */}
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          <button
+            type="button"
+            onClick={() => setScopeFilter(scopeFilter === "CYCLE" ? "ALL_12M" : "CYCLE")}
+            className="px-2.5 py-1 rounded-full text-[10.5px] font-extrabold border bg-emerald-500/15 border-emerald-500/35 text-emerald-300 whitespace-nowrap shrink-0 flex items-center gap-1 active:scale-95 transition-all"
+          >
+            <CalendarRange className="w-3 h-3" />
+            <span>{scopeFilter === "CYCLE" ? "Este ciclo" : "Últimos 12 meses"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setOnlyWithReceipt((v) => !v)}
+            className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border whitespace-nowrap shrink-0 flex items-center gap-1 active:scale-95 transition-all ${
+              onlyWithReceipt
+                ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+                : "bg-[#0F172A] border-white/[0.08] text-slate-400"
+            }`}
+          >
+            <Camera className="w-3 h-3" />
+            <span>Ticket</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setOnlyIncome((v) => !v);
+              if (!onlyIncome) setBlockFilter(null);
+            }}
+            className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border whitespace-nowrap shrink-0 active:scale-95 transition-all ${
+              onlyIncome
+                ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+                : "bg-[#0F172A] border-white/[0.08] text-slate-400"
+            }`}
+          >
+            Ingresos
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setOnlyShared((v) => !v)}
+            className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border whitespace-nowrap shrink-0 flex items-center gap-1 active:scale-95 transition-all ${
+              onlyShared
+                ? "bg-sky-500/20 border-sky-400/50 text-sky-200"
+                : "bg-[#0F172A] border-white/[0.08] text-slate-400"
+            }`}
+          >
+            <Users className="w-3 h-3" />
+            <span>Compartidos</span>
+          </button>
+
+          {(
+            [
+              { key: "NEEDS", label: "Necesidad", activeCls: "bg-emerald-500/20 border-emerald-400/50 text-emerald-200" },
+              { key: "WANTS", label: "Deseo", activeCls: "bg-amber-500/20 border-amber-400/50 text-amber-200" },
+              { key: "SAVINGS", label: "Ahorro", activeCls: "bg-indigo-500/20 border-indigo-400/50 text-indigo-200" },
+            ] as const
+          ).map((b) => (
+            <button
+              key={b.key}
+              type="button"
+              onClick={() => {
+                setOnlyIncome(false);
+                setBlockFilter((prev) => (prev === b.key ? null : b.key));
+              }}
+              className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border whitespace-nowrap shrink-0 active:scale-95 transition-all ${
+                blockFilter === b.key
+                  ? b.activeCls
+                  : "bg-[#0F172A] border-white/[0.08] text-slate-400"
+              }`}
+            >
+              {b.label}
+            </button>
+          ))}
         </div>
 
-        {syncedTx.length === 0 ? (
-          <div className="p-4 rounded-2xl bg-[#0F172A] border border-white/[0.06] text-center text-xs text-slate-500">
-            Los movimientos subidos al PC aparecerán aquí.
-          </div>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {syncedTx.map((tx) => {
-              const emoji = getSubcategoryEmoji(tx.subcategory_name);
-              return (
-                <div
-                  key={tx.event_id}
-                  className="p-3 rounded-2xl bg-[#0F172A] border border-white/[0.08] flex items-center justify-between gap-3 text-xs shadow-sm"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-[#172033] border border-white/[0.06] flex items-center justify-center text-base shrink-0">
-                      {emoji}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="font-bold text-xs text-slate-200 truncate flex items-center gap-1.5">
-                        <span className="truncate">{tx.description}</span>
-                        {isLinkedMobileReimbursement(tx) ? (
-                          <span className="px-1.5 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[9px] font-extrabold shrink-0">
-                            💸 Reembolso
-                          </span>
-                        ) : tx.is_reimbursable ? (
-                          <span className="px-1.5 py-0.5 rounded-md bg-sky-500/10 border border-sky-500/25 text-sky-300 text-[9px] font-bold shrink-0">
-                            🤝
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="text-[10px] text-slate-400 flex items-center gap-1 mt-0.5">
-                        <span className="truncate">{tx.subcategory_name}</span>
-                        <span className="text-slate-600">•</span>
-                        <span>{formatDateDisplay(tx.date)}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {(tx.receipt_base64 || tx.receipt_filename) && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setViewingReceipt(
-                            tx.receipt_base64 || getReceiptImageUrl(tx.receipt_filename) || null
-                          )
-                        }
-                        className="p-1.5 rounded-xl text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 hover:bg-emerald-500/20 active:scale-95 transition-all"
-                        title="Ver foto del ticket"
-                      >
-                        <Camera className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                    {(() => {
-                      const isReimb = isLinkedMobileReimbursement(tx);
-                      const reimbAmt = getEffectiveReimbursedForTx(tx);
-                      const netAmt = Math.max(0, tx.amount - reimbAmt);
-                      const canToggleShared = !isReimb && tx.type !== "INCOME" && reimbAmt <= 0 && Boolean(onToggleReimbursable);
-                      return (
-                        <>
-                          {canToggleShared && (
-                            <button
-                              type="button"
-                              onClick={() => onToggleReimbursable?.(tx, !tx.is_reimbursable)}
-                              className={`p-1.5 rounded-xl border active:scale-95 transition-all ${
-                                tx.is_reimbursable
-                                  ? "bg-sky-500/20 border-sky-400/50 text-sky-300"
-                                  : "bg-[#172033] border-white/[0.07] text-slate-500 hover:text-sky-300"
-                              }`}
-                              title={
-                                tx.is_reimbursable
-                                  ? "Quitar marca de gasto compartido"
-                                  : "Marcar como gasto compartido (para vincular Bizums)"
-                              }
-                            >
-                              <Users className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          <div className="text-right">
-                            <div className="flex items-center justify-end gap-1 font-mono font-black text-sm">
-                              <span className={isReimb ? "text-sky-400" : tx.type === "INCOME" ? "text-emerald-400" : "text-slate-200"}>
-                                {tx.type === "INCOME" || isReimb ? "+" : "-"}{formatEuro(reimbAmt > 0 ? netAmt : tx.amount)}
-                              </span>
-                              <ArrowUpRight className={`w-3 h-3 ${tx.type === "INCOME" || isReimb ? "text-emerald-400" : "text-emerald-500"}`} />
-                            </div>
-                            {reimbAmt > 0 && (
-                              <div className="text-[9.5px] text-slate-400 font-mono">
-                                Bruto: {formatEuro(tx.amount)}
-                              </div>
-                            )}
-                          </div>
-                        </>
-                      );
-                    })()}
-                    <button
-                      type="button"
-                      title="Eliminar gasto sincronizado"
-                      onClick={() => setTxToDelete(tx)}
-                      className="p-1.5 rounded-xl text-slate-500 hover:text-rose-400 active:bg-white/[0.06] transition-colors"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+        <div className="flex items-center justify-between px-1">
+          <h4 className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Historial Unificado ({filteredFeed.length})</span>
+          </h4>
+          <span className="text-[9.5px] text-slate-500">Desliza ← o pulsa ⋯</span>
+        </div>
       </div>
 
+      {/* Feed Agrupado por Día */}
+      {groupedByDay.length === 0 ? (
+        <div className="p-5 rounded-2xl bg-[#0F172A] border border-white/[0.06] text-center text-xs text-slate-500">
+          No hay movimientos confirmados para los filtros actuales.
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3 pb-2">
+          {groupedByDay.map((group) => (
+            <div key={group.date} className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between px-1.5 pt-0.5">
+                <span className="text-[11px] font-extrabold text-slate-300 tracking-tight">
+                  {group.label}
+                </span>
+                <div className="flex items-center gap-2 font-mono text-[11px] font-bold">
+                  {group.dayIncome > 0 && (
+                    <span className="text-emerald-400">+{formatEuro(group.dayIncome)}</span>
+                  )}
+                  {group.dayNetExpenses > 0 && (
+                    <span className="text-slate-300">-{formatEuro(group.dayNetExpenses)}</span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                {group.items.map((item) => (
+                  <SwipeableTransactionCard
+                    key={item.key}
+                    item={item}
+                    isOpen={openSwipeKey === item.key}
+                    onOpenChange={(open) => setOpenSwipeKey(open ? item.key : null)}
+                    showDate={false}
+                    onEdit={onEditTransaction}
+                    onDelete={(it) => setItemToDelete(it)}
+                    onCreatePreset={onCreatePreset}
+                    onToggleReimbursable={onToggleReimbursable}
+                    onViewReceipt={(url) => setViewingReceipt(url)}
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Modal Táctil de Confirmación de Borrado */}
-      {txToDelete && (
+      {itemToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
           <div className="w-full max-w-xs rounded-2xl bg-[#0F172A] border border-rose-500/40 p-5 shadow-2xl flex flex-col gap-4">
             <div className="flex items-center gap-3">
@@ -441,53 +620,56 @@ export const HistoryView = ({
                 <AlertTriangle className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-sm font-extrabold text-slate-100">¿Eliminar gasto?</h3>
+                <h3 className="text-sm font-extrabold text-slate-100">¿Eliminar movimiento?</h3>
                 <p className="text-[11px] text-slate-400 leading-tight mt-0.5">
-                  {txToDelete.status === "PENDING_SYNC"
+                  {itemToDelete.status === "PENDING_SYNC"
                     ? "Se borrará de la memoria local del teléfono."
                     : "Se revertirá en la base de datos del ordenador."}
                 </p>
               </div>
             </div>
 
-            <div className="p-3 rounded-xl bg-[#070B12] border border-white/[0.08] flex items-center justify-between">
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-slate-200 truncate">{txToDelete.description}</div>
-                <div className="text-[10px] text-slate-400">{txToDelete.subcategory_name} • {formatDateDisplay(txToDelete.date)}</div>
+            <div className="p-3 rounded-xl bg-[#070B12] border border-white/[0.06] flex justify-between items-center text-xs">
+              <div className="min-w-0 pr-2">
+                <div className="font-bold text-slate-200 truncate">{itemToDelete.description}</div>
+                <div className="text-[10.5px] text-slate-500">
+                  {itemToDelete.subcategory_name} · {formatDateDisplay(itemToDelete.date)}
+                </div>
               </div>
-              <div className="text-sm font-black font-mono text-rose-400 shrink-0">
-                {txToDelete.type === "INCOME" ? "+" : "-"}{formatEuro(txToDelete.amount)}
+              <div className="font-mono font-black text-rose-400 shrink-0">
+                {itemToDelete.type === "INCOME" ? "+" : "-"}
+                {formatEuro(itemToDelete.amount)}
               </div>
             </div>
 
             {isDeleteBlocked && (
-              <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-[11px] text-rose-200 leading-snug">
+              <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-[11px] leading-snug">
                 🔒 <strong>Borrado bloqueado:</strong> este gasto tiene{" "}
-                <strong>{formatEuro(txToDeleteReimbursed)}</strong> en reembolsos Bizum vinculados.
-                Elimina primero los reembolsos asociados para no distorsionar tus Ingresos Netos.
+                <strong>{formatEuro(Number(itemToDelete.reimbursed_amount || 0))}</strong> en
+                reembolsos Bizum vinculados. Elimina primero los reembolsos asociados para no
+                distorsionar tus Ingresos Netos.
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-2 pt-1">
+            <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => setTxToDelete(null)}
-                className="py-2.5 px-3 rounded-xl bg-[#172033] hover:bg-[#202b44] text-slate-300 text-xs font-bold transition-all active:scale-95 border border-white/[0.08]"
+                onClick={() => setItemToDelete(null)}
+                className="flex-1 py-2.5 rounded-xl bg-[#172033] hover:bg-slate-800 border border-white/[0.06] text-slate-300 font-bold text-xs active:scale-95 transition-all"
               >
-                {isDeleteBlocked ? "Entendido" : "Cancelar"}
+                Cancelar
               </button>
               <button
                 type="button"
                 disabled={isDeleteBlocked}
                 onClick={handleConfirmDelete}
-                className={`py-2.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                className={`flex-1 py-2.5 rounded-xl font-black text-xs transition-all ${
                   isDeleteBlocked
                     ? "bg-slate-800 text-slate-500 cursor-not-allowed border border-white/[0.06]"
-                    : "bg-rose-600 hover:bg-rose-500 text-white shadow-md shadow-rose-950/50 active:scale-95"
+                    : "bg-rose-500 hover:bg-rose-600 text-white active:scale-95 shadow-lg shadow-rose-500/25"
                 }`}
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Eliminar</span>
+                {isDeleteBlocked ? "Bloqueado" : "Sí, Eliminar"}
               </button>
             </div>
           </div>
@@ -501,4 +683,3 @@ export const HistoryView = ({
     </div>
   );
 };
-

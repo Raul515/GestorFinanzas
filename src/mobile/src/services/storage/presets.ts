@@ -55,6 +55,44 @@ export const resetStoredQuickPresets = (): QuickPresetItem[] => {
   return DEFAULT_QUICK_PRESETS;
 };
 
+export const addQuickPresetFromTransaction = (params: {
+  name: string;
+  emoji: string;
+  amount: number;
+  subcategory_id?: number;
+  subcategory_name: string;
+  concept: string;
+}): { added: boolean; duplicate: boolean; presets: QuickPresetItem[]; preset: QuickPresetItem } => {
+  const current = loadStoredQuickPresets();
+  const cleanName = (params.name || params.subcategory_name || "Gasto").trim().slice(0, 22);
+  const cleanConcept = (params.concept || cleanName).trim();
+  const roundedAmount = Math.round((Number(params.amount) || 0) * 100) / 100;
+
+  const existing = current.find(
+    (p) =>
+      p.concept.trim().toLowerCase() === cleanConcept.toLowerCase() &&
+      Math.abs(p.amount - roundedAmount) < 0.01 &&
+      ((params.subcategory_id && p.subcategory_id === params.subcategory_id) ||
+        p.subcategory_name.trim().toLowerCase() === (params.subcategory_name || "").trim().toLowerCase())
+  );
+  if (existing) {
+    return { added: false, duplicate: true, presets: current, preset: existing };
+  }
+
+  const newPreset: QuickPresetItem = {
+    id: `preset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: cleanName,
+    emoji: params.emoji || "🏷️",
+    amount: roundedAmount,
+    subcategory_id: params.subcategory_id,
+    subcategory_name: params.subcategory_name,
+    concept: cleanConcept,
+  };
+  const updated = [newPreset, ...current];
+  saveStoredQuickPresets(updated);
+  return { added: true, duplicate: false, presets: updated, preset: newPreset };
+};
+
 const KEYWORD_MATCHERS: Array<{ triggers: string[]; groups: string[][] }> = [
   {
     triggers: ["café", "cafe", "desayuno"],

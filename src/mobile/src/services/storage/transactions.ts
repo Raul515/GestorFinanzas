@@ -1,4 +1,4 @@
-import { MobileTransaction } from "../../types";
+import { MobileTransaction, QueuedTransactionEdit } from "../../types";
 import { STORAGE_KEYS } from "./config";
 
 export const loadStoredTransactions = (): MobileTransaction[] => {
@@ -74,4 +74,39 @@ export const removePendingDelete = (idOrEventId: string | number): void => {
   const strId = String(idOrEventId).trim();
   const current = loadStoredPendingDeletes();
   saveStoredPendingDeletes(current.filter((id) => id !== strId));
+};
+
+export const loadStoredPendingEdits = (): QueuedTransactionEdit[] => {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.PENDING_EDITS);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+export const saveStoredPendingEdits = (edits: QueuedTransactionEdit[]): void => {
+  try {
+    localStorage.setItem(STORAGE_KEYS.PENDING_EDITS, JSON.stringify(edits));
+  } catch (err) {
+    console.error("Error guardando cola de ediciones pendientes:", err);
+  }
+};
+
+export const upsertPendingEdit = (edit: QueuedTransactionEdit): QueuedTransactionEdit[] => {
+  const current = loadStoredPendingEdits();
+  const next = current.filter((item) => item.identifier !== edit.identifier);
+  next.push(edit);
+  saveStoredPendingEdits(next);
+  return next;
+};
+
+export const removePendingEdit = (identifier: string | number): QueuedTransactionEdit[] => {
+  const strId = String(identifier).trim();
+  const current = loadStoredPendingEdits();
+  const next = current.filter((item) => item.identifier !== strId);
+  saveStoredPendingEdits(next);
+  return next;
 };

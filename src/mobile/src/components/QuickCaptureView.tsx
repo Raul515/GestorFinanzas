@@ -1,5 +1,5 @@
-import { useState, useEffect, useMemo, useRef, ChangeEvent } from "react";
-import { Zap, Calendar, CheckCircle2, AlertTriangle, Sparkles, Camera, X, Users, Link2 } from "lucide-react";
+import { useState, useEffect, useMemo, useRef, ChangeEvent, KeyboardEvent } from "react";
+import { Zap, Calendar, CheckCircle2, AlertTriangle, Sparkles, Camera, X, Users, Link2, Hash, Plus } from "lucide-react";
 import { NumericKeypad } from "./NumericKeypad";
 import { CategoryChips, getSubcategoryEmoji } from "./CategoryChips";
 import { ConceptSuggestions } from "./ConceptSuggestions";
@@ -13,6 +13,7 @@ import {
   HistoricalTransactionItem,
 } from "../types";
 import { formatDateDisplay, formatEuro, getLocalDateString } from "../utils/formatters";
+import { extractHashtagsFromDescription, normalizeSingleTag, normalizeTags } from "../utils/tags";
 import { isLinkedMobileReimbursement } from "../services/offlineEngine";
 import {
   evaluateExpression,
@@ -35,6 +36,9 @@ import {
 interface QuickCaptureViewProps {
   subcategories: SubcategoryItem[];
   frequentConcepts: string[];
+  frequentTags?: string[];
+  presets?: QuickPresetItem[];
+  onUpdatePresets?: (updated: QuickPresetItem[]) => void;
   monthlySummary?: MobileMonthlySummary | null;
   monthlySummariesMap?: Record<string, MobileMonthlySummary>;
   localTransactions?: MobileTransaction[];
@@ -59,6 +63,9 @@ interface ReimbursableCandidate {
 export const QuickCaptureView = ({
   subcategories,
   frequentConcepts,
+  frequentTags = [],
+  presets: externalPresets,
+  onUpdatePresets,
   monthlySummary,
   monthlySummariesMap,
   localTransactions = [],
@@ -76,10 +83,14 @@ export const QuickCaptureView = ({
   const [reimburseTargetKey, setReimburseTargetKey] = useState<string | null>(null);
   const [selectedSubcat, setSelectedSubcat] = useState<SubcategoryItem | null>(null);
   const [concept, setConcept] = useState("");
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [isTagPanelOpen, setIsTagPanelOpen] = useState(false);
+  const [tagDraft, setTagDraft] = useState("");
   const [selectedDate, setSelectedDate] = useState(() => getLocalDateString());
   const [receiptBase64, setReceiptBase64] = useState<string | null>(null);
   const [toastInfo, setToastInfo] = useState<{ message: string; eventId?: string } | null>(null);
-  const [presets, setPresets] = useState<QuickPresetItem[]>(loadStoredQuickPresets);
+  const [internalPresets, setInternalPresets] = useState<QuickPresetItem[]>(loadStoredQuickPresets);
+  const presets = externalPresets ?? internalPresets;
   const [isManageModalOpen, setIsManageModalOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -98,8 +109,8 @@ export const QuickCaptureView = ({
       return refreshed || null;
     });
 
-    if (subcategories.length > 0) {
-      setPresets((prevPresets) => {
+    if (subcategories.length > 0 && !externalPresets) {
+      setInternalPresets((prevPresets) => {
         let changed = false;
         const nextPresets = prevPresets.map((p) => {
           const matched = findMatchingSubcategory(p, subcategories);
@@ -116,7 +127,7 @@ export const QuickCaptureView = ({
         return prevPresets;
       });
     }
-  }, [subcategories, txType]);
+  }, [subcategories, txType, externalPresets]);
 
   const handleTypeSwitch = (type: "EXPENSE" | "INCOME") => {
     setTxType(type);
@@ -360,16 +371,26 @@ export const QuickCaptureView = ({
       navigator.vibrate(40);
     }
 
+    const rawDescription =
+      concept.trim() ||
+      (txType === "INCOME" && selectedReimburseTarget
+        ? `Reembolso Bizum - ${selectedReimburseTarget.description}`
+        : selectedSubcat.name);
+    const pendingDraftTag = normalizeSingleTag(tagDraft);
+    const mergedExplicitTags = pendingDraftTag
+      ? normalizeTags([...selectedTags, pendingDraftTag])
+      : selectedTags;
+    const { cleanDescription, tags: finalTags } = extractHashtagsFromDescription(
+      rawDescription,
+      mergedExplicitTags
+    );
+
     const newTx: MobileTransaction = {
       event_id: `mob-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
       scope: "PERSONAL",
       type: txType,
       amount: Math.round(numericAmount * 100) / 100,
-      description:
-        concept.trim() ||
-        (txType === "INCOME" && selectedReimburseTarget
-          ? `Reembolso Bizum - ${selectedReimburseTarget.description}`
-          : selectedSubcat.name),
+      description: cleanDescription || selectedSubcat.name,
       date: selectedDate,
       subcategory_id: selectedSubcat.id,
       subcategory_name: selectedSubcat.name,
@@ -385,6 +406,7 @@ export const QuickCaptureView = ({
         txType === "INCOME" && selectedReimburseTarget
           ? selectedReimburseTarget.mobileEventId
           : null,
+      tags: finalTags,
     };
 
     onSaveExpense(newTx);
@@ -393,6 +415,9 @@ export const QuickCaptureView = ({
     setAmountStr("0");
     setExpressionPreview("");
     setConcept("");
+    setSelectedTags([]);
+    setTagDraft("");
+    setIsTagPanelOpen(false);
     setReceiptBase64(null);
     setIsReimbursable(false);
     setReimburseTargetKey(null);
@@ -477,8 +502,28 @@ export const QuickCaptureView = ({
   };
 
   const handleSavePresets = (updated: QuickPresetItem[]) => {
-    setPresets(updated);
-    saveStoredQuickPresets(updated);
+    if (onUpdatePresets) {
+      onUpdatePresets(updated);
+    } else {
+      setInternalPresets(updated);
+      saveStoredQuickPresets(updated);
+    }
+  };
+
+  const handleToggleCaptureTag = (tag: string) => {
+    setSelectedTags((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : normalizeTags([...prev, tag])
+    );
+  };
+
+  const handleAddCaptureTagDraft = () => {
+    const norm = normalizeSingleTag(tagDraft);
+    if (!norm) {
+      setTagDraft("");
+      return;
+    }
+    setSelectedTags((prev) => normalizeTags([...prev, norm]));
+    setTagDraft("");
   };
 
   return (
@@ -737,7 +782,7 @@ export const QuickCaptureView = ({
         />
       </div>
 
-      {/* Concepto + Píldora Gasto Compartido + Cámara (Fila 1) y Chips Frecuentes a 100 % de ancho (Fila 2) */}
+      {/* Concepto + Compartido + Cámara (Fila 1) y 2/3 Conceptos Frecuentes + 1/3 # Etiqueta (Fila 2) */}
       <div className="my-0.5 w-full">
         <input
           type="file"
@@ -796,6 +841,99 @@ export const QuickCaptureView = ({
                 </div>
               )}
             </div>
+          }
+          secondRowRightSlot={
+            <button
+              type="button"
+              onClick={() => setIsTagPanelOpen((prev) => !prev)}
+              className={`w-[116px] py-1 px-2.5 rounded-lg border text-[10.5px] font-bold flex items-center justify-center gap-1 active:scale-95 transition-all shadow-sm ${
+                selectedTags.length > 0 || isTagPanelOpen
+                  ? "bg-indigo-500/20 border-indigo-400/50 text-indigo-200"
+                  : "bg-[#0F172A] border-white/[0.08] text-slate-400 hover:text-indigo-200"
+              }`}
+              title="Añadir etiquetas #hashtag a este movimiento"
+            >
+              <Hash className="w-3 h-3 shrink-0" />
+              <span className="truncate">
+                {selectedTags.length > 0 ? `Etiqueta (${selectedTags.length})` : "Etiqueta"}
+              </span>
+            </button>
+          }
+          belowSlot={
+            (isTagPanelOpen || selectedTags.length > 0) ? (
+              <div className="rounded-xl bg-[#0F172A] border border-indigo-500/25 p-2 flex flex-col gap-1.5 animate-fade-in">
+                {selectedTags.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {selectedTags.map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => handleToggleCaptureTag(tag)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-500/25 border border-indigo-400/40 text-indigo-100 text-[10px] font-bold active:scale-95"
+                      >
+                        <span>{tag}</span>
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {isTagPanelOpen && (
+                  <>
+                    {frequentTags.length > 0 && (
+                      <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
+                        {frequentTags.slice(0, 10).map((ft) => {
+                          const active = selectedTags.includes(ft);
+                          return (
+                            <button
+                              key={ft}
+                              type="button"
+                              onClick={() => handleToggleCaptureTag(ft)}
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold whitespace-nowrap shrink-0 border transition-all ${
+                                active
+                                  ? "bg-indigo-500/30 border-indigo-400/60 text-indigo-100"
+                                  : "bg-[#070B12] border-white/[0.06] text-slate-400 hover:text-indigo-200"
+                              }`}
+                            >
+                              {ft}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={tagDraft}
+                        onChange={(e: ChangeEvent<HTMLInputElement>) => setTagDraft(e.target.value)}
+                        onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            handleAddCaptureTagDraft();
+                          }
+                        }}
+                        placeholder="+ nueva etiqueta (ej. viaje-roma)"
+                        maxLength={32}
+                        className="flex-1 rounded-lg bg-[#070B12] border border-white/[0.08] px-2.5 py-1 text-[10.5px] text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-400/60"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddCaptureTagDraft}
+                        className="px-2 py-1 rounded-lg bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 text-[10.5px] font-bold active:scale-95 flex items-center gap-0.5"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Añadir</span>
+                      </button>
+                    </div>
+
+                    <p className="text-[9.5px] text-slate-400 leading-tight px-0.5">
+                      💡 También puedes escribir <span className="text-indigo-300 font-semibold">#etiqueta</span> directamente en el Concepto y se detectará sola al guardar.
+                    </p>
+                  </>
+                )}
+              </div>
+            ) : null
           }
         />
       </div>

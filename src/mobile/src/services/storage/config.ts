@@ -6,6 +6,7 @@ export const STORAGE_KEYS = {
   SERVER_URL: "gestor_mobile_server_url",
   PAIRING_TOKEN: "gestor_mobile_pairing_token",
   PENDING_DELETES: "gestor_mobile_pending_deletes",
+  PENDING_EDITS: "gestor_mobile_pending_edits",
   MONTHLY_SUMMARY: "gestor_mobile_monthly_summary",
   MONTHLY_SUMMARIES_MAP: "gestor_mobile_monthly_summaries_map",
   HISTORY_CACHE: "gestor_mobile_history_cache",

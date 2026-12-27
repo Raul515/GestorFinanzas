@@ -8,6 +8,7 @@ import { HistoryView } from "./components/HistoryView";
 import { MonthlySummaryView } from "./components/MonthlySummaryView";
 import { NavigationBar } from "./components/NavigationBar";
 import { ServerConfigModal } from "./components/ServerConfigModal";
+import { EditTransactionFormValues, EditTransactionSheet } from "./components/EditTransactionSheet";
 import {
   ActiveTab,
   HistoricalTransactionItem,
@@ -16,7 +17,10 @@ import {
   PersonalFundMovementItem,
   PersonalFundsOverviewData,
   QueuedFundMovement,
+  QueuedTransactionEdit,
+  QuickPresetItem,
   SubcategoryItem,
+  UnifiedTransactionItem,
 } from "./types";
 import {
   loadStoredTransactions,
@@ -33,6 +37,13 @@ import {
   loadStoredPendingDeletes,
   addPendingDelete,
   removePendingDelete,
+  loadStoredPendingEdits,
+  upsertPendingEdit,
+  removePendingEdit,
+  loadStoredQuickPresets,
+  saveStoredQuickPresets,
+  addQuickPresetFromTransaction,
+  findMatchingSubcategory,
   saveStoredMonthlySummary,
   loadStoredMonthlySummariesMap,
   upsertStoredMonthlySummary,
@@ -57,7 +68,7 @@ import {
   overlayPendingTransactionsOnSummary,
   projectOfflinePersonalFundsOverview,
 } from "./services/offlineEngine";
-import { classifyBudgetBlock } from "./utils/categories";
+import { classifyBudgetBlock, getSubcategoryEmoji } from "./utils/categories";
 import { getCurrentFinancialMonthString } from "./utils/financialCycle";
 import {
   getBaseApiUrl,
@@ -68,6 +79,7 @@ import {
   fetchLatestVersion,
   getApkDownloadUrl,
   deleteMobileTransactionDetailed,
+  updateMobileTransaction,
   updateMobileTransactionReimbursable,
   fetchMonthlySummary,
   searchMobileTransactions,
@@ -76,11 +88,11 @@ import {
   syncMobileFundMovements,
   deleteMobileFundMovement,
 } from "./services/api";
-import { Eye, EyeOff, Settings } from "lucide-react";
+import { CheckCircle2, Eye, EyeOff, Settings } from "lucide-react";
 import { PrivacyProvider, usePrivacyMode } from "./context/PrivacyContext";
 
-const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.7.0";
-const CURRENT_APP_VERSION = { code: 18, name: APP_VERSION_NAME };
+const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.8.0";
+const CURRENT_APP_VERSION = { code: 19, name: APP_VERSION_NAME };
 
 function AppContent() {
   const { isPrivacyMode, togglePrivacyMode } = usePrivacyMode();
@@ -95,6 +107,10 @@ function AppContent() {
   const [fundMovementsQueue, setFundMovementsQueue] = useState<QueuedFundMovement[]>(
     loadStoredFundMovementsQueue
   );
+  const [pendingEdits, setPendingEdits] = useState<QueuedTransactionEdit[]>(loadStoredPendingEdits);
+  const [quickPresets, setQuickPresets] = useState<QuickPresetItem[]>(loadStoredQuickPresets);
+  const [editingItem, setEditingItem] = useState<UnifiedTransactionItem | null>(null);
+  const [globalToast, setGlobalToast] = useState<string | null>(null);
   const [isServerOnline, setIsServerOnline] = useState(false);
   const [isPaired, setIsPaired] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -143,8 +159,37 @@ function AppContent() {
   const [showServerConfigModal, setShowServerConfigModal] = useState(false);
   const lastDataFetchRef = useRef<number>(0);
 
-  const pendingCount = transactions.filter((t) => t.status === "PENDING_SYNC").length;
+  const pendingCount =
+    transactions.filter((t) => t.status === "PENDING_SYNC").length + pendingEdits.length;
   const pendingFundsCount = fundMovementsQueue.filter((m) => m.status === "PENDING_SYNC").length;
+
+  const showToastMessage = useCallback((msg: string) => {
+    setGlobalToast(msg);
+    setTimeout(() => {
+      setGlobalToast((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  }, []);
+
+  // Sincronizar IDs de presets cuando llega el catálogo actualizado
+  useEffect(() => {
+    if (catalog.personal_subcategories.length === 0) return;
+    setQuickPresets((prev) => {
+      let changed = false;
+      const next = prev.map((p) => {
+        const matched = findMatchingSubcategory(p, catalog.personal_subcategories);
+        if (matched && (!p.subcategory_id || p.subcategory_id !== matched.id || p.subcategory_name !== matched.name)) {
+          changed = true;
+          return { ...p, subcategory_id: matched.id, subcategory_name: matched.name };
+        }
+        return p;
+      });
+      if (changed) {
+        saveStoredQuickPresets(next);
+        return next;
+      }
+      return prev;
+    });
+  }, [catalog.personal_subcategories]);
 
   // Extraer token y servidor de URL si vienen en la query string (?token=... o ?server=...)
   useEffect(() => {
@@ -224,9 +269,26 @@ function AppContent() {
               continue;
             }
             const srv = serverByEventId.get(t.event_id);
-            if (srv && Boolean(t.is_reimbursable) !== Boolean(srv.is_reimbursable)) {
+            if (
+              srv &&
+              (Boolean(t.is_reimbursable) !== Boolean(srv.is_reimbursable) ||
+                t.amount !== srv.amount ||
+                t.description !== srv.description ||
+                t.date !== srv.date ||
+                t.subcategory_id !== srv.subcategory_id ||
+                JSON.stringify(t.tags || []) !== JSON.stringify(srv.tags || []))
+            ) {
               changed = true;
-              reconciled.push({ ...t, is_reimbursable: Boolean(srv.is_reimbursable) });
+              reconciled.push({
+                ...t,
+                date: srv.date,
+                amount: srv.amount,
+                description: srv.description,
+                subcategory_id: srv.subcategory_id,
+                subcategory_name: srv.subcategory_name,
+                is_reimbursable: Boolean(srv.is_reimbursable),
+                tags: srv.tags || [],
+              });
             } else {
               reconciled.push(t);
             }
@@ -288,15 +350,17 @@ function AppContent() {
     }
   }, [isServerOnline, refreshHeavyData]);
 
-  // Función de sincronización con el backend (orden estricto FIFO: borrados -> txs -> huchas)
+  // Función de sincronización con el backend (orden estricto FIFO: borrados -> txs -> ediciones -> huchas)
   const handleTriggerSync = useCallback(async () => {
     const pending = transactions.filter((t) => t.status === "PENDING_SYNC");
     const pendingDeletes = loadStoredPendingDeletes();
+    const queuedEdits = loadStoredPendingEdits();
     const pendingFunds = fundMovementsQueue.filter((m) => m.status === "PENDING_SYNC");
     const pendingFundDeletes = loadStoredPendingFundDeletes();
     if (
       (pending.length === 0 &&
         pendingDeletes.length === 0 &&
+        queuedEdits.length === 0 &&
         pendingFunds.length === 0 &&
         pendingFundDeletes.length === 0) ||
       isSyncing
@@ -362,6 +426,38 @@ function AppContent() {
         } else {
           setIsServerOnline(false);
           return;
+        }
+      }
+
+      // 2b. Procesar cola de ediciones pendientes (PENDING_EDITS)
+      if (queuedEdits.length > 0) {
+        for (const editItem of queuedEdits) {
+          const editRes = await updateMobileTransaction(editItem.identifier, {
+            date: editItem.date,
+            amount: editItem.amount,
+            description: editItem.description,
+            subcategory_id: editItem.subcategory_id,
+            subcategory_name: editItem.subcategory_name,
+            type: editItem.type,
+            is_reimbursable: editItem.is_reimbursable,
+            tags: editItem.tags,
+            receipt_base64: editItem.receipt_base64 ?? undefined,
+            remove_receipt: editItem.remove_receipt,
+          });
+          if (editRes.ok || editRes.isValidationError) {
+            const nextEdits = removePendingEdit(editItem.identifier);
+            setPendingEdits(nextEdits);
+            if (editRes.isValidationError && editRes.errorMessage && typeof window !== "undefined") {
+              window.alert(`Edición offline rechazada por el servidor: ${editRes.errorMessage}`);
+            }
+          } else if (editRes.isUnauthorized) {
+            setIsPaired(false);
+            setShowServerConfigModal(true);
+            return;
+          } else if (editRes.isNetworkError) {
+            setIsServerOnline(false);
+            return;
+          }
         }
       }
 
@@ -487,15 +583,19 @@ function AppContent() {
   const purgeTransactionFromLocalCaches = useCallback(
     (deletedTx: MobileTransaction) => {
       const targetEvt = deletedTx.event_id;
+      const targetNumericId = /^\d+$/.test(targetEvt) ? Number(targetEvt) : null;
       const isDeletedReimb = isLinkedMobileReimbursement(deletedTx);
       const deletedAmt = Math.round((Number(deletedTx.amount) || 0) * 100) / 100;
 
-      // 1. Purgar de historyCache (usado por Buscar y Selector de Reembolsos)
+      // 1. Purgar de historyCache (usado por Buscar, Historial Unificado y Selector de Reembolsos)
       setHistoryCache((prev) => {
         let changed = false;
         const next: HistoricalTransactionItem[] = [];
         for (const item of prev) {
-          if (item.mobile_event_id && item.mobile_event_id === targetEvt) {
+          if (
+            (item.mobile_event_id && item.mobile_event_id === targetEvt) ||
+            (targetNumericId !== null && item.id === targetNumericId)
+          ) {
             changed = true;
             continue;
           }
@@ -531,7 +631,9 @@ function AppContent() {
 
         Object.entries(prevMap).forEach(([mKey, summary]) => {
           if (!summary || !Array.isArray(summary.transactions)) return;
-          const hadDeleted = summary.transactions.some((t) => t.mobile_event_id === targetEvt);
+          const hadDeleted = summary.transactions.some(
+            (t) => t.mobile_event_id === targetEvt || (targetNumericId !== null && t.id === targetNumericId)
+          );
           const hasReimbParent =
             isDeletedReimb &&
             summary.transactions.some(
@@ -561,7 +663,7 @@ function AppContent() {
 
           const filteredTxs: HistoricalTransactionItem[] = [];
           for (const item of summary.transactions) {
-            if (item.mobile_event_id === targetEvt) {
+            if (item.mobile_event_id === targetEvt || (targetNumericId !== null && item.id === targetNumericId)) {
               if (!isDeletedReimb) {
                 const effAmt =
                   typeof item.net_amount === "number"
@@ -755,6 +857,257 @@ function AppContent() {
       return updated;
     });
     await refreshHeavyData(true);
+  };
+
+  const handleDeleteUnifiedTransaction = async (item: UnifiedTransactionItem) => {
+    if (item.rawLocal) {
+      await handleDeleteTransaction(item.rawLocal);
+      return;
+    }
+    const synthetic: MobileTransaction = {
+      event_id: item.identifier,
+      scope: "PERSONAL",
+      type: item.type,
+      amount: item.amount,
+      description: item.description,
+      date: item.date,
+      subcategory_id: item.subcategory_id,
+      subcategory_name: item.subcategory_name,
+      created_at_utc: new Date().toISOString(),
+      status: item.status,
+      is_reimbursable: item.is_reimbursable,
+      reimburses_transaction_id: item.reimburses_transaction_id ?? null,
+      reimburses_mobile_event_id: item.reimburses_mobile_event_id ?? null,
+      tags: item.tags || [],
+    };
+    await handleDeleteTransaction(synthetic);
+  };
+
+  const handleToggleUnifiedReimbursable = async (
+    item: UnifiedTransactionItem,
+    nextValue: boolean
+  ) => {
+    if (item.rawLocal) {
+      await handleToggleTransactionReimbursable(item.rawLocal, nextValue);
+      return;
+    }
+    if (!isServerOnline || !isPaired) {
+      if (typeof window !== "undefined") {
+        window.alert("Necesitas conexión con el servidor para cambiar el estado compartido de este movimiento.");
+      }
+      return;
+    }
+    const res = await updateMobileTransactionReimbursable(item.identifier, nextValue);
+    if (!res.ok) {
+      if (typeof window !== "undefined") {
+        window.alert(res.errorMessage || "No se pudo actualizar el estado compartido del gasto.");
+      }
+      return;
+    }
+    setHistoryCache((prev) => {
+      const updated = prev.map((h) =>
+        (item.serverId && h.id === item.serverId) || (item.mobileEventId && h.mobile_event_id === item.mobileEventId)
+          ? { ...h, is_reimbursable: nextValue }
+          : h
+      );
+      saveStoredHistoryCache(updated);
+      return updated;
+    });
+    await refreshHeavyData(true);
+  };
+
+  const handleSaveEditTransaction = async (
+    item: UnifiedTransactionItem,
+    values: EditTransactionFormValues
+  ): Promise<{ ok: boolean; errorMessage?: string }> => {
+    // 1. Movimiento aún pendiente en cola local: mutar directamente en localStorage
+    if (item.status === "PENDING_SYNC" && item.mobileEventId) {
+      setTransactions((prev) => {
+        const updated = prev.map((t) =>
+          t.event_id === item.mobileEventId
+            ? {
+                ...t,
+                date: values.date,
+                amount: values.amount,
+                description: values.description,
+                subcategory_id: values.subcategory_id,
+                subcategory_name: values.subcategory_name,
+                type: values.type,
+                is_reimbursable: values.is_reimbursable,
+                tags: values.tags,
+                receipt_base64: values.remove_receipt
+                  ? null
+                  : values.receipt_base64 !== undefined
+                  ? values.receipt_base64
+                  : t.receipt_base64,
+              }
+            : t
+        );
+        saveStoredTransactions(updated);
+        return updated;
+      });
+      showToastMessage("✏️ Movimiento pendiente actualizado");
+      return { ok: true };
+    }
+
+    const applyOptimisticSyncedEdit = (srvItem?: HistoricalTransactionItem) => {
+      const nextDate = srvItem?.date ?? values.date;
+      const nextAmount = srvItem?.amount ?? values.amount;
+      const nextDesc = srvItem?.description ?? values.description;
+      const nextSubId = srvItem?.subcategory_id ?? values.subcategory_id;
+      const nextSubName = srvItem?.subcategory_name ?? values.subcategory_name;
+      const nextType = srvItem?.type ?? values.type;
+      const nextReimbFlag = srvItem?.is_reimbursable ?? values.is_reimbursable;
+      const nextTags = srvItem?.tags ?? values.tags;
+      const nextReceiptFn =
+        srvItem !== undefined
+          ? srvItem.receipt_filename
+          : values.remove_receipt
+          ? null
+          : item.receipt_filename;
+
+      setTransactions((prev) => {
+        let changed = false;
+        const updated = prev.map((t) => {
+          if (item.mobileEventId && t.event_id === item.mobileEventId) {
+            changed = true;
+            return {
+              ...t,
+              date: nextDate,
+              amount: nextAmount,
+              description: nextDesc,
+              subcategory_id: nextSubId,
+              subcategory_name: nextSubName,
+              type: nextType,
+              is_reimbursable: nextReimbFlag,
+              tags: nextTags,
+              receipt_filename: nextReceiptFn ?? undefined,
+              receipt_base64: values.remove_receipt
+                ? null
+                : values.receipt_base64 !== undefined
+                ? values.receipt_base64
+                : t.receipt_base64,
+            };
+          }
+          return t;
+        });
+        if (changed) saveStoredTransactions(updated);
+        return changed ? updated : prev;
+      });
+
+      setHistoryCache((prev) => {
+        let changed = false;
+        const updated = prev.map((h) => {
+          const matches =
+            (item.serverId && h.id === item.serverId) ||
+            (item.mobileEventId && h.mobile_event_id === item.mobileEventId);
+          if (!matches) return h;
+          changed = true;
+          const reimbAmt = Number(h.reimbursed_amount || 0);
+          return {
+            ...h,
+            date: nextDate,
+            amount: nextAmount,
+            description: nextDesc,
+            subcategory_id: nextSubId,
+            subcategory_name: nextSubName,
+            type: nextType,
+            is_reimbursable: nextReimbFlag,
+            tags: nextTags,
+            receipt_filename: nextReceiptFn,
+            receipt_url: values.remove_receipt ? null : srvItem?.receipt_url ?? h.receipt_url,
+            net_amount:
+              srvItem?.net_amount !== undefined
+                ? srvItem.net_amount
+                : Math.round(Math.max(0, nextAmount - reimbAmt) * 100) / 100,
+          };
+        });
+        if (changed) saveStoredHistoryCache(updated);
+        return changed ? updated : prev;
+      });
+    };
+
+    // 2. Movimiento sincronizado: intentar PUT inmediato si estamos online
+    if (isServerOnline && isPaired) {
+      const res = await updateMobileTransaction(item.identifier, {
+        date: values.date,
+        amount: values.amount,
+        description: values.description,
+        subcategory_id: values.subcategory_id,
+        subcategory_name: values.subcategory_name,
+        type: values.type,
+        is_reimbursable: values.is_reimbursable,
+        tags: values.tags,
+        receipt_base64: values.receipt_base64 ?? undefined,
+        remove_receipt: values.remove_receipt,
+      });
+
+      if (res.ok) {
+        const nextEdits = removePendingEdit(item.identifier);
+        setPendingEdits(nextEdits);
+        applyOptimisticSyncedEdit(res.item);
+        await refreshHeavyData(true);
+        showToastMessage("✏️ Movimiento actualizado");
+        return { ok: true };
+      }
+
+      if (res.isUnauthorized) {
+        setIsPaired(false);
+        setShowServerConfigModal(true);
+        return { ok: false, errorMessage: res.errorMessage };
+      }
+
+      if (res.isValidationError) {
+        return { ok: false, errorMessage: res.errorMessage };
+      }
+      // Error de red: caer a cola offline PENDING_EDITS
+    }
+
+    // 3. Modo Offline: encolar en PENDING_EDITS (LWW) y proyectar optimistamente
+    const queued: QueuedTransactionEdit = {
+      identifier: item.identifier,
+      server_id: item.serverId ?? null,
+      mobile_event_id: item.mobileEventId ?? null,
+      date: values.date,
+      amount: values.amount,
+      description: values.description,
+      subcategory_id: values.subcategory_id,
+      subcategory_name: values.subcategory_name,
+      type: values.type,
+      is_reimbursable: values.is_reimbursable,
+      tags: values.tags,
+      receipt_base64: values.receipt_base64 ?? undefined,
+      remove_receipt: values.remove_receipt,
+      updated_at_utc: new Date().toISOString(),
+    };
+    const nextEdits = upsertPendingEdit(queued);
+    setPendingEdits(nextEdits);
+    applyOptimisticSyncedEdit();
+    showToastMessage("✏️ Edición guardada offline (se sincronizará al conectar)");
+    return { ok: true };
+  };
+
+  const handleCreatePresetFromTransaction = (item: UnifiedTransactionItem) => {
+    const emoji = getSubcategoryEmoji(item.subcategory_name);
+    const res = addQuickPresetFromTransaction({
+      name: item.description || item.subcategory_name,
+      emoji,
+      amount: item.amount,
+      subcategory_id: item.subcategory_id,
+      subcategory_name: item.subcategory_name,
+      concept: item.description || item.subcategory_name,
+    });
+    setQuickPresets(res.presets);
+    if (res.added) {
+      showToastMessage(`⚡ "${res.preset.name}" añadido a tus Atajos 1-Tap`);
+    } else {
+      showToastMessage(`⚡ "${res.preset.name}" ya está en tus Atajos 1-Tap`);
+    }
+  };
+
+  const handleUpdateQuickPresets = (updated: QuickPresetItem[]) => {
+    setQuickPresets(updated);
+    saveStoredQuickPresets(updated);
   };
 
   const handleExportJson = () => {
@@ -975,6 +1328,9 @@ function AppContent() {
           <QuickCaptureView
             subcategories={catalog.personal_subcategories}
             frequentConcepts={catalog.frequent_concepts}
+            frequentTags={catalog.frequent_tags || []}
+            presets={quickPresets}
+            onUpdatePresets={handleUpdateQuickPresets}
             monthlySummary={monthlySummary}
             monthlySummariesMap={monthlySummariesMap}
             localTransactions={transactions}
@@ -987,9 +1343,16 @@ function AppContent() {
           <SearchView
             isServerOnline={isServerOnline}
             frequentConcepts={catalog.frequent_concepts}
+            frequentTags={catalog.frequent_tags || []}
+            subcategories={catalog.personal_subcategories}
             localTransactions={transactions}
             historyCache={historyCache}
+            pendingEdits={pendingEdits}
             onSearchServer={handleSearchServer}
+            onEditTransaction={(it) => setEditingItem(it)}
+            onDeleteTransaction={handleDeleteUnifiedTransaction}
+            onCreatePreset={handleCreatePresetFromTransaction}
+            onToggleReimbursable={handleToggleUnifiedReimbursable}
           />
         ) : activeTab === "funds" ? (
           <PersonalFundsView
@@ -1007,10 +1370,15 @@ function AppContent() {
           <HistoryView
             transactions={transactions}
             historyCache={historyCache}
+            subcategories={catalog.personal_subcategories}
+            cycleRules={catalog.cycle_rules}
+            pendingEdits={pendingEdits}
             isSyncing={isSyncing}
             onTriggerSync={handleTriggerSync}
-            onDeleteTransaction={handleDeleteTransaction}
-            onToggleReimbursable={handleToggleTransactionReimbursable}
+            onEditTransaction={(it) => setEditingItem(it)}
+            onDeleteTransaction={handleDeleteUnifiedTransaction}
+            onCreatePreset={handleCreatePresetFromTransaction}
+            onToggleReimbursable={handleToggleUnifiedReimbursable}
             onExportJson={handleExportJson}
           />
         ) : (
@@ -1029,6 +1397,25 @@ function AppContent() {
           />
         )}
       </main>
+
+      {/* Toast global para acciones rápidas (Edición, Atajo 1-Tap) */}
+      {globalToast && (
+        <div className="fixed top-[calc(12px+env(safe-area-inset-top,0px))] inset-x-3 z-50 flex justify-center pointer-events-none">
+          <div className="pointer-events-auto max-w-full bg-emerald-500 text-slate-950 font-bold px-3.5 py-1.5 rounded-full shadow-lg flex items-center gap-2 text-xs animate-fade-in">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span className="leading-tight">{globalToast}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Sheet de Edición Completa (compartido entre Historial y Buscar) */}
+      <EditTransactionSheet
+        item={editingItem}
+        subcategories={catalog.personal_subcategories}
+        frequentTags={catalog.frequent_tags || []}
+        onClose={() => setEditingItem(null)}
+        onSave={handleSaveEditTransaction}
+      />
 
       {/* Barra de navegación inferior */}
       <NavigationBar

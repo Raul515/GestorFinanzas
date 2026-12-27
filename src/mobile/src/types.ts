@@ -18,6 +18,7 @@ export interface CatalogData {
   last_updated_utc: string;
   personal_subcategories: SubcategoryItem[];
   frequent_concepts: string[];
+  frequent_tags?: string[];
   cycle_start_day?: number;
   cycle_rules?: MobileCycleRuleItem[];
 }
@@ -38,6 +39,52 @@ export interface MobileTransaction {
   is_reimbursable?: boolean;
   reimburses_transaction_id?: number | null;
   reimburses_mobile_event_id?: string | null;
+  tags?: string[];
+}
+
+export interface QueuedTransactionEdit {
+  identifier: string; // mobile_event_id o id numérico en string
+  server_id?: number | null;
+  mobile_event_id?: string | null;
+  date?: string;
+  amount?: number;
+  description?: string;
+  subcategory_id?: number;
+  subcategory_name?: string;
+  type?: "EXPENSE" | "INCOME";
+  is_reimbursable?: boolean;
+  tags?: string[];
+  receipt_base64?: string | null;
+  remove_receipt?: boolean;
+  updated_at_utc: string;
+}
+
+export interface UnifiedTransactionItem {
+  key: string;
+  identifier: string; // mobile_event_id o id numérico
+  serverId?: number | null;
+  mobileEventId?: string | null;
+  date: string;
+  amount: number;
+  description: string;
+  type: "EXPENSE" | "INCOME";
+  subcategory_id: number;
+  subcategory_name: string;
+  category_name: string;
+  status: "PENDING_SYNC" | "SYNCED" | "SYNC_ERROR";
+  hasPendingEdit?: boolean;
+  receipt_base64?: string | null;
+  receipt_filename?: string | null;
+  receipt_url?: string | null;
+  is_reimbursable?: boolean;
+  reimburses_transaction_id?: number | null;
+  reimburses_mobile_event_id?: string | null;
+  reimbursed_amount?: number;
+  net_amount?: number;
+  tags?: string[];
+  origin: "MOBILE" | "PC";
+  rawLocal?: MobileTransaction;
+  rawServer?: HistoricalTransactionItem;
 }
 
 export type ActiveTab = "capture" | "search" | "funds" | "history" | "summary";
@@ -204,6 +251,7 @@ export interface HistoricalTransactionItem {
   reimburses_mobile_event_id?: string | null;
   reimbursed_amount?: number;
   net_amount?: number | null;
+  tags?: string[];
 }
 
 export interface SearchResponse {

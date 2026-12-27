@@ -25,6 +25,10 @@ export const exportTransactionsToJsonFile = async (
       subcategory_id: t.subcategory_id,
       subcategory_name: t.subcategory_name,
       created_at_utc: t.created_at_utc,
+      is_reimbursable: Boolean(t.is_reimbursable),
+      reimburses_transaction_id: t.reimburses_transaction_id ?? null,
+      reimburses_mobile_event_id: t.reimburses_mobile_event_id ?? null,
+      tags: t.tags || [],
     })),
     fund_movements: pendingFunds.map((m) => ({
       event_id: m.event_id,
