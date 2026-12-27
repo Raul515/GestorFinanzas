@@ -140,13 +140,14 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 | **018** | Estado Fondos / Huchas y Ciclo `BASE` | Completada | Fusionada en `develop` (`aa1d4c1`) y rama `feat/spec-018-estado-fondos-huchas` eliminada. |
 | **019** | Ciclo Financiero Configurable (Nómina) | Completada | Fusionada en `develop` y rama efímera eliminada; QA aislado 100 % PASS (`51.156` días, 61/61 pytest, `/browser` PC + Móvil `v1.6.0` / `sw.js` `v20`). |
 | **020** | Paquete A1: Privacidad, Calc. y Reembolsos | Completada | Fusionada en `develop` y rama efímera eliminada (Privacidad `👁️`, calculadora teclado, reembolsos Bizum netos con bloqueo `HTTP 400`, toggle `🤝` en PC/Móvil y purga caché `v1.7.0` / `sw.js` `v22`). |
+| **021** | Paquete A2: Edición, Historial y `#hashtags` | En desarrollo | Rama `feat/spec-021-edicion-historial-etiquetas` creada desde `develop`; spec y plan (3 fases) redactados, pendiente de validación antes de Fase 1. |
 
 ---
 
 ## 5. Foco Actual y Próximos Pasos Activos
 
-1. **Siguiente paquete de Prioridad Alta ([BACKLOG.md](BACKLOG.md))**: Paquete A2 (Edición completa de movimientos + Historial agrupado + Etiquetas `#hashtags`).
-2. **Resto de paquetes de Prioridad Alta**: Paquete A3 (Barrido móvil), Paquete A4 (Hogar en móvil) y Paquete A5 (App autónoma simple sin IA).
+1. **Spec 021 activa (`feat/spec-021-edicion-historial-etiquetas`)**: implementar Fases 1–3 del Paquete A2 (Edición `PUT` con guardias SSOT, `Historial` unificado agrupado con *swipe* + `⚡ Atajo 1-Tap` y etiquetas `#hashtags` con resumen de evento en `v1.8.0`).
+2. **Resto de paquetes de Prioridad Alta ([BACKLOG.md](BACKLOG.md))**: Paquete A3 (Barrido móvil), Paquete A4 (Hogar en móvil) y Paquete A5 (App autónoma simple sin IA).
 3. **Mantenimiento**: consolidar `develop` → `main` tras validación real en uso diario de la Spec 020 (`v1.7.0`).
 
 ---
