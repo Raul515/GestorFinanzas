@@ -97,3 +97,60 @@ def test_app_py_subcategory_start_month_and_budget_propagation():
     """Valida la presencia del selector de mes de inicio y la propagación de presupuestos al crear subcategoría."""
     code = _read_file("views", "settings_view.py")
     assert "sel_new_subcat_start_month" in code
+
+
+def test_personal_monthly_view_tags_filter_and_edit_popover():
+    """Valida los entregables de Fase 2 (Spec 021): etiquetas #, filtro con resumen neto y popover ✏️ alineado."""
+    monthly_code = _read_file("views", "personal_monthly_view.py")
+    assert 'key=f"tags_{mes_key}"' in monthly_code
+    assert 'key=f"filter_tag_{mes_key}"' in monthly_code
+    assert 'with st.popover("✏️", help="Editar transacción"):' in monthly_code
+    assert "api_client.update_transaccion" in monthly_code
+    assert "col_shared, col_reimb, col_edit, col_del" in monthly_code
+
+    from frontend.views.personal_monthly_view import _parse_tags_input
+
+    parsed = _parse_tags_input("Viaje-Roma, #navidad; viaje-roma  #Coche")
+    assert parsed == ["#viaje-roma", "#navidad", "#coche"]
+
+
+def test_api_client_update_transaccion_handles_200_and_400(monkeypatch):
+    """Valida que update_transaccion envíe PUT /transactions/{id}, limpie caché en 200 y propague detalle 400."""
+    from types import SimpleNamespace
+    from frontend import api_client
+    from frontend.api import http as api_http
+
+    calls = []
+    cache_cleared = []
+
+    def fake_request(method, endpoint, **kwargs):
+        calls.append((method, endpoint, kwargs))
+        if endpoint.endswith("/42"):
+            return SimpleNamespace(status_code=200, json=lambda: {"id": 42})
+        return SimpleNamespace(
+            status_code=400,
+            json=lambda: {"detail": "El importe no puede ser inferior a los reembolsos."},
+            text="bad request",
+        )
+
+    monkeypatch.setattr(api_http, "request", fake_request)
+    monkeypatch.setattr(api_http, "clear_cache_hook", lambda name: cache_cleared.append(name))
+
+    ok, msg = api_client.update_transaccion(
+        42,
+        fecha="2026-12-15",
+        subcategoria_id=3,
+        cantidad=55.5,
+        concepto="Cena centro",
+        tags=["#viaje-roma"],
+    )
+    assert ok is True
+    assert "actualizada" in msg.lower()
+    assert cache_cleared == ["clear_annual_cache"]
+    assert calls[0][0] == "PUT"
+    assert calls[0][1] == "/transactions/42"
+    assert calls[0][2]["json"]["tags"] == ["#viaje-roma"]
+
+    ok_err, msg_err = api_client.update_transaccion(99, cantidad=10.0)
+    assert ok_err is False
+    assert "reembolsos" in msg_err.lower()

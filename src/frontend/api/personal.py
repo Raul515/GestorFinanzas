@@ -179,6 +179,7 @@ def create_transaccion(
     concepto: str,
     is_reimbursable: bool = False,
     reimburses_transaction_id: Optional[int] = None,
+    tags: Optional[List[str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Registra una nueva transacción personal (o reembolso vinculado) e invalida la caché anual."""
     payload: Dict[str, Any] = {
@@ -191,6 +192,8 @@ def create_transaccion(
         payload["is_reimbursable"] = True
     if reimburses_transaction_id is not None:
         payload["reimburses_transaction_id"] = reimburses_transaction_id
+    if tags:
+        payload["tags"] = list(tags)
 
     res = http.request(
         "POST",
@@ -203,6 +206,46 @@ def create_transaccion(
         http.clear_cache_hook("clear_annual_cache")
         http.normalize_bidirectional(res, _TX_KEY_PAIRS)
     return res
+
+
+def update_transaccion(
+    transaction_id: int,
+    fecha: Any = None,
+    subcategoria_id: Optional[int] = None,
+    cantidad: Optional[float] = None,
+    concepto: Optional[str] = None,
+    is_reimbursable: Optional[bool] = None,
+    tags: Optional[List[str]] = None,
+) -> Tuple[bool, str]:
+    """Actualiza una transacción personal existente (PUT /transactions/{id}) propagando errores HTTP 400."""
+    payload: Dict[str, Any] = {}
+    if fecha is not None:
+        payload["date"] = fecha.isoformat() if hasattr(fecha, "isoformat") else str(fecha)
+    if subcategoria_id is not None:
+        payload["subcategory_id"] = subcategoria_id
+    if cantidad is not None:
+        payload["amount"] = float(cantidad)
+    if concepto is not None:
+        payload["description"] = concepto
+    if is_reimbursable is not None:
+        payload["is_reimbursable"] = is_reimbursable
+    if tags is not None:
+        payload["tags"] = list(tags)
+
+    resp = http.request(
+        "PUT",
+        f"/transactions/{transaction_id}",
+        json=payload,
+        raw_response=True,
+        default=None,
+        log_context=f"update_transaccion({transaction_id})",
+    )
+    if resp is None:
+        return False, "No se pudo conectar con el servidor backend."
+    if resp.status_code == 200:
+        http.clear_cache_hook("clear_annual_cache")
+        return True, "Transacción actualizada correctamente."
+    return False, http.safe_error_detail(resp, "No se pudo actualizar la transacción.")
 
 
 def create_reembolso_vinculado(

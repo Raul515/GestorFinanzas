@@ -25,7 +25,7 @@ Ejecución estrictamente **fase a fase** en la rama `feat/spec-021-edicion-histo
 
 ---
 
-## Fase 2: Frontend PC (Streamlit) — Etiquetas `#`, Filtro con Total Neto y Popover `✏️ Editar` en Rejilla Fija (Pendiente)
+## Fase 2: Frontend PC (Streamlit) — Etiquetas `#`, Filtro con Total Neto y Popover `✏️ Editar` en Rejilla Fija (Completada)
 
 - **Objetivo**: Exponer en `Gestión Mensual` del ordenador la captura/visualización/filtrado por etiquetas `#` y la edición en línea de transacciones mediante una columna fija `✏️` alineada con `🤝`, `💸` y `🗑️`.
 - **Entregables**:

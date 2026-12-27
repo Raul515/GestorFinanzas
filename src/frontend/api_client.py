@@ -124,6 +124,7 @@ from frontend.api.personal import (
     update_financial_cycle_day,
     update_personal_fund_config,
     update_subcategory,
+    update_transaccion,
     withdraw_personal_fund,
 )
 from frontend.api.system import (
