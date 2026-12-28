@@ -497,6 +497,7 @@ export const projectOfflinePersonalFundsOverview = (
     funds: baseFunds,
     movements: cachedOverview?.movements || [],
     ledger_events: projectedLedger,
+    app_start_date: cachedOverview?.app_start_date ?? null,
     emergency_fund_status: cachedOverview?.emergency_fund_status || null,
   };
 };

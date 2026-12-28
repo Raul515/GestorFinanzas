@@ -469,6 +469,7 @@ export const PersonalFundsView = ({
           fund={selectedFund}
           allFunds={funds}
           ledgerEvents={overview.ledger_events || []}
+          appStartDate={overview.app_start_date}
           serverMovements={overview.movements || []}
           queuedMovements={queuedMovements}
           monthlySummary={monthlySummary}

@@ -1,8 +1,8 @@
 # Especificación 022: Paquete A3 — Vista de Detalle de Huchas Móvil (`+ Aportar`, Evolución, Desglose y Micro-Celebración)
 
-- **Estado**: Implementada (Fases 1–2 completadas; pendiente de validación real y fusión a `develop`)
+- **Estado**: Completada (Fases 1–2 y ajuste `v1.9.1` validados en uso real y fusionados en `develop`)
 - **Rama de trabajo**: `feat/spec-022-detalle-huchas-movil` (nacida de `develop`)
-- **Ámbito**: Perfil Personal — Backend FastAPI/SQLite (`personal_funds_service.py`) y Companion Móvil PWA/APK (`v1.9.0` / `code: 20` / `sw.js v24`). La interfaz PC Streamlit (`personal_funds_view.py`) y la Cuenta Conjunta (Spec 010) no se modifican.
+- **Ámbito**: Perfil Personal — Backend FastAPI/SQLite (`personal_funds_service.py`) y Companion Móvil PWA/APK (`v1.9.1` / `code: 21` / `sw.js v25`). La interfaz PC Streamlit (`personal_funds_view.py`) y la Cuenta Conjunta (Spec 010) no se modifican.
 - **Ítem de `BACKLOG.md` cubierto**: `#1` (Paquete A3: Vista de Detalle de Huchas Móvil con Acciones `+ Aportar` / `Retirar` / `Traspasar` / `Meta`, Gráfico de Evolución SVG, Desglose y Micro-Celebración al `100 %`).
 
 ---
@@ -47,7 +47,7 @@ La pestaña **`Huchas`** del Companion Móvil (`PersonalFundsView.tsx`) mostraba
     - `mobile_event_id: Optional[str] = None`
     - `is_strategy_managed: bool = False` (`True` cuando proviene de una Pauta o Barrido `applied_strategy_id IS NOT NULL`).
     - `tags: List[str] = Field(default_factory=list)`
-  - `PersonalFundsOverviewResponse` incorpora `ledger_events: List[PersonalFundLedgerEvent] = Field(default_factory=list)` ordenado ascendentemente por `(event_date, orden_tipo, id)` para reconstruir curvas de saldo en $O(N)$ sin consultas adicionales desde el móvil.
+  - `PersonalFundsOverviewResponse` incorpora `ledger_events: List[PersonalFundLedgerEvent]` y `app_start_date: Optional[datetime.date]` (fecha real de inicio de uso de la app: mínimo entre primera transacción, primer movimiento de hucha y primer ciclo presupuestado), fechando el ajuste inicial `ADJUSTMENT` del Fondo de Emergencia en `min(app_start_date, primer_evento_propio)`.
 - **Proyección Offline Unificada (`src/mobile/src/services/offlineEngine.ts`)**:
   - `projectOfflinePersonalFundsOverview()` recibe opcionalmente `pendingEdits?: QueuedTransactionEdit[]` (Spec 021) además de `pendingTransactions` y `queuedFundMovements`:
     1. Aplica ediciones offline pendientes sobre eventos `tx:{id}` / `mobile_event_id` existentes en `ledger_events` y ajusta `tx_contributed` / `available_balance` diferencialmente (incluyendo cambios de importe o de subcategoría hacia/desde una hucha).
@@ -77,11 +77,16 @@ La pestaña **`Huchas`** del Companion Móvil (`PersonalFundsView.tsx`) mostraba
     3. **`🔁 Traspasar`**: formulario en línea con selector de hucha destino (preseleccionando la hucha actual como origen), importe (`<= available_balance`), fecha, concepto y alerta Principio 8 si el origen es `is_emergency_fund`.
     4. **`🎯 Meta`**: formulario en línea para fijar, modificar o desactivar (`0`) el `target_amount` de la hucha.
 - **Pantalla 2 — `📈 Evolución` (`FundEvolutionChart.tsx`)**:
-  - **Selector de Rango Temporal**: píldoras **`3M` | `6M` | `1A` | `Todo`**, con **`1A` (1 año) activo por defecto**.
-  - **Cálculo de la Serie**: toma el saldo acumulado exacto al inicio de la ventana seleccionada como punto de apertura y traza la evolución cronológica del saldo disponible hasta hoy (cerrando exactamente en `available_balance`).
+  - **Selector de Rango Temporal**: 6 píldoras en barra propia **`1S` | `1M` | `3M` | `6M` | `1A` | `Todo`**, con **`1A` (1 año) activo por defecto**.
+  - **Muestreo por Tramos Temporales Fijos** (máx. 6 intervalos / 7 puntos por rango, evaluando el saldo acumulado exacto a cierre de cada fecha de corte `event_date <= d_i` y cerrando exactamente en `available_balance`):
+    - **`1S`**: 7 días naturales (1 punto por día).
+    - **`1M`**: 7 puntos (6 intervalos iguales de ~5 días).
+    - **`3M`**: 7 puntos (6 tramos quincenales de ~15 días).
+    - **`6M`**: 7 puntos (6 tramos mensuales, 1 punto por mes).
+    - **`1A`**: 7 puntos (6 tramos bimestrales, 1 punto cada 2 meses, con etiquetas diferenciando año ej. `Dic 25 .. Dic 26`).
+    - **`Todo`**: desde `app_start_date` hasta hoy, dividido dinámicamente en hasta 6 intervalos iguales (máx. 7 puntos; 1 punto/día si pasaron `< 6 días`).
   - **Gráfico SVG Interactivo**:
-    - Curva y área sombreada con color semántico según bloque (`Esmeralda/Sky` para Ahorro, `Ámbar` para Huchas de Deseos), línea horizontal punteada de **`Meta`** (si `target_amount > 0`), inspección táctil punto a punto mostrando fecha `DD/MM/AAAA`, saldo acumulado tras ese día y variación neta del día, y enmascaramiento completo bajo Modo Privacidad `👁️`.
-    - Tarjetas inferiores de síntesis: `Saldo Actual` y `Variación en el periodo` (o `Meta Objetivo` / `Máximo del periodo`).
+    - Curva, área sombreada, puntos fijos visibles/pulsables con línea guía vertical punteada en el punto activo, línea horizontal punteada de **`Meta`** (si `target_amount > 0`), tooltip de saldo y variación del tramo, y enmascaramiento completo bajo Modo Privacidad `👁️`.
 - **Pantalla 3 — `📊 Desglose`**:
   - **Composición Transparente del Saldo**: desglose visual de entradas (`Presupuestado`, `Aportaciones`, `Ajustes/Inicial`, `Traspasos recibidos`) frente a salidas (`Retiradas`, `Traspasos enviados`) cuadrando con `available_balance`.
   - **KPIs de Ritmo**: `Aportación neta media / ciclo` (sobre los últimos 6 ciclos con actividad o vida de la hucha) y, si existe meta pendiente (`target > available_balance`) y ritmo positivo, **`Ciclos estimados hasta la meta`**.
@@ -93,4 +98,4 @@ La pestaña **`Huchas`** del Companion Móvil (`PersonalFundsView.tsx`) mostraba
 
 1. **Cuadre Exacto `0,00 €` Online y Offline (`RF-1`)**: el último punto del gráfico `Evolución` y la suma de `Desglose` coinciden al céntimo con `available_balance` en todas las huchas (incluido `Fondo de emergencia` con saldo inicial, presupuestos materializados, transacciones editadas offline y cola FIFO).
 2. **Flujo `+ Aportar` 100 % Integrado (`RF-2` y `RF-3`)**: tocar una hucha limpia abre `FundDetailModal`; aportar desde `➕ Aportar` incrementa el saldo de la hucha, refleja el gasto/ahorro en `Mi Mes` e `Historial`, extrae `#hashtags` si se escriben en el concepto, sincroniza `EmergencyFund` si aplica y dispara la micro-celebración al alcanzar el `100 %` de la meta.
-3. **Privacidad Integral (`RF-3`)**: con `👁️` activo en la cabecera principal, ningún importe numérico queda expuesto en texto ni en ejes/tooltips SVG dentro de `Huchas` ni de `FundDetailModal`, compilado en `v1.9.0` (`code: 20`, `sw.js v24`).
+3. **Privacidad Integral (`RF-3`)**: con `👁️` activo en la cabecera principal, ningún importe numérico queda expuesto en texto ni en ejes/tooltips SVG dentro de `Huchas` ni de `FundDetailModal`, compilado en `v1.9.1` (`code: 21`, `sw.js v25`).

@@ -828,6 +828,7 @@ def test_mobile_personal_funds_api_endpoints_and_auth(
     get_json = resp_get.json()
     assert get_json["total_available"] == 120.0
     assert "ledger_events" in get_json
+    assert get_json["app_start_date"] == date.today().isoformat()
     viajes_ledger = [e for e in get_json["ledger_events"] if e["subcategory_id"] == sub_viajes.id]
     assert len(viajes_ledger) == 1
     assert viajes_ledger[0]["event_type"] == "CONTRIBUTION"

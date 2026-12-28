@@ -1,14 +1,12 @@
 import { PersonalFundItem, PersonalFundLedgerEvent } from "../types";
 import { getLocalDateString } from "./formatters";
 
-export type FundRangeKey = "3M" | "6M" | "1A" | "ALL";
+export type FundRangeKey = "1S" | "1M" | "3M" | "6M" | "1A" | "ALL";
 
 export interface FundEvolutionPoint {
   isoDate: string;
   balanceAfter: number;
-  dayDelta: number;
-  eventCount: number;
-  isBoundary?: boolean;
+  stepDelta: number;
 }
 
 export interface FundEvolutionResult {
@@ -17,6 +15,7 @@ export interface FundEvolutionResult {
   periodEndBalance: number;
   periodDelta: number;
   periodMaxBalance: number;
+  spanDays: number;
 }
 
 export interface FundPaceMetrics {
@@ -29,22 +28,100 @@ export interface FundPaceMetrics {
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
-const subtractMonthsIso = (todayIso: string, months: number): string => {
-  const parts = todayIso.split("-").map(Number);
-  const d = new Date(parts[0], (parts[1] || 1) - 1, parts[2] || 1);
-  d.setMonth(d.getMonth() - months);
-  return getLocalDateString(d);
+const parseIsoLocalNoon = (iso: string): Date => {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y || 2026, (m || 1) - 1, d || 1, 12, 0, 0, 0);
+};
+
+const addDaysIso = (iso: string, deltaDays: number): string => {
+  const dt = parseIsoLocalNoon(iso);
+  dt.setDate(dt.getDate() + deltaDays);
+  return getLocalDateString(dt);
+};
+
+const subtractMonthsIso = (iso: string, months: number): string => {
+  const [y, m, d] = iso.split("-").map(Number);
+  const targetMonthIdx = (m || 1) - 1 - months;
+  const targetYear = (y || 2026) + Math.floor(targetMonthIdx / 12);
+  const normMonth = ((targetMonthIdx % 12) + 12) % 12;
+  const maxDayInMonth = new Date(targetYear, normMonth + 1, 0, 12, 0, 0, 0).getDate();
+  const clampedDay = Math.min(d || 1, maxDayInMonth);
+  return getLocalDateString(new Date(targetYear, normMonth, clampedDay, 12, 0, 0, 0));
+};
+
+const diffDaysIso = (startIso: string, endIso: string): number => {
+  const ms = parseIsoLocalNoon(endIso).getTime() - parseIsoLocalNoon(startIso).getTime();
+  return Math.max(0, Math.round(ms / 86400000));
+};
+
+const buildSampleDates = (
+  range: FundRangeKey,
+  effectiveAppStart: string,
+  todayIso: string
+): string[] => {
+  if (range === "1S") {
+    // 7 puntos exactos: últimos 7 días (1 punto por día)
+    return Array.from({ length: 7 }, (_, i) => addDaysIso(todayIso, i - 6));
+  }
+
+  if (range === "1M") {
+    // Opción A: 7 puntos = 6 intervalos iguales de ~5 días durante el último mes
+    const startIso = subtractMonthsIso(todayIso, 1);
+    const totalDays = Math.max(6, diffDaysIso(startIso, todayIso));
+    return Array.from({ length: 7 }, (_, i) =>
+      i === 6 ? todayIso : addDaysIso(startIso, Math.round((i / 6) * totalDays))
+    );
+  }
+
+  if (range === "3M") {
+    // 7 puntos = 6 intervalos quincenales (~15 días)
+    const startIso = subtractMonthsIso(todayIso, 3);
+    const totalDays = Math.max(6, diffDaysIso(startIso, todayIso));
+    return Array.from({ length: 7 }, (_, i) =>
+      i === 6 ? todayIso : addDaysIso(startIso, Math.round((i / 6) * totalDays))
+    );
+  }
+
+  if (range === "6M") {
+    // 7 puntos = 6 intervalos mensuales (1 punto cada mes)
+    return Array.from({ length: 7 }, (_, i) =>
+      i === 6 ? todayIso : subtractMonthsIso(todayIso, 6 - i)
+    );
+  }
+
+  if (range === "1A") {
+    // 7 puntos = 6 intervalos bimestrales (1 punto cada 2 meses)
+    return Array.from({ length: 7 }, (_, i) =>
+      i === 6 ? todayIso : subtractMonthsIso(todayIso, (6 - i) * 2)
+    );
+  }
+
+  // ALL ("Todo"): desde app_start_date hasta hoy en hasta 6 intervalos iguales (máx. 7 puntos)
+  const startIso = effectiveAppStart <= todayIso ? effectiveAppStart : todayIso;
+  const spanDays = diffDaysIso(startIso, todayIso);
+  if (spanDays === 0) {
+    return [addDaysIso(todayIso, -1), todayIso];
+  }
+  if (spanDays <= 6) {
+    return Array.from({ length: spanDays + 1 }, (_, i) => addDaysIso(startIso, i));
+  }
+  const raw = Array.from({ length: 7 }, (_, i) =>
+    i === 6 ? todayIso : addDaysIso(startIso, Math.round((i / 6) * spanDays))
+  );
+  // Garantizar unicidad en fechas de corte
+  return Array.from(new Set(raw));
 };
 
 /**
  * Reconstruye la serie temporal de saldo disponible acumulado de una hucha
- * para la ventana seleccionada (3M | 6M | 1A | ALL), cerrando exactamente
- * en `fund.available_balance`.
+ * muestreando en fechas fijas equiespaciadas según el rango (1S | 1M | 3M | 6M | 1A | Todo),
+ * cerrando siempre exactamente en `fund.available_balance`.
  */
 export const buildFundEvolutionSeries = (
   fund: PersonalFundItem,
   allLedgerEvents: PersonalFundLedgerEvent[],
   range: FundRangeKey = "1A",
+  appStartDate?: string | null,
   todayIso: string = getLocalDateString()
 ): FundEvolutionResult => {
   const fundEvents = (allLedgerEvents || [])
@@ -53,118 +130,44 @@ export const buildFundEvolutionSeries = (
 
   const endBalance = round2(fund.available_balance || 0);
 
-  if (fundEvents.length === 0) {
-    const startIso =
-      range === "3M"
-        ? subtractMonthsIso(todayIso, 3)
-        : range === "6M"
-        ? subtractMonthsIso(todayIso, 6)
-        : subtractMonthsIso(todayIso, 12);
-    const pts: FundEvolutionPoint[] = [
-      { isoDate: startIso, balanceAfter: endBalance, dayDelta: 0, eventCount: 0, isBoundary: true },
-      { isoDate: todayIso, balanceAfter: endBalance, dayDelta: 0, eventCount: 0, isBoundary: true },
-    ];
-    return {
-      points: pts,
-      periodStartBalance: endBalance,
-      periodEndBalance: endBalance,
-      periodDelta: 0,
-      periodMaxBalance: endBalance,
-    };
+  // Resolver fecha de inicio global para el rango "Todo"
+  let effectiveAppStart = appStartDate && appStartDate.trim() ? appStartDate.trim() : "";
+  if (!effectiveAppStart) {
+    const allDates = (allLedgerEvents || [])
+      .map((e) => e.event_date)
+      .filter(Boolean)
+      .sort();
+    effectiveAppStart = allDates[0] || subtractMonthsIso(todayIso, 1);
+  }
+  if (fundEvents.length > 0 && fundEvents[0].event_date < effectiveAppStart) {
+    effectiveAppStart = fundEvents[0].event_date;
   }
 
-  let cutoffIso = fundEvents[0].event_date;
-  if (range === "3M") cutoffIso = subtractMonthsIso(todayIso, 3);
-  else if (range === "6M") cutoffIso = subtractMonthsIso(todayIso, 6);
-  else if (range === "1A") cutoffIso = subtractMonthsIso(todayIso, 12);
-
-  let openingBalance = 0;
-  const inRangeByDay = new Map<string, { delta: number; count: number }>();
-
-  for (const ev of fundEvents) {
-    if (ev.event_date < cutoffIso) {
-      openingBalance = round2(openingBalance + (Number(ev.signed_amount) || 0));
-    } else {
-      const bucket = inRangeByDay.get(ev.event_date) || { delta: 0, count: 0 };
-      bucket.delta = round2(bucket.delta + (Number(ev.signed_amount) || 0));
-      bucket.count += 1;
-      inRangeByDay.set(ev.event_date, bucket);
-    }
-  }
-
-  const sortedDays = Array.from(inRangeByDay.keys()).sort();
+  const sampleDates = buildSampleDates(range, effectiveAppStart, todayIso);
   const points: FundEvolutionPoint[] = [];
 
-  if (sortedDays.length === 0) {
+  let evIdx = 0;
+  let running = 0;
+  for (let i = 0; i < sampleDates.length; i++) {
+    const sampleDate = sampleDates[i];
+    while (evIdx < fundEvents.length && fundEvents[evIdx].event_date <= sampleDate) {
+      running = round2(running + (Number(fundEvents[evIdx].signed_amount) || 0));
+      evIdx += 1;
+    }
+    const isLast = i === sampleDates.length - 1;
+    const balanceAfter = isLast ? endBalance : round2(Math.max(0, running));
+    const stepDelta = i === 0 ? 0 : round2(balanceAfter - points[i - 1].balanceAfter);
     points.push({
-      isoDate: cutoffIso,
-      balanceAfter: openingBalance,
-      dayDelta: 0,
-      eventCount: 0,
-      isBoundary: true,
+      isoDate: sampleDate,
+      balanceAfter,
+      stepDelta,
     });
-    if (todayIso > cutoffIso) {
-      points.push({
-        isoDate: todayIso,
-        balanceAfter: endBalance,
-        dayDelta: 0,
-        eventCount: 0,
-        isBoundary: true,
-      });
-    }
-  } else {
-    if (sortedDays[0] > cutoffIso && (openingBalance > 0 || range !== "ALL")) {
-      points.push({
-        isoDate: cutoffIso,
-        balanceAfter: openingBalance,
-        dayDelta: 0,
-        eventCount: 0,
-        isBoundary: true,
-      });
-    }
-
-    let running = openingBalance;
-    for (const day of sortedDays) {
-      const bucket = inRangeByDay.get(day)!;
-      running = round2(Math.max(0, running + bucket.delta));
-      points.push({
-        isoDate: day,
-        balanceAfter: running,
-        dayDelta: bucket.delta,
-        eventCount: bucket.count,
-      });
-    }
-
-    const lastPt = points[points.length - 1];
-    if (lastPt.isoDate < todayIso) {
-      points.push({
-        isoDate: todayIso,
-        balanceAfter: endBalance,
-        dayDelta: 0,
-        eventCount: 0,
-        isBoundary: true,
-      });
-    } else {
-      lastPt.balanceAfter = endBalance;
-    }
-
-    // Si solo quedó 1 punto (todo pasó hoy), duplicar inicio en 0 o apertura para trazar línea
-    if (points.length === 1) {
-      const only = points[0];
-      const prevStart = round2(Math.max(0, only.balanceAfter - only.dayDelta));
-      const prevDate = subtractMonthsIso(only.isoDate, 1);
-      points.unshift({
-        isoDate: prevDate,
-        balanceAfter: prevStart,
-        dayDelta: 0,
-        eventCount: 0,
-        isBoundary: true,
-      });
-    }
   }
 
   const periodStartBalance = points[0]?.balanceAfter ?? endBalance;
   const periodMaxBalance = points.reduce((acc, p) => Math.max(acc, p.balanceAfter), 0);
+  const spanDays =
+    points.length >= 2 ? diffDaysIso(points[0].isoDate, points[points.length - 1].isoDate) : 0;
 
   return {
     points,
@@ -172,6 +175,7 @@ export const buildFundEvolutionSeries = (
     periodEndBalance: endBalance,
     periodDelta: round2(endBalance - periodStartBalance),
     periodMaxBalance: round2(periodMaxBalance),
+    spanDays,
   };
 };
 

@@ -39,6 +39,7 @@ interface FundDetailModalProps {
   fund: PersonalFundItem;
   allFunds: PersonalFundItem[];
   ledgerEvents: PersonalFundLedgerEvent[];
+  appStartDate?: string | null;
   serverMovements: PersonalFundMovementItem[];
   queuedMovements: QueuedFundMovement[];
   monthlySummary?: MobileMonthlySummary | null;
@@ -74,6 +75,7 @@ export const FundDetailModal = ({
   fund,
   allFunds,
   ledgerEvents,
+  appStartDate,
   serverMovements,
   queuedMovements,
   monthlySummary,
@@ -706,7 +708,11 @@ export const FundDetailModal = ({
 
         {/* PANTALLA 2: EVOLUCIÓN SVG (1A por defecto) */}
         {paneIndex === 1 && (
-          <FundEvolutionChart fund={fund} ledgerEvents={ledgerEvents} />
+          <FundEvolutionChart
+            fund={fund}
+            ledgerEvents={ledgerEvents}
+            appStartDate={appStartDate}
+          />
         )}
 
         {/* PANTALLA 3: DESGLOSE + RITMO + HISTORIAL EXCLUSIVO */}

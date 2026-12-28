@@ -30,7 +30,7 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 
 ### Companion Móvil (`src/mobile/`)
 - **Stack unificado**: React 19 + TypeScript + Tailwind CSS v3.4 + Vite 6 (`src/mobile/vite.config.ts`).
-- **Versión vigente**: **`1.8.0`** (`code: 19`) con Service Worker **`sw.js` `v23`** (sufijo de hash inyectado automáticamente por Vite al compilar), modo privacidad `👁️` (`gestor_mobile_privacy_mode`), calculadora integrada (`calculator.ts`, sin `eval`), reembolsos Bizum, edición offline (`gestor_mobile_pending_edits`), historial unificado con *swipe* (`✏️ / ⚡ Atajo / 🗑️`) y etiquetas `#hashtags`.
+- **Versión vigente**: **`1.9.1`** (`code: 21`) con Service Worker **`sw.js` `v25`** (sufijo de hash inyectado automáticamente por Vite al compilar), modo privacidad `👁️` (`gestor_mobile_privacy_mode`), calculadora integrada (`calculator.ts`, sin `eval`), reembolsos Bizum, edición offline (`gestor_mobile_pending_edits`), historial unificado con *swipe* (`✏️ / ⚡ Atajo / 🗑️`), etiquetas `#hashtags` y vista de detalle de huchas (`FundDetailModal` + `FundEvolutionChart`).
 - **Empaquetado dual**:
   - **PWA**: `npm run build:pwa` genera `src/mobile/dist/`, servido por FastAPI en `/mobile/` (sin edición manual de un `index.html` monolítico).
   - **APK Android**: Capacitor 7 (`npm run build` → `src/mobile/dist-apk/`), compilada en CI con `.github/workflows/build-mobile-apk.yml`.
@@ -142,15 +142,14 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 | **019** | Ciclo Financiero Configurable (Nómina) | Completada | Fusionada en `develop` y rama efímera eliminada; QA aislado 100 % PASS (`51.156` días, 61/61 pytest, `/browser` PC + Móvil `v1.6.0` / `sw.js` `v20`). |
 | **020** | Paquete A1: Privacidad, Calc. y Reembolsos | Completada | Fusionada en `develop` y rama efímera eliminada (Privacidad `👁️`, calculadora teclado, reembolsos Bizum netos con bloqueo `HTTP 400`, toggle `🤝` en PC/Móvil y purga caché `v1.7.0` / `sw.js` `v22`). |
 | **021** | Paquete A2: Edición, Historial y `#hashtags` | Completada | Fusionada en `develop` y rama efímera eliminada (`PUT` con guardias SSOT, popover `✏️` alineado y filtro `#tag` en PC, `Historial` unificado agrupado con *swipe* `✏️/⚡/🗑️`, cola offline `PENDING_EDITS` y resumen de evento `#` en `v1.8.0` / `sw.js` `v23`). |
-| **022** | Paquete A3: Vista Detalle de Huchas Móvil | En desarrollo | Rama `feat/spec-022-detalle-huchas-movil` creada desde `develop`; spec y plan (2 fases: `ledger_events` SSOT + `FundDetailModal` `v1.9.0` / `sw.js` `v24`) redactados, pendiente de iniciar Fase 1. |
+| **022** | Paquete A3: Vista Detalle de Huchas Móvil | Completada | Fusionada en `develop` y rama efímera eliminada (`ledger_events` + `app_start_date` SSOT, tarjetas limpias, `FundDetailModal` con `+ Aportar` 50/30/20 + micro-celebración `100 %`, `Evolución` por tramos fijos `1S/1M/3M/6M/1A/Todo`, `Desglose` e historial exclusivo en `v1.9.1` / `sw.js` `v25`). |
 
 ---
 
 ## 5. Foco Actual y Próximos Pasos Activos
 
-1. **Spec 022 activa (`feat/spec-022-detalle-huchas-movil`)**: implementar Fase 1 (`ledger_events` SSOT en `personal_funds_service.py`) y Fase 2 (`FundDetailModal` con `Acciones` `+ Aportar` / `Evolución` `1A` / `Desglose` + micro-celebración `100 %` en `v1.9.0`).
-2. **Resto de paquetes de Prioridad Alta ([BACKLOG.md](BACKLOG.md))**: Paquete A4 (Barrido y Pautas desde el Móvil), Paquete A5 (Economía del Hogar y Huchas Conjuntas en Móvil) y Paquete A6 (App Autónoma Simple sin IA).
-3. **Mantenimiento**: consolidar `develop` → `main` tras validación real en uso diario de las Specs 020–022.
+1. **Siguiente paquete de Prioridad Alta ([BACKLOG.md](BACKLOG.md))**: Paquete A4 (**Barrido y Pautas Deterministas desde el Móvil**), seguido de Paquete A5 (Economía del Hogar y Huchas Conjuntas en Móvil) y Paquete A6 (App Autónoma Simple sin IA).
+2. **Mantenimiento**: consolidar `develop` → `main` tras validación real en uso diario de las Specs 020–022 (`v1.9.1`).
 
 ---
 

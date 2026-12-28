@@ -161,6 +161,7 @@ export interface PersonalFundsOverviewData {
   funds: PersonalFundItem[];
   movements: PersonalFundMovementItem[];
   ledger_events?: PersonalFundLedgerEvent[];
+  app_start_date?: string | null;
   emergency_fund_status?: {
     current_amount?: number;
     current_balance?: number;

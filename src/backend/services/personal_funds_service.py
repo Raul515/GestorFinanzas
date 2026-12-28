@@ -246,6 +246,44 @@ _LEDGER_TYPE_ORDER: Dict[PersonalFundLedgerEventType, int] = {
 }
 
 
+def _resolve_app_start_date(
+    db: Session,
+    ref_date: datetime.date,
+) -> datetime.date:
+    """
+    Determina la fecha real de inicio de uso de la aplicación (Spec 022):
+    mínimo entre la primera transacción, el primer movimiento de hucha y
+    el primer día de ciclo del presupuesto mensual más antiguo (excluyendo BASE).
+    """
+    candidates: List[datetime.date] = []
+
+    min_tx_date = db.query(func.min(tx_models.Transaction.date)).scalar()
+    if isinstance(min_tx_date, datetime.date):
+        candidates.append(min_tx_date)
+
+    min_mov_date = db.query(func.min(pf_models.PersonalFundMovement.movement_date)).scalar()
+    if isinstance(min_mov_date, datetime.date):
+        candidates.append(min_mov_date)
+
+    min_budget_month = (
+        db.query(func.min(pres_models.MonthlyBudget.month))
+        .filter(
+            pres_models.MonthlyBudget.month != "BASE",
+            pres_models.MonthlyBudget.amount > 0.0,
+        )
+        .scalar()
+    )
+    if min_budget_month:
+        try:
+            candidates.append(get_financial_cycle_range_for_month(db, str(min_budget_month))[0])
+        except ValueError:
+            pass
+
+    if not candidates:
+        return ref_date
+    return min(candidates)
+
+
 def _build_fund_ledger_events(
     db: Session,
     items: List[PersonalFundSummaryItem],
@@ -253,6 +291,7 @@ def _build_fund_ledger_events(
     movs: List[pf_models.PersonalFundMovement],
     current_ym: str,
     ref_date: datetime.date,
+    app_start_date: datetime.date,
 ) -> List[PersonalFundLedgerEvent]:
     """
     Construye el libro mayor cronológico SSOT por hucha (Spec 022 RF-1):
@@ -384,12 +423,13 @@ def _build_fund_ledger_events(
             )
         )
 
-    # 4. Ajustes manuales / saldo inicial (Fondo de Emergencia)
+    # 4. Ajustes manuales / saldo inicial (Fondo de Emergencia): fechado en inicio real de uso de la app
     for fund in items:
         adj = round(float(fund.manual_adjustment or 0.0), 2)
         if abs(adj) <= 0.0:
             continue
-        adj_date = earliest_date_by_sub.get(fund.subcategory_id) or ref_date
+        own_earliest = earliest_date_by_sub.get(fund.subcategory_id)
+        adj_date = min(app_start_date, own_earliest) if own_earliest is not None else app_start_date
         events.append(
             PersonalFundLedgerEvent(
                 event_key=f"adj:{fund.subcategory_id}",
@@ -457,7 +497,10 @@ def get_personal_funds_overview(
             )
         )
 
-    ledger_events = _build_fund_ledger_events(db, items, by_id, movs, current_ym, ref_date)
+    app_start_date = _resolve_app_start_date(db, ref_date)
+    ledger_events = _build_fund_ledger_events(
+        db, items, by_id, movs, current_ym, ref_date, app_start_date
+    )
 
     ef_status = None
     ef_record = db.query(ef_models.EmergencyFund).first()
@@ -472,6 +515,7 @@ def get_personal_funds_overview(
         funds=items,
         movements=movement_items,
         ledger_events=ledger_events,
+        app_start_date=app_start_date,
         emergency_fund_status=ef_status,
     )
 

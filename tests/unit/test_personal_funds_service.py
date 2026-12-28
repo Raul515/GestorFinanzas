@@ -401,8 +401,10 @@ def test_ledger_events_exact_reconciliation_across_all_sources(
     assert tx_ev.signed_amount == 80.0
     assert tx_ev.tags == ["#viaje-roma"]
 
-    # Verificar que Fondo de emergencia incluye ADJUSTMENT inicial de 1000 € + 200 € + 30 € = 1230 €
+    # Verificar que Fondo de emergencia incluye ADJUSTMENT inicial de 1000 € fechado en app_start_date + 200 € + 30 € = 1230 €
+    assert overview.app_start_date == datetime.date(2026, 11, 1)
     ef_events = [e for e in overview.ledger_events if e.subcategory_id == ids["sub_emergencia_id"]]
     assert ef_events[0].event_type == pf_schemas.PersonalFundLedgerEventType.ADJUSTMENT
+    assert ef_events[0].event_date == datetime.date(2026, 11, 1)
     assert ef_events[0].signed_amount == 1000.0
     assert round(sum(e.signed_amount for e in ef_events), 2) == 1230.0

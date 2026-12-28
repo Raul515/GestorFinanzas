@@ -105,6 +105,7 @@ class PersonalFundsOverviewResponse(BaseModel):
     funds: List[PersonalFundSummaryItem] = Field(default_factory=list)
     movements: List[PersonalFundMovementItem] = Field(default_factory=list)
     ledger_events: List[PersonalFundLedgerEvent] = Field(default_factory=list)
+    app_start_date: Optional[datetime.date] = None
     emergency_fund_status: Optional[SafetyStatusResponse] = None
 
 
