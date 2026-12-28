@@ -14,6 +14,30 @@ class PersonalFundMovementType(str, Enum):
     TRANSFER_IN = "TRANSFER_IN"
 
 
+class PersonalFundLedgerEventType(str, Enum):
+    ADJUSTMENT = "ADJUSTMENT"
+    BUDGET = "BUDGET"
+    CONTRIBUTION = "CONTRIBUTION"
+    WITHDRAWAL = "WITHDRAWAL"
+    RESET = "RESET"
+    TRANSFER_IN = "TRANSFER_IN"
+    TRANSFER_OUT = "TRANSFER_OUT"
+
+
+class PersonalFundLedgerEvent(BaseModel):
+    event_key: str
+    subcategory_id: int
+    event_type: PersonalFundLedgerEventType
+    event_date: datetime.date
+    signed_amount: float
+    amount: float
+    description: str
+    source_id: Optional[int] = None
+    mobile_event_id: Optional[str] = None
+    is_strategy_managed: bool = False
+    tags: List[str] = Field(default_factory=list)
+
+
 class PersonalFundWithdrawRequest(BaseModel):
     amount: float = Field(..., gt=0.0, description="Importe positivo a retirar del fondo/hucha en euros")
     movement_date: Optional[datetime.date] = Field(default=None, description="Fecha ISO del movimiento (YYYY-MM-DD)")
@@ -80,6 +104,7 @@ class PersonalFundsOverviewResponse(BaseModel):
     total_withdrawn: float = 0.0
     funds: List[PersonalFundSummaryItem] = Field(default_factory=list)
     movements: List[PersonalFundMovementItem] = Field(default_factory=list)
+    ledger_events: List[PersonalFundLedgerEvent] = Field(default_factory=list)
     emergency_fund_status: Optional[SafetyStatusResponse] = None
 
 

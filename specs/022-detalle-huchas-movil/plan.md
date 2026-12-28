@@ -4,7 +4,7 @@ Ejecución estrictamente **fase a fase** en la rama `feat/spec-022-detalle-hucha
 
 ---
 
-## Fase 1: Backend SSOT — Serie Cronológica `ledger_events` en `PersonalFundsOverviewResponse` (Pendiente)
+## Fase 1: Backend SSOT — Serie Cronológica `ledger_events` en `PersonalFundsOverviewResponse` (Completada)
 
 - **Objetivo**: Exponer en `GET /personal-funds/` y `GET /api/mobile/personal-funds` el libro mayor cronológico exacto (`ledger_events`) de todas las huchas elegibles sin descuadres frente a `available_balance`.
 - **Entregables**:

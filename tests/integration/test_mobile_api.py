@@ -825,7 +825,13 @@ def test_mobile_personal_funds_api_endpoints_and_auth(
 
     resp_get = client.get("/api/mobile/personal-funds", headers=auth_headers)
     assert resp_get.status_code == 200
-    assert resp_get.json()["total_available"] == 120.0
+    get_json = resp_get.json()
+    assert get_json["total_available"] == 120.0
+    assert "ledger_events" in get_json
+    viajes_ledger = [e for e in get_json["ledger_events"] if e["subcategory_id"] == sub_viajes.id]
+    assert len(viajes_ledger) == 1
+    assert viajes_ledger[0]["event_type"] == "CONTRIBUTION"
+    assert viajes_ledger[0]["signed_amount"] == 120.0
 
     # 3. Sincronizar retirada + traspaso vía FIFO
     sync_payload = {

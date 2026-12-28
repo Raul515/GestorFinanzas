@@ -10,7 +10,7 @@ import uuid
 from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy import func
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Session, aliased, selectinload
 
 from backend.domain.constants import (
     CategoryBlock,
@@ -28,6 +28,8 @@ from backend.domain.models import (
 from backend.domain.schemas.personal_funds import (
     PersonalFundActionResponse,
     PersonalFundConfigUpdate,
+    PersonalFundLedgerEvent,
+    PersonalFundLedgerEventType,
     PersonalFundMovementItem,
     PersonalFundMovementType,
     PersonalFundResetRequest,
@@ -42,7 +44,10 @@ from backend.services.safety_guard import (
     evaluate_safety_status,
     resolve_monthly_needs,
 )
-from backend.services.financial_cycle_service import resolve_current_cycle_key
+from backend.services.financial_cycle_service import (
+    get_financial_cycle_range_for_month,
+    resolve_current_cycle_key,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -230,6 +235,184 @@ def _evaluate_ef_warning(db: Session, current_ym: str) -> Optional[str]:
     return None
 
 
+_LEDGER_TYPE_ORDER: Dict[PersonalFundLedgerEventType, int] = {
+    PersonalFundLedgerEventType.ADJUSTMENT: 0,
+    PersonalFundLedgerEventType.BUDGET: 1,
+    PersonalFundLedgerEventType.CONTRIBUTION: 2,
+    PersonalFundLedgerEventType.TRANSFER_IN: 3,
+    PersonalFundLedgerEventType.TRANSFER_OUT: 4,
+    PersonalFundLedgerEventType.WITHDRAWAL: 5,
+    PersonalFundLedgerEventType.RESET: 6,
+}
+
+
+def _build_fund_ledger_events(
+    db: Session,
+    items: List[PersonalFundSummaryItem],
+    by_id: Dict[int, PersonalFundSummaryItem],
+    movs: List[pf_models.PersonalFundMovement],
+    current_ym: str,
+    ref_date: datetime.date,
+) -> List[PersonalFundLedgerEvent]:
+    """
+    Construye el libro mayor cronológico SSOT por hucha (Spec 022 RF-1):
+    unifica ajustes iniciales, presupuestos <= ciclo actual (fechados en Día 1 del ciclo),
+    aportaciones por transacciones netas (Spec 020) y movimientos de hucha (retiradas/traspasos).
+    La suma de signed_amount por hucha cuadra al céntimo con available_balance.
+    """
+    if not items:
+        return []
+
+    subcat_ids = [f.subcategory_id for f in items]
+    events: List[PersonalFundLedgerEvent] = []
+    earliest_date_by_sub: Dict[int, datetime.date] = {}
+
+    def _track_date(sid: int, dt: datetime.date) -> None:
+        prev = earliest_date_by_sub.get(sid)
+        if prev is None or dt < prev:
+            earliest_date_by_sub[sid] = dt
+
+    # 1. Presupuestos materializados <= ciclo actual (fechados al Día 1 del ciclo financiero)
+    budget_rows = (
+        db.query(pres_models.MonthlyBudget)
+        .filter(
+            pres_models.MonthlyBudget.subcategory_id.in_(subcat_ids),
+            pres_models.MonthlyBudget.month != "BASE",
+            pres_models.MonthlyBudget.month <= current_ym,
+            pres_models.MonthlyBudget.amount > 0.0,
+        )
+        .all()
+    )
+    cycle_start_cache: Dict[str, datetime.date] = {}
+    for b in budget_rows:
+        amt = round(float(b.amount or 0.0), 2)
+        if amt <= 0.0:
+            continue
+        b_month = b.month
+        if b_month not in cycle_start_cache:
+            try:
+                cycle_start_cache[b_month] = get_financial_cycle_range_for_month(db, b_month)[0]
+            except ValueError:
+                cycle_start_cache[b_month] = ref_date
+        ev_date = cycle_start_cache[b_month]
+        _track_date(b.subcategory_id, ev_date)
+        events.append(
+            PersonalFundLedgerEvent(
+                event_key=f"bud:{b.id}",
+                subcategory_id=b.subcategory_id,
+                event_type=PersonalFundLedgerEventType.BUDGET,
+                event_date=ev_date,
+                signed_amount=amt,
+                amount=amt,
+                description=f"Presupuesto {b_month}",
+                source_id=b.id,
+            )
+        )
+
+    # 2. Transacciones de aportación (importe neto tras reembolsos vinculados Spec 020)
+    tx_rows = (
+        db.query(tx_models.Transaction)
+        .options(selectinload(tx_models.Transaction.reimbursements))
+        .filter(
+            tx_models.Transaction.subcategory_id.in_(subcat_ids),
+            tx_models.Transaction.reimburses_transaction_id.is_(None),
+        )
+        .all()
+    )
+    for tx in tx_rows:
+        net_amt = round(max(0.0, float(tx.net_amount)), 2)
+        if net_amt <= 0.0:
+            continue
+        fund_info = by_id.get(tx.subcategory_id)
+        desc = (tx.description or "").strip() or (
+            fund_info.subcategory_name if fund_info else "Aportación"
+        )
+        _track_date(tx.subcategory_id, tx.date)
+        events.append(
+            PersonalFundLedgerEvent(
+                event_key=f"tx:{tx.id}",
+                subcategory_id=tx.subcategory_id,
+                event_type=PersonalFundLedgerEventType.CONTRIBUTION,
+                event_date=tx.date,
+                signed_amount=net_amt,
+                amount=net_amt,
+                description=desc,
+                source_id=tx.id,
+                mobile_event_id=getattr(tx, "mobile_event_id", None),
+                is_strategy_managed=getattr(tx, "applied_strategy_id", None) is not None,
+                tags=list(getattr(tx, "tags", None) or []),
+            )
+        )
+
+    # 3. Movimientos independientes (Retiradas, Puestas a 0 € y Traspasos)
+    for m in movs:
+        if m.subcategory_id not in by_id:
+            continue
+        amt = round(float(m.amount or 0.0), 2)
+        if amt <= 0.0:
+            continue
+        m_type = PersonalFundMovementType(m.movement_type)
+        if m_type == PersonalFundMovementType.TRANSFER_IN:
+            ev_type = PersonalFundLedgerEventType.TRANSFER_IN
+            signed = amt
+            default_desc = "Traspaso recibido"
+        elif m_type == PersonalFundMovementType.TRANSFER_OUT:
+            ev_type = PersonalFundLedgerEventType.TRANSFER_OUT
+            signed = -amt
+            default_desc = "Traspaso enviado"
+        elif m_type == PersonalFundMovementType.RESET:
+            ev_type = PersonalFundLedgerEventType.RESET
+            signed = -amt
+            default_desc = "Puesta a 0 €"
+        else:
+            ev_type = PersonalFundLedgerEventType.WITHDRAWAL
+            signed = -amt
+            default_desc = "Retirada"
+
+        _track_date(m.subcategory_id, m.movement_date)
+        events.append(
+            PersonalFundLedgerEvent(
+                event_key=f"mov:{m.id}",
+                subcategory_id=m.subcategory_id,
+                event_type=ev_type,
+                event_date=m.movement_date,
+                signed_amount=signed,
+                amount=amt,
+                description=(m.description or "").strip() or default_desc,
+                source_id=m.id,
+                mobile_event_id=getattr(m, "mobile_event_id", None),
+            )
+        )
+
+    # 4. Ajustes manuales / saldo inicial (Fondo de Emergencia)
+    for fund in items:
+        adj = round(float(fund.manual_adjustment or 0.0), 2)
+        if abs(adj) <= 0.0:
+            continue
+        adj_date = earliest_date_by_sub.get(fund.subcategory_id) or ref_date
+        events.append(
+            PersonalFundLedgerEvent(
+                event_key=f"adj:{fund.subcategory_id}",
+                subcategory_id=fund.subcategory_id,
+                event_type=PersonalFundLedgerEventType.ADJUSTMENT,
+                event_date=adj_date,
+                signed_amount=adj,
+                amount=round(abs(adj), 2),
+                description="Saldo inicial / ajuste manual",
+            )
+        )
+
+    events.sort(
+        key=lambda e: (
+            e.event_date,
+            _LEDGER_TYPE_ORDER.get(e.event_type, 99),
+            e.source_id or 0,
+            e.event_key,
+        )
+    )
+    return events
+
+
 def get_personal_funds_overview(
     db: Session,
     target_date: Optional[datetime.date] = None,
@@ -274,6 +457,8 @@ def get_personal_funds_overview(
             )
         )
 
+    ledger_events = _build_fund_ledger_events(db, items, by_id, movs, current_ym, ref_date)
+
     ef_status = None
     ef_record = db.query(ef_models.EmergencyFund).first()
     if ef_record is not None:
@@ -286,6 +471,7 @@ def get_personal_funds_overview(
         total_withdrawn=total_withdrawn,
         funds=items,
         movements=movement_items,
+        ledger_events=ledger_events,
         emergency_fund_status=ef_status,
     )
 

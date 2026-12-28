@@ -297,3 +297,112 @@ def test_validate_no_negative_fund_impact_blocks_overdraft(db_session: Session, 
 
     with pytest.raises(ValueError, match="negativo"):
         validate_no_negative_fund_impact(db_session, {ids["sub_viajes_id"]: -300.0}, target_date=ref_dec)
+
+
+def test_ledger_events_exact_reconciliation_across_all_sources(
+    db_session: Session,
+    seed_data: dict[str, int],
+):
+    """Spec 022 RF-1: ledger_events cuadra al céntimo con available_balance (ajustes, presupuestos, txs netas, tags, retiradas y traspasos)."""
+    ids = _setup_extended_funds_catalog(db_session, seed_data)
+    repo = SQLiteRepository(db_session)
+    ref_dec = datetime.date(2026, 12, 15)
+
+    # Fondo de emergencia con saldo inicial de 1.000 €
+    ef = ef_models.EmergencyFund(current_balance=1000.0, target_months=6)
+    db_session.add(ef)
+    db_session.commit()
+
+    # Presupuestos (<= actual) + BASE/futuro (no deben aparecer en ledger_events)
+    repo.save_budgets_bulk(
+        [
+            {"month": "BASE", "subcategory_id": ids["sub_viajes_id"], "amount": 999.0},
+            {"month": "2026-11", "subcategory_id": ids["sub_viajes_id"], "amount": 100.0},
+            {"month": "2026-12", "subcategory_id": ids["sub_viajes_id"], "amount": 150.0},
+            {"month": "2027-01", "subcategory_id": ids["sub_viajes_id"], "amount": 500.0},
+        ],
+        target_date=ref_dec,
+    )
+
+    # Aportación compartida con reembolso Bizum parcial (neto 80 €) + etiqueta #viaje-roma
+    tx_viaje = repo.create_transaction(
+        tx_schemas.TransactionCreate(
+            date=datetime.date(2026, 12, 5),
+            subcategory_id=ids["sub_viajes_id"],
+            amount=120.0,
+            description="Reserva hotel #viaje-roma",
+            is_reimbursable=True,
+        )
+    )
+    repo.create_transaction(
+        tx_schemas.TransactionCreate(
+            date=datetime.date(2026, 12, 6),
+            subcategory_id=ids["sub_salario_id"],
+            amount=40.0,
+            description="Bizum hotel",
+            reimburses_transaction_id=tx_viaje.id,
+        )
+    )
+
+    # Aportación al Fondo de emergencia (+200 €) -> saldo FE 1200 €
+    repo.create_transaction(
+        tx_schemas.TransactionCreate(
+            date=datetime.date(2026, 12, 8),
+            subcategory_id=ids["sub_emergencia_id"],
+            amount=200.0,
+            description="Aporte mensual FE",
+        )
+    )
+
+    # Retirada de Viajes (-50 €) y Traspaso Viajes -> Fondo de emergencia (30 €)
+    withdraw_from_fund(
+        db_session,
+        ids["sub_viajes_id"],
+        pf_schemas.PersonalFundWithdrawRequest(
+            amount=50.0,
+            movement_date=datetime.date(2026, 12, 10),
+            description="Billete tren",
+        ),
+        target_date=ref_dec,
+    )
+    transfer_between_funds(
+        db_session,
+        pf_schemas.PersonalFundTransferRequest(
+            from_subcategory_id=ids["sub_viajes_id"],
+            to_subcategory_id=ids["sub_emergencia_id"],
+            amount=30.0,
+            movement_date=datetime.date(2026, 12, 12),
+            description="Refuerzo seguridad",
+        ),
+        target_date=ref_dec,
+    )
+
+    overview = get_personal_funds_overview(db_session, target_date=ref_dec)
+    assert len(overview.ledger_events) > 0
+
+    # Verificar orden cronológico ascendente
+    dates = [e.event_date for e in overview.ledger_events]
+    assert dates == sorted(dates)
+
+    # Verificar cuadre exacto 0,00 € por cada hucha
+    for fund in overview.funds:
+        fund_events = [e for e in overview.ledger_events if e.subcategory_id == fund.subcategory_id]
+        reconstructed = round(sum(e.signed_amount for e in fund_events), 2)
+        assert reconstructed == fund.available_balance
+
+    # Verificar detalles concretos de Viajes: 100 (bud) + 150 (bud) + 80 (tx neta) - 50 (wd) - 30 (tr_out) = 250 €
+    viajes_events = [e for e in overview.ledger_events if e.subcategory_id == ids["sub_viajes_id"]]
+    viajes_types = [e.event_type for e in viajes_events]
+    assert pf_schemas.PersonalFundLedgerEventType.BUDGET in viajes_types
+    assert pf_schemas.PersonalFundLedgerEventType.CONTRIBUTION in viajes_types
+    assert pf_schemas.PersonalFundLedgerEventType.WITHDRAWAL in viajes_types
+    assert pf_schemas.PersonalFundLedgerEventType.TRANSFER_OUT in viajes_types
+    tx_ev = next(e for e in viajes_events if e.event_type == pf_schemas.PersonalFundLedgerEventType.CONTRIBUTION)
+    assert tx_ev.signed_amount == 80.0
+    assert tx_ev.tags == ["#viaje-roma"]
+
+    # Verificar que Fondo de emergencia incluye ADJUSTMENT inicial de 1000 € + 200 € + 30 € = 1230 €
+    ef_events = [e for e in overview.ledger_events if e.subcategory_id == ids["sub_emergencia_id"]]
+    assert ef_events[0].event_type == pf_schemas.PersonalFundLedgerEventType.ADJUSTMENT
+    assert ef_events[0].signed_amount == 1000.0
+    assert round(sum(e.signed_amount for e in ef_events), 2) == 1230.0
