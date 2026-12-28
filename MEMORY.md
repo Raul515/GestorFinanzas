@@ -142,13 +142,15 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 | **019** | Ciclo Financiero Configurable (Nómina) | Completada | Fusionada en `develop` y rama efímera eliminada; QA aislado 100 % PASS (`51.156` días, 61/61 pytest, `/browser` PC + Móvil `v1.6.0` / `sw.js` `v20`). |
 | **020** | Paquete A1: Privacidad, Calc. y Reembolsos | Completada | Fusionada en `develop` y rama efímera eliminada (Privacidad `👁️`, calculadora teclado, reembolsos Bizum netos con bloqueo `HTTP 400`, toggle `🤝` en PC/Móvil y purga caché `v1.7.0` / `sw.js` `v22`). |
 | **021** | Paquete A2: Edición, Historial y `#hashtags` | Completada | Fusionada en `develop` y rama efímera eliminada (`PUT` con guardias SSOT, popover `✏️` alineado y filtro `#tag` en PC, `Historial` unificado agrupado con *swipe* `✏️/⚡/🗑️`, cola offline `PENDING_EDITS` y resumen de evento `#` en `v1.8.0` / `sw.js` `v23`). |
+| **022** | Paquete A3: Vista Detalle de Huchas Móvil | En desarrollo | Rama `feat/spec-022-detalle-huchas-movil` creada desde `develop`; spec y plan (2 fases: `ledger_events` SSOT + `FundDetailModal` `v1.9.0` / `sw.js` `v24`) redactados, pendiente de iniciar Fase 1. |
 
 ---
 
 ## 5. Foco Actual y Próximos Pasos Activos
 
-1. **Siguiente paquete de Prioridad Alta ([BACKLOG.md](BACKLOG.md))**: Paquete A3 (**Vista Detalle de Huchas Móvil: `+ Aportar` / `Retirar` / `Meta`, Evolución SVG y Desglose**), seguido de Paquete A4 (Barrido y Pautas desde el Móvil), Paquete A5 (Economía del Hogar y Huchas Conjuntas en Móvil) y Paquete A6 (App Autónoma Simple sin IA).
-2. **Mantenimiento**: consolidar `develop` → `main` tras validación real en uso diario de las Specs 020–021 (`v1.8.0`).
+1. **Spec 022 activa (`feat/spec-022-detalle-huchas-movil`)**: implementar Fase 1 (`ledger_events` SSOT en `personal_funds_service.py`) y Fase 2 (`FundDetailModal` con `Acciones` `+ Aportar` / `Evolución` `1A` / `Desglose` + micro-celebración `100 %` en `v1.9.0`).
+2. **Resto de paquetes de Prioridad Alta ([BACKLOG.md](BACKLOG.md))**: Paquete A4 (Barrido y Pautas desde el Móvil), Paquete A5 (Economía del Hogar y Huchas Conjuntas en Móvil) y Paquete A6 (App Autónoma Simple sin IA).
+3. **Mantenimiento**: consolidar `develop` → `main` tras validación real en uso diario de las Specs 020–022.
 
 ---
 
