@@ -23,7 +23,7 @@ Ejecución estrictamente **fase a fase** en la rama `feat/spec-022-detalle-hucha
 
 ---
 
-## Fase 2: Companion Móvil (`v1.9.0` / `code: 20` / `sw.js v24`) — `FundDetailModal` (`Acciones` + `Evolución` `1A` + `Desglose`), Micro-Celebración y Limpieza de Tarjetas (Pendiente)
+## Fase 2: Companion Móvil (`v1.9.0` / `code: 20` / `sw.js v24`) — `FundDetailModal` (`Acciones` + `Evolución` `1A` + `Desglose`), Micro-Celebración y Limpieza de Tarjetas (Completada)
 
 - **Objetivo**: Implementar la experiencia táctil completa de detalle de hucha con *swipe*, acción directa `+ Aportar` (Opción 1A), gráfico evolutivo con rango `1A` por defecto, desglose con historial exclusivo, integración de `PENDING_EDITS` y Modo Privacidad `👁️`.
 - **Entregables**:

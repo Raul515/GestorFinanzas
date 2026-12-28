@@ -4,8 +4,11 @@ import {
   MobileMonthlySummary,
   MobileTransaction,
   PersonalFundItem,
+  PersonalFundLedgerEvent,
+  PersonalFundLedgerEventType,
   PersonalFundsOverviewData,
   QueuedFundMovement,
+  QueuedTransactionEdit,
   SubcategoryItem,
 } from "../types";
 import { classifyBudgetBlock, isIncomeSubcategory } from "../utils/categories";
@@ -288,18 +291,79 @@ export const overlayPendingTransactionsOnSummary = (
   };
 };
 
+const LEDGER_EVENT_TYPE_ORDER: Record<PersonalFundLedgerEventType, number> = {
+  ADJUSTMENT: 0,
+  BUDGET: 1,
+  CONTRIBUTION: 2,
+  TRANSFER_IN: 3,
+  TRANSFER_OUT: 4,
+  WITHDRAWAL: 5,
+  RESET: 6,
+};
+
 /**
- * Proyecta optimísticamente sobre la última caché de fondos las transacciones
- * y los movimientos de huchas aún pendientes de sincronizar (orden FIFO).
+ * Proyecta optimísticamente sobre la última caché de fondos las transacciones,
+ * ediciones offline pendientes (Spec 021) y movimientos de huchas FIFO (Spec 016/022),
+ * manteniendo cuadre exacto entre `funds` y `ledger_events`.
  */
 export const projectOfflinePersonalFundsOverview = (
   cachedOverview: PersonalFundsOverviewData | null,
   pendingTransactions: MobileTransaction[],
-  queuedFundMovements: QueuedFundMovement[]
+  queuedFundMovements: QueuedFundMovement[],
+  pendingEdits: QueuedTransactionEdit[] = []
 ): PersonalFundsOverviewData => {
   const baseFunds: PersonalFundItem[] = (cachedOverview?.funds || []).map((f) => ({ ...f }));
   const byId = new Map<number, PersonalFundItem>();
   baseFunds.forEach((f) => byId.set(f.subcategory_id, f));
+
+  const projectedLedger: PersonalFundLedgerEvent[] = (cachedOverview?.ledger_events || []).map((ev) => ({
+    ...ev,
+    tags: ev.tags ? [...ev.tags] : [],
+  }));
+
+  // 0. Aplicar ediciones offline pendientes (PENDING_EDITS - Spec 021) sobre aportaciones existentes
+  if (pendingEdits && pendingEdits.length > 0) {
+    for (const edit of pendingEdits) {
+      const idx = projectedLedger.findIndex(
+        (ev) =>
+          ev.event_type === "CONTRIBUTION" &&
+          ((edit.mobile_event_id && ev.mobile_event_id === edit.mobile_event_id) ||
+            (edit.server_id && ev.source_id === edit.server_id) ||
+            ev.mobile_event_id === edit.identifier ||
+            (ev.source_id != null && String(ev.source_id) === edit.identifier))
+      );
+      if (idx === -1) continue;
+      const existing = projectedLedger[idx];
+      const oldSubId = existing.subcategory_id;
+      const newSubId = edit.subcategory_id ?? oldSubId;
+      const oldAmt = round2(existing.signed_amount);
+      const newAmt = edit.amount !== undefined ? round2(Math.max(0, edit.amount)) : oldAmt;
+
+      const oldFund = byId.get(oldSubId);
+      const newFund = byId.get(newSubId);
+
+      if (oldFund) {
+        oldFund.tx_contributed = round2(Math.max(0, oldFund.tx_contributed - oldAmt));
+        oldFund.available_balance = round2(Math.max(0, oldFund.available_balance - oldAmt));
+      }
+      if (newFund && newAmt > 0 && edit.type !== "INCOME") {
+        newFund.tx_contributed = round2(newFund.tx_contributed + newAmt);
+        newFund.available_balance = round2(newFund.available_balance + newAmt);
+        projectedLedger[idx] = {
+          ...existing,
+          subcategory_id: newSubId,
+          event_date: edit.date ?? existing.event_date,
+          signed_amount: newAmt,
+          amount: newAmt,
+          description: edit.description ?? existing.description,
+          tags: edit.tags ?? existing.tags,
+          is_pending: true,
+        };
+      } else {
+        projectedLedger.splice(idx, 1);
+      }
+    }
+  }
 
   const allPending = (pendingTransactions || []).filter((t) => t.status === "PENDING_SYNC");
   const pendingReimbByEvt = new Map<string, number>();
@@ -320,6 +384,18 @@ export const projectOfflinePersonalFundsOverview = (
       if (target && amt > 0) {
         target.tx_contributed = round2(target.tx_contributed + amt);
         target.available_balance = round2(target.available_balance + amt);
+        projectedLedger.push({
+          event_key: `pending-tx:${t.event_id}`,
+          subcategory_id: t.subcategory_id,
+          event_type: "CONTRIBUTION",
+          event_date: t.date,
+          signed_amount: amt,
+          amount: amt,
+          description: (t.description || "").trim() || target.subcategory_name,
+          mobile_event_id: t.event_id,
+          tags: t.tags ? [...t.tags] : [],
+          is_pending: true,
+        });
       }
     });
 
@@ -337,18 +413,64 @@ export const projectOfflinePersonalFundsOverview = (
       src.withdrawn_total = round2(src.withdrawn_total + amt);
       src.available_balance = round2(Math.max(0, src.available_balance - amt));
       extraWithdrawn = round2(extraWithdrawn + amt);
+      projectedLedger.push({
+        event_key: `pending-mov:${mov.event_id}`,
+        subcategory_id: src.subcategory_id,
+        event_type: "WITHDRAWAL",
+        event_date: mov.movement_date,
+        signed_amount: -amt,
+        amount: amt,
+        description: (mov.description || "").trim() || `Retirada de ${src.subcategory_name}`,
+        mobile_event_id: mov.event_id,
+        is_pending: true,
+      });
     } else if (mov.action_type === "TRANSFER" && src && mov.to_subcategory_id && amt > 0) {
       const dst = byId.get(mov.to_subcategory_id);
       src.transfers_out = round2(src.transfers_out + amt);
       src.available_balance = round2(Math.max(0, src.available_balance - amt));
+      projectedLedger.push({
+        event_key: `pending-tr-out:${mov.event_id}`,
+        subcategory_id: src.subcategory_id,
+        event_type: "TRANSFER_OUT",
+        event_date: mov.movement_date,
+        signed_amount: -amt,
+        amount: amt,
+        description:
+          (mov.description || "").trim() ||
+          `Traspaso hacia ${mov.to_subcategory_name || dst?.subcategory_name || "hucha"}`,
+        mobile_event_id: mov.event_id,
+        is_pending: true,
+      });
       if (dst) {
         dst.transfers_in = round2(dst.transfers_in + amt);
         dst.available_balance = round2(dst.available_balance + amt);
+        projectedLedger.push({
+          event_key: `pending-tr-in:${mov.event_id}`,
+          subcategory_id: dst.subcategory_id,
+          event_type: "TRANSFER_IN",
+          event_date: mov.movement_date,
+          signed_amount: amt,
+          amount: amt,
+          description:
+            (mov.description || "").trim() ||
+            `Traspaso desde ${mov.subcategory_name || src.subcategory_name}`,
+          mobile_event_id: mov.event_id,
+          is_pending: true,
+        });
       }
     } else if (mov.action_type === "CONFIG" && src) {
       const nextTarget = mov.target_amount && mov.target_amount > 0 ? round2(mov.target_amount) : null;
       src.target_amount = nextTarget;
     }
+  });
+
+  projectedLedger.sort((a, b) => {
+    const cmpDate = a.event_date.localeCompare(b.event_date);
+    if (cmpDate !== 0) return cmpDate;
+    const ordA = LEDGER_EVENT_TYPE_ORDER[a.event_type] ?? 99;
+    const ordB = LEDGER_EVENT_TYPE_ORDER[b.event_type] ?? 99;
+    if (ordA !== ordB) return ordA - ordB;
+    return a.event_key.localeCompare(b.event_key);
   });
 
   // 3. Recalcular porcentajes y totales globales
@@ -374,6 +496,7 @@ export const projectOfflinePersonalFundsOverview = (
     total_withdrawn: round2((cachedOverview?.total_withdrawn || 0) + extraWithdrawn),
     funds: baseFunds,
     movements: cachedOverview?.movements || [],
+    ledger_events: projectedLedger,
     emergency_fund_status: cachedOverview?.emergency_fund_status || null,
   };
 };

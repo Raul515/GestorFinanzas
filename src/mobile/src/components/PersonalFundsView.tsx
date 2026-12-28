@@ -3,16 +3,18 @@ import {
   PiggyBank,
   RefreshCw,
   ArrowRightLeft,
-  ArrowUpRight,
-  Target,
   ShieldAlert,
   Trash2,
   X,
   AlertCircle,
   Clock,
   CheckCircle2,
+  ChevronRight,
+  Sparkles,
 } from "lucide-react";
 import {
+  MobileMonthlySummary,
+  MobileTransaction,
   PersonalFundItem,
   PersonalFundMovementItem,
   PersonalFundsOverviewData,
@@ -26,26 +28,24 @@ import {
   triggerHaptic,
 } from "../utils/formatters";
 import { usePrivacyMode } from "../context/PrivacyContext";
+import { FundDetailModal } from "./FundDetailModal";
 
 interface PersonalFundsViewProps {
   overview: PersonalFundsOverviewData;
   queuedMovements: QueuedFundMovement[];
+  monthlySummary?: MobileMonthlySummary | null;
+  monthlySummariesMap?: Record<string, MobileMonthlySummary>;
   isServerOnline: boolean;
   isSyncing: boolean;
   onRefresh: () => Promise<void> | void;
   onTriggerSync: () => Promise<void> | void;
+  onContributeFund: (tx: MobileTransaction) => void;
   onQueueMovement: (
     payload: Omit<QueuedFundMovement, "event_id" | "created_at_utc" | "status">
   ) => void;
   onDismissQueueItem: (eventId: string) => void;
   onDeleteServerMovement: (mov: PersonalFundMovementItem) => Promise<void> | void;
 }
-
-type ModalMode =
-  | { kind: "withdraw"; fund: PersonalFundItem }
-  | { kind: "transfer"; initialFromId?: number }
-  | { kind: "goal"; fund: PersonalFundItem }
-  | null;
 
 const MOVEMENT_BADGE_LABELS: Record<string, string> = {
   WITHDRAWAL: "💸 Retirada",
@@ -80,22 +80,25 @@ function buildFundBreakdown(fund: PersonalFundItem): string {
 export const PersonalFundsView = ({
   overview,
   queuedMovements,
+  monthlySummary,
+  monthlySummariesMap,
   isServerOnline,
   isSyncing,
   onRefresh,
   onTriggerSync,
+  onContributeFund,
   onQueueMovement,
   onDismissQueueItem,
   onDeleteServerMovement,
 }: PersonalFundsViewProps) => {
   usePrivacyMode();
-  const [modal, setModal] = useState<ModalMode>(null);
+  const [selectedFundId, setSelectedFundId] = useState<number | null>(null);
+  const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
   const [amountInput, setAmountInput] = useState("");
   const [dateInput, setDateInput] = useState(() => getLocalDateString());
   const [descInput, setDescInput] = useState("");
   const [fromId, setFromId] = useState<number>(0);
   const [toId, setToId] = useState<number>(0);
-  const [goalInput, setGoalInput] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -103,17 +106,13 @@ export const PersonalFundsView = ({
   const savingsFunds = funds.filter((f) => f.category_block === "SAVINGS");
   const wantsFunds = funds.filter((f) => f.category_block !== "SAVINGS");
   const positiveFunds = funds.filter((f) => f.available_balance > 0);
+  const selectedFund =
+    selectedFundId !== null
+      ? funds.find((f) => f.subcategory_id === selectedFundId) || null
+      : null;
 
   const pendingQueue = queuedMovements.filter((m) => m.status === "PENDING_SYNC");
   const errorQueue = queuedMovements.filter((m) => m.status === "SYNC_ERROR");
-
-  const openWithdrawModal = (fund: PersonalFundItem) => {
-    setFormError(null);
-    setAmountInput(fund.available_balance > 0 ? String(Math.min(50, fund.available_balance)) : "");
-    setDateInput(getLocalDateString());
-    setDescInput("");
-    setModal({ kind: "withdraw", fund });
-  };
 
   const openTransferModal = (initialFromId?: number) => {
     setFormError(null);
@@ -124,104 +123,49 @@ export const PersonalFundsView = ({
     setFromId(defaultFrom);
     setToId(defaultTo);
     const src = funds.find((f) => f.subcategory_id === defaultFrom);
-    setAmountInput(src && src.available_balance > 0 ? String(Math.min(50, src.available_balance)) : "");
+    setAmountInput(
+      src && src.available_balance > 0 ? String(Math.min(50, src.available_balance)) : ""
+    );
     setDateInput(getLocalDateString());
     setDescInput("");
-    setModal({ kind: "transfer", initialFromId });
+    setIsTransferModalOpen(true);
   };
 
-  const openGoalModal = (fund: PersonalFundItem) => {
+  const handleSubmitTransfer = () => {
     setFormError(null);
-    setGoalInput(fund.target_amount && fund.target_amount > 0 ? String(fund.target_amount) : "0");
-    setModal({ kind: "goal", fund });
-  };
-
-  const handleSubmitModal = () => {
-    if (!modal) return;
-    setFormError(null);
-
-    if (modal.kind === "withdraw") {
-      const amt = parseDecimalInput(amountInput);
-      if (amt <= 0) {
-        setFormError("Introduce un importe mayor que 0,00 €.");
-        return;
-      }
-      if (amt > modal.fund.available_balance) {
-        setFormError(
-          `Saldo insuficiente (disponible: ${formatEuro(modal.fund.available_balance)}).`
-        );
-        return;
-      }
-      triggerHaptic(20);
-      onQueueMovement({
-        action_type: "WITHDRAWAL",
-        subcategory_id: modal.fund.subcategory_id,
-        subcategory_name: modal.fund.subcategory_name,
-        amount: Math.round(amt * 100) / 100,
-        movement_date: dateInput || getLocalDateString(),
-        description: descInput.trim(),
-      });
-      setModal(null);
+    if (!fromId || !toId || fromId === toId) {
+      setFormError("Selecciona una hucha origen y una destino distintas.");
       return;
     }
-
-    if (modal.kind === "transfer") {
-      if (!fromId || !toId || fromId === toId) {
-        setFormError("Selecciona una hucha origen y una destino distintas.");
-        return;
-      }
-      const src = funds.find((f) => f.subcategory_id === fromId);
-      const dst = funds.find((f) => f.subcategory_id === toId);
-      if (!src || !dst) {
-        setFormError("Hucha origen o destino no válida.");
-        return;
-      }
-      const amt = parseDecimalInput(amountInput);
-      if (amt <= 0) {
-        setFormError("Introduce un importe mayor que 0,00 €.");
-        return;
-      }
-      if (amt > src.available_balance) {
-        setFormError(
-          `Saldo insuficiente en '${src.subcategory_name}' (${formatEuro(src.available_balance)}).`
-        );
-        return;
-      }
-      triggerHaptic(20);
-      onQueueMovement({
-        action_type: "TRANSFER",
-        subcategory_id: src.subcategory_id,
-        subcategory_name: src.subcategory_name,
-        to_subcategory_id: dst.subcategory_id,
-        to_subcategory_name: dst.subcategory_name,
-        amount: Math.round(amt * 100) / 100,
-        movement_date: dateInput || getLocalDateString(),
-        description: descInput.trim(),
-      });
-      setModal(null);
+    const src = funds.find((f) => f.subcategory_id === fromId);
+    const dst = funds.find((f) => f.subcategory_id === toId);
+    if (!src || !dst) {
+      setFormError("Hucha origen o destino no válida.");
       return;
     }
-
-    if (modal.kind === "goal") {
-      const targetVal = parseDecimalInput(goalInput);
-      if (targetVal < 0) {
-        setFormError("La meta no puede ser negativa.");
-        return;
-      }
-      triggerHaptic(15);
-      onQueueMovement({
-        action_type: "CONFIG",
-        subcategory_id: modal.fund.subcategory_id,
-        subcategory_name: modal.fund.subcategory_name,
-        movement_date: getLocalDateString(),
-        description:
-          targetVal > 0
-            ? `Meta fijada en ${formatEuro(targetVal)}`
-            : `Meta desactivada en ${modal.fund.subcategory_name}`,
-        target_amount: targetVal > 0 ? Math.round(targetVal * 100) / 100 : null,
-      });
-      setModal(null);
+    const amt = parseDecimalInput(amountInput);
+    if (amt <= 0) {
+      setFormError("Introduce un importe mayor que 0,00 €.");
+      return;
     }
+    if (amt > src.available_balance) {
+      setFormError(
+        `Saldo insuficiente en '${src.subcategory_name}' (${formatEuro(src.available_balance)}).`
+      );
+      return;
+    }
+    triggerHaptic(20);
+    onQueueMovement({
+      action_type: "TRANSFER",
+      subcategory_id: src.subcategory_id,
+      subcategory_name: src.subcategory_name,
+      to_subcategory_id: dst.subcategory_id,
+      to_subcategory_name: dst.subcategory_name,
+      amount: Math.round(amt * 100) / 100,
+      movement_date: dateInput || getLocalDateString(),
+      description: descInput.trim(),
+    });
+    setIsTransferModalOpen(false);
   };
 
   const handleManualRefresh = async () => {
@@ -239,14 +183,19 @@ export const PersonalFundsView = ({
     const progressPct = Math.min(100, Math.max(0, Number(fund.progress_percentage || 0)));
 
     return (
-      <div
+      <button
         key={fund.subcategory_id}
-        className={`rounded-2xl bg-[#1e293b]/90 border p-3.5 flex flex-col gap-2.5 shadow-sm ${
+        type="button"
+        onClick={() => {
+          triggerHaptic(10);
+          setSelectedFundId(fund.subcategory_id);
+        }}
+        className={`w-full text-left rounded-2xl bg-[#1e293b]/90 hover:bg-[#1e293b] active:scale-[0.99] transition-all border p-3.5 flex flex-col gap-2 shadow-sm ${
           isCompleted ? "border-emerald-500/60" : "border-slate-700/70"
         }`}
       >
         <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 flex-wrap">
               <h4 className="text-[13.5px] font-extrabold text-sky-400 leading-snug">
                 🎯 {fund.subcategory_name}
@@ -257,51 +206,29 @@ export const PersonalFundsView = ({
                 </span>
               )}
               {isCompleted && (
-                <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                  ✅ Completada
+                <span className="inline-flex items-center gap-0.5 text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                  <Sparkles className="w-2.5 h-2.5" />
+                  <span>Completada</span>
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
+            <p className="text-[11px] text-slate-400 mt-1 leading-relaxed line-clamp-2">
               {buildFundBreakdown(fund)}
             </p>
           </div>
+          <ChevronRight className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
         </div>
 
-        <div className="flex items-end justify-between gap-2">
+        <div className="flex items-baseline justify-between gap-2">
           <div>
-            <span className="text-lg font-black text-slate-50 tracking-tight">
+            <span className="text-lg font-black text-slate-50 font-mono tracking-tight">
               {formatEuro(fund.available_balance)}
             </span>
             {target > 0 && (
-              <span className="text-xs text-slate-400 ml-1">/ {formatEuro(target)}</span>
+              <span className="text-xs text-slate-400 font-mono ml-1">/ {formatEuro(target)}</span>
             )}
           </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => openGoalModal(fund)}
-              className="px-2.5 py-1.5 rounded-xl bg-slate-800/90 border border-white/[0.08] text-slate-300 text-[11px] font-bold active:scale-95 flex items-center gap-1"
-              title="Configurar meta"
-            >
-              <Target className="w-3.5 h-3.5 text-sky-400" />
-              Meta
-            </button>
-            <button
-              type="button"
-              onClick={() => openWithdrawModal(fund)}
-              disabled={fund.available_balance <= 0}
-              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold active:scale-95 flex items-center gap-1 ${
-                fund.available_balance > 0
-                  ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                  : "bg-slate-800/50 text-slate-500 border border-white/[0.04] cursor-not-allowed"
-              }`}
-            >
-              <ArrowUpRight className="w-3.5 h-3.5" />
-              Retirar
-            </button>
-          </div>
+          <span className="text-[10px] font-bold text-slate-400">Ver detalle</span>
         </div>
 
         {target > 0 && (
@@ -322,7 +249,7 @@ export const PersonalFundsView = ({
             </div>
           </div>
         )}
-      </div>
+      </button>
     );
   };
 
@@ -337,7 +264,7 @@ export const PersonalFundsView = ({
           <div className="min-w-0">
             <h2 className="font-black text-sm tracking-tight text-slate-100">Huchas Personales</h2>
             <p className="text-[10px] text-slate-400 font-medium">
-              {isServerOnline ? "Saldos sincronizados" : "Modo offline (caché + cola FIFO)"}
+              {isServerOnline ? "Pulsa una hucha para gestionar y ver evolución" : "Modo offline (caché + cola FIFO)"}
             </p>
           </div>
         </div>
@@ -371,19 +298,19 @@ export const PersonalFundsView = ({
       <div className="grid grid-cols-3 gap-1.5">
         <div className="rounded-xl bg-[#0F172A] border border-white/[0.07] p-2">
           <div className="text-[9.5px] text-slate-400 font-semibold">Total Huchas</div>
-          <div className="text-[13px] font-black text-emerald-400 mt-0.5">
+          <div className="text-[13px] font-black font-mono text-emerald-400 mt-0.5">
             {formatEuro(overview.total_available)}
           </div>
         </div>
         <div className="rounded-xl bg-[#0F172A] border border-white/[0.07] p-2">
           <div className="text-[9.5px] text-slate-400 font-semibold">Ahorro</div>
-          <div className="text-[13px] font-black text-sky-400 mt-0.5">
+          <div className="text-[13px] font-black font-mono text-sky-400 mt-0.5">
             {formatEuro(overview.total_savings_funds)}
           </div>
         </div>
         <div className="rounded-xl bg-[#0F172A] border border-white/[0.07] p-2">
           <div className="text-[9.5px] text-slate-400 font-semibold">Deseos</div>
-          <div className="text-[13px] font-black text-amber-400 mt-0.5">
+          <div className="text-[13px] font-black font-mono text-amber-400 mt-0.5">
             {formatEuro(overview.total_wants_reserves)}
           </div>
         </div>
@@ -439,7 +366,7 @@ export const PersonalFundsView = ({
         </div>
       ))}
 
-      {/* Listado de Tarjetas */}
+      {/* Listado de Tarjetas Limpias (Opción 2A) */}
       {funds.length === 0 ? (
         <div className="rounded-2xl bg-[#0F172A] border border-white/[0.06] p-4 text-center text-xs text-slate-400">
           {isServerOnline
@@ -536,30 +463,40 @@ export const PersonalFundsView = ({
         </div>
       )}
 
-      {/* Modal Táctil (Retirar / Traspasar / Editar Meta) */}
-      {modal && (
+      {/* Vista Multi-Pantalla de Detalle de la Hucha Seleccionada */}
+      {selectedFund && (
+        <FundDetailModal
+          fund={selectedFund}
+          allFunds={funds}
+          ledgerEvents={overview.ledger_events || []}
+          serverMovements={overview.movements || []}
+          queuedMovements={queuedMovements}
+          monthlySummary={monthlySummary}
+          monthlySummariesMap={monthlySummariesMap}
+          onClose={() => setSelectedFundId(null)}
+          onContributeFund={onContributeFund}
+          onQueueMovement={onQueueMovement}
+          onDismissQueueItem={onDismissQueueItem}
+          onDeleteServerMovement={onDeleteServerMovement}
+        />
+      )}
+
+      {/* Modal Rápido de Traspaso Global desde Cabecera */}
+      {isTransferModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3">
           <div className="w-full max-w-sm rounded-2xl bg-[#0F172A] border border-slate-700 p-4 space-y-3 shadow-2xl">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-black text-slate-100">
-                {modal.kind === "withdraw"
-                  ? `💸 Retirar de ${modal.fund.subcategory_name}`
-                  : modal.kind === "transfer"
-                  ? "🔁 Traspasar entre Huchas"
-                  : `🎯 Meta · ${modal.fund.subcategory_name}`}
-              </h3>
+              <h3 className="text-sm font-black text-slate-100">🔁 Traspasar entre Huchas</h3>
               <button
                 type="button"
-                onClick={() => setModal(null)}
+                onClick={() => setIsTransferModalOpen(false)}
                 className="p-1 rounded-lg text-slate-400 hover:text-slate-200"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {((modal.kind === "withdraw" && modal.fund.is_emergency_fund) ||
-              (modal.kind === "transfer" &&
-                funds.find((f) => f.subcategory_id === fromId)?.is_emergency_fund)) && (
+            {funds.find((f) => f.subcategory_id === fromId)?.is_emergency_fund && (
               <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-2.5 flex items-start gap-2 text-[11px] text-amber-200">
                 <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                 <span>
@@ -569,108 +506,87 @@ export const PersonalFundsView = ({
               </div>
             )}
 
-            {modal.kind === "transfer" && (
-              <div className="space-y-2">
-                <div>
-                  <label className="block text-[11px] text-slate-400 font-semibold mb-1">
-                    Hucha origen
-                  </label>
-                  <select
-                    value={fromId}
-                    onChange={(e: ChangeEvent<HTMLSelectElement>) => {
-                      const nextFrom = Number(e.target.value);
-                      setFromId(nextFrom);
-                      if (nextFrom === toId) {
-                        const alt = funds.find((f) => f.subcategory_id !== nextFrom);
-                        if (alt) setToId(alt.subcategory_id);
-                      }
-                    }}
-                    className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-slate-100"
-                  >
-                    {positiveFunds.map((f) => (
+            <div className="space-y-2">
+              <div>
+                <label className="block text-[11px] text-slate-400 font-semibold mb-1">
+                  Hucha origen
+                </label>
+                <select
+                  value={fromId}
+                  onChange={(e: ChangeEvent<HTMLSelectElement>) => {
+                    const nextFrom = Number(e.target.value);
+                    setFromId(nextFrom);
+                    if (nextFrom === toId) {
+                      const alt = funds.find((f) => f.subcategory_id !== nextFrom);
+                      if (alt) setToId(alt.subcategory_id);
+                    }
+                  }}
+                  className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-slate-100"
+                >
+                  {positiveFunds.map((f) => (
+                    <option key={f.subcategory_id} value={f.subcategory_id}>
+                      {f.subcategory_name} ({formatEuro(f.available_balance)})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 font-semibold mb-1">
+                  Hucha destino
+                </label>
+                <select
+                  value={toId}
+                  onChange={(e: ChangeEvent<HTMLSelectElement>) => setToId(Number(e.target.value))}
+                  className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-slate-100"
+                >
+                  {funds
+                    .filter((f) => f.subcategory_id !== fromId)
+                    .map((f) => (
                       <option key={f.subcategory_id} value={f.subcategory_id}>
                         {f.subcategory_name} ({formatEuro(f.available_balance)})
                       </option>
                     ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[11px] text-slate-400 font-semibold mb-1">
-                    Hucha destino
-                  </label>
-                  <select
-                    value={toId}
-                    onChange={(e: ChangeEvent<HTMLSelectElement>) => setToId(Number(e.target.value))}
-                    className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-slate-100"
-                  >
-                    {funds
-                      .filter((f) => f.subcategory_id !== fromId)
-                      .map((f) => (
-                        <option key={f.subcategory_id} value={f.subcategory_id}>
-                          {f.subcategory_name} ({formatEuro(f.available_balance)})
-                        </option>
-                      ))}
-                  </select>
-                </div>
+                </select>
               </div>
-            )}
+            </div>
 
-            {modal.kind !== "goal" ? (
-              <>
-                <div>
-                  <label className="block text-[11px] text-slate-400 font-semibold mb-1">
-                    Importe (€)
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    value={amountInput}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) => setAmountInput(e.target.value)}
-                    placeholder="0,00"
-                    className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-base font-bold text-slate-100"
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[11px] text-slate-400 font-semibold mb-1">
-                      Fecha
-                    </label>
-                    <input
-                      type="date"
-                      value={dateInput}
-                      onChange={(e: ChangeEvent<HTMLInputElement>) => setDateInput(e.target.value)}
-                      className="w-full rounded-xl bg-slate-900 border border-slate-700 px-2.5 py-2 text-xs text-slate-100"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-400 font-semibold mb-1">
-                      Concepto (opcional)
-                    </label>
-                    <input
-                      type="text"
-                      value={descInput}
-                      onChange={(e: ChangeEvent<HTMLInputElement>) => setDescInput(e.target.value)}
-                      placeholder="Motivo..."
-                      className="w-full rounded-xl bg-slate-900 border border-slate-700 px-2.5 py-2 text-xs text-slate-100"
-                    />
-                  </div>
-                </div>
-              </>
-            ) : (
+            <div>
+              <label className="block text-[11px] text-slate-400 font-semibold mb-1">
+                Importe (€)
+              </label>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={amountInput}
+                onChange={(e: ChangeEvent<HTMLInputElement>) => setAmountInput(e.target.value)}
+                placeholder="0,00"
+                className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-base font-bold text-slate-100"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[11px] text-slate-400 font-semibold mb-1">Fecha</label>
+                <input
+                  type="date"
+                  value={dateInput}
+                  onChange={(e: ChangeEvent<HTMLInputElement>) => setDateInput(e.target.value)}
+                  className="w-full rounded-xl bg-slate-900 border border-slate-700 px-2.5 py-2 text-xs text-slate-100"
+                />
+              </div>
               <div>
                 <label className="block text-[11px] text-slate-400 font-semibold mb-1">
-                  Meta objetivo (€, usa 0 para desactivar)
+                  Concepto (opcional)
                 </label>
                 <input
                   type="text"
-                  inputMode="decimal"
-                  value={goalInput}
-                  onChange={(e: ChangeEvent<HTMLInputElement>) => setGoalInput(e.target.value)}
-                  placeholder="0,00"
-                  className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-base font-bold text-slate-100"
+                  value={descInput}
+                  onChange={(e: ChangeEvent<HTMLInputElement>) => setDescInput(e.target.value)}
+                  placeholder="Motivo..."
+                  className="w-full rounded-xl bg-slate-900 border border-slate-700 px-2.5 py-2 text-xs text-slate-100"
                 />
               </div>
-            )}
+            </div>
 
             {formError && (
               <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-[11px] text-rose-200 font-medium">
@@ -681,17 +597,17 @@ export const PersonalFundsView = ({
             <div className="flex gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setModal(null)}
+                onClick={() => setIsTransferModalOpen(false)}
                 className="flex-1 py-2.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold active:scale-95"
               >
                 Cancelar
               </button>
               <button
                 type="button"
-                onClick={handleSubmitModal}
+                onClick={handleSubmitTransfer}
                 className="flex-1 py-2.5 rounded-xl bg-emerald-500 text-slate-950 text-xs font-black active:scale-95"
               >
-                {modal.kind === "goal" ? "Guardar Meta" : "Confirmar"}
+                Confirmar
               </button>
             </div>
           </div>

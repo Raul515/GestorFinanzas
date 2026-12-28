@@ -1,6 +1,6 @@
 # Especificación 022: Paquete A3 — Vista de Detalle de Huchas Móvil (`+ Aportar`, Evolución, Desglose y Micro-Celebración)
 
-- **Estado**: Aprobada (Pendiente de iniciar Fase 1 en rama `feat/spec-022-detalle-huchas-movil`)
+- **Estado**: Implementada (Fases 1–2 completadas; pendiente de validación real y fusión a `develop`)
 - **Rama de trabajo**: `feat/spec-022-detalle-huchas-movil` (nacida de `develop`)
 - **Ámbito**: Perfil Personal — Backend FastAPI/SQLite (`personal_funds_service.py`) y Companion Móvil PWA/APK (`v1.9.0` / `code: 20` / `sw.js v24`). La interfaz PC Streamlit (`personal_funds_view.py`) y la Cuenta Conjunta (Spec 010) no se modifican.
 - **Ítem de `BACKLOG.md` cubierto**: `#1` (Paquete A3: Vista de Detalle de Huchas Móvil con Acciones `+ Aportar` / `Retirar` / `Traspasar` / `Meta`, Gráfico de Evolución SVG, Desglose y Micro-Celebración al `100 %`).

@@ -95,6 +95,30 @@ export type PersonalFundMovementType =
   | "TRANSFER_OUT"
   | "TRANSFER_IN";
 
+export type PersonalFundLedgerEventType =
+  | "ADJUSTMENT"
+  | "BUDGET"
+  | "CONTRIBUTION"
+  | "WITHDRAWAL"
+  | "RESET"
+  | "TRANSFER_IN"
+  | "TRANSFER_OUT";
+
+export interface PersonalFundLedgerEvent {
+  event_key: string;
+  subcategory_id: number;
+  event_type: PersonalFundLedgerEventType;
+  event_date: string; // YYYY-MM-DD
+  signed_amount: number;
+  amount: number;
+  description: string;
+  source_id?: number | null;
+  mobile_event_id?: string | null;
+  is_strategy_managed?: boolean;
+  tags?: string[];
+  is_pending?: boolean;
+}
+
 export type PersonalFundActionType = "WITHDRAWAL" | "TRANSFER" | "CONFIG";
 
 export interface PersonalFundItem {
@@ -136,6 +160,7 @@ export interface PersonalFundsOverviewData {
   total_withdrawn: number;
   funds: PersonalFundItem[];
   movements: PersonalFundMovementItem[];
+  ledger_events?: PersonalFundLedgerEvent[];
   emergency_fund_status?: {
     current_amount?: number;
     current_balance?: number;

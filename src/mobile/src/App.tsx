@@ -91,8 +91,8 @@ import {
 import { CheckCircle2, Eye, EyeOff, Settings } from "lucide-react";
 import { PrivacyProvider, usePrivacyMode } from "./context/PrivacyContext";
 
-const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.8.0";
-const CURRENT_APP_VERSION = { code: 19, name: APP_VERSION_NAME };
+const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.9.0";
+const CURRENT_APP_VERSION = { code: 20, name: APP_VERSION_NAME };
 
 function AppContent() {
   const { isPrivacyMode, togglePrivacyMode } = usePrivacyMode();
@@ -151,8 +151,14 @@ function AppContent() {
 
   const monthlySummary = monthlySummariesMap[activeCycleMonth] || null;
   const projectedFundsOverview = useMemo(
-    () => projectOfflinePersonalFundsOverview(rawFundsOverview, transactions, fundMovementsQueue),
-    [rawFundsOverview, transactions, fundMovementsQueue]
+    () =>
+      projectOfflinePersonalFundsOverview(
+        rawFundsOverview,
+        transactions,
+        fundMovementsQueue,
+        pendingEdits
+      ),
+    [rawFundsOverview, transactions, fundMovementsQueue, pendingEdits]
   );
 
   // Modal / Diálogo para configurar la URL del servidor y el token de emparejamiento
@@ -1358,10 +1364,13 @@ function AppContent() {
           <PersonalFundsView
             overview={projectedFundsOverview}
             queuedMovements={fundMovementsQueue}
+            monthlySummary={monthlySummary}
+            monthlySummariesMap={monthlySummariesMap}
             isServerOnline={isServerOnline}
             isSyncing={isSyncing}
             onRefresh={() => refreshHeavyData(true)}
             onTriggerSync={handleTriggerSync}
+            onContributeFund={handleSaveExpense}
             onQueueMovement={handleQueueFundMovement}
             onDismissQueueItem={handleDismissFundQueueItem}
             onDeleteServerMovement={handleDeleteServerFundMovement}
