@@ -76,9 +76,14 @@ export const CategoryDetailModal = ({
     [monthStr, blockTxs, subcategories, block, cycleRange]
   );
 
+  const blockFixedCommitments = useMemo(
+    () => (summary.fixed_commitments || []).filter((fc) => fc.block === block && fc.amount > 0),
+    [summary.fixed_commitments, block]
+  );
+
   const evolutionSeries = useMemo(
-    () => buildBlockEvolutionSeries(monthStr, blockTxs, fixedBudget, cycleRange),
-    [monthStr, blockTxs, fixedBudget, cycleRange]
+    () => buildBlockEvolutionSeries(monthStr, blockTxs, fixedBudget, cycleRange, blockFixedCommitments),
+    [monthStr, blockTxs, fixedBudget, cycleRange, blockFixedCommitments]
   );
 
   const breakdown = useMemo(
@@ -211,6 +216,9 @@ export const CategoryDetailModal = ({
               targetAmount={blockSummary.budget}
               fixedBudget={fixedBudget}
               useDateAxisLabels={cycleRange ? cycleRange.isNaturalMonth === false : false}
+              showFixedReminders={showFixedReminders}
+              hasFixedCommitments={blockFixedCommitments.length > 0}
+              onToggleFixedReminders={onToggleFixedReminders}
             />
             <div className="grid grid-cols-2 gap-2">
               <div className="rounded-2xl bg-[#0F172A] border border-white/[0.08] p-3">

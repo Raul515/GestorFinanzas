@@ -3,6 +3,7 @@ import {
   MobileCycleRuleItem,
   MobileMonthlySummary,
   MobileTransaction,
+  MonthlyFixedCommitmentItem,
   SubcategoryItem,
 } from "../types";
 import { BudgetBlock, classifyBudgetBlock, ExpenseBudgetBlock } from "./categories";
@@ -58,6 +59,8 @@ export interface EvolutionPoint {
   isoDate: string;
   dailyAmount: number;
   cumulativeAmount: number;
+  fixedDailyAmount: number;
+  fixedItems: Array<{ name: string; amount: number }>;
 }
 
 export interface SubcategoryBreakdownItem {
@@ -84,56 +87,68 @@ export const ANALYTICS_BLOCK_COLORS: Record<
   BudgetBlock | "UNASSIGNED",
   {
     hex: string;
+    fixedHex: string;
     label: string;
     shortLabel: string;
     bgSoftClass: string;
     textClass: string;
+    fixedTextClass: string;
     borderClass: string;
     dotClass: string;
   }
 > = {
   NEEDS: {
     hex: "#10B981",
+    fixedHex: "#6EE7B7",
     label: "Necesidades Básicas (50%)",
     shortLabel: "Necesidades",
     bgSoftClass: "bg-emerald-500/10",
     textClass: "text-emerald-400",
+    fixedTextClass: "text-emerald-200",
     borderClass: "border-emerald-500/30",
     dotClass: "bg-emerald-400",
   },
   WANTS: {
     hex: "#F59E0B",
+    fixedHex: "#FDE68A",
     label: "Deseos (30%)",
     shortLabel: "Deseos",
     bgSoftClass: "bg-amber-500/10",
     textClass: "text-amber-400",
+    fixedTextClass: "text-amber-200",
     borderClass: "border-amber-500/30",
     dotClass: "bg-amber-400",
   },
   SAVINGS: {
     hex: "#6366F1",
+    fixedHex: "#A5B4FC",
     label: "Ahorro e Inversión (20%)",
     shortLabel: "Ahorro",
     bgSoftClass: "bg-indigo-500/10",
     textClass: "text-indigo-400",
+    fixedTextClass: "text-indigo-200",
     borderClass: "border-indigo-500/30",
     dotClass: "bg-indigo-400",
   },
   UNASSIGNED: {
     hex: "#64748B",
+    fixedHex: "#CBD5E1",
     label: "Sin Asignar",
     shortLabel: "Sin Asignar",
     bgSoftClass: "bg-slate-500/10",
     textClass: "text-slate-300",
+    fixedTextClass: "text-slate-200",
     borderClass: "border-slate-500/30",
     dotClass: "bg-slate-400",
   },
   INCOME: {
     hex: "#38BDF8",
+    fixedHex: "#BAE6FD",
     label: "Ingresos Netos",
     shortLabel: "Ingresos",
     bgSoftClass: "bg-sky-500/10",
     textClass: "text-sky-400",
+    fixedTextClass: "text-sky-200",
     borderClass: "border-sky-500/30",
     dotClass: "bg-sky-400",
   },
@@ -531,7 +546,8 @@ export const buildBlockEvolutionSeries = (
   monthStr: string,
   blockTxs: HistoricalTransactionItem[],
   fixedBudget: number,
-  cycleRange?: { startDate: string; endDate: string }
+  cycleRange?: { startDate: string; endDate: string },
+  blockFixedCommitments?: MonthlyFixedCommitmentItem[]
 ): EvolutionPoint[] => {
   const { startDate, endDate } = cycleRange || getCycleDateRange(monthStr);
   const todayIso = getLocalDateString();
@@ -549,17 +565,30 @@ export const buildBlockEvolutionSeries = (
     }
   }
 
+  const fixedByDate = new Map<string, Array<{ name: string; amount: number }>>();
+  for (const fc of blockFixedCommitments || []) {
+    if (fc.due_date && fc.amount > 0) {
+      const arr = fixedByDate.get(fc.due_date) || [];
+      arr.push({ name: fc.name, amount: round2(fc.amount) });
+      fixedByDate.set(fc.due_date, arr);
+    }
+  }
+
   const series: EvolutionPoint[] = [];
   let running = round2(Math.max(0, fixedBudget));
 
   dates.forEach((isoDate, idx) => {
     const dayAmt = round2(dailyTotals.get(isoDate) || 0);
+    const dayFixedList = fixedByDate.get(isoDate) || [];
+    const fixedDayAmt = round2(dayFixedList.reduce((acc, item) => acc + item.amount, 0));
     running = round2(running + dayAmt);
     series.push({
       day: idx + 1,
       isoDate,
       dailyAmount: dayAmt,
       cumulativeAmount: running,
+      fixedDailyAmount: fixedDayAmt,
+      fixedItems: dayFixedList,
     });
   });
 
