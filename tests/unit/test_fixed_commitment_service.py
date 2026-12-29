@@ -8,7 +8,6 @@ from backend.domain.models import (
     budgets as pres_models,
     categories as cat_models,
     emergency_fund as ef_models,
-    fixed_commitments as fc_models,
 )
 from backend.domain.schemas.fixed_commitments import (
     FixedCommitmentTemplateCreate,

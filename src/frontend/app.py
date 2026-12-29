@@ -27,6 +27,10 @@ try:
     from frontend.views.committee_view import render_committee_view
     from frontend.views.copilot_view import render_copilot_view
     from frontend.views.deepdive_view import render_deepdive_view
+    from frontend.views.fixed_commitments_view import (
+        maybe_open_onboarding_wizard,
+        render_fixed_commitments_view,
+    )
     from frontend.views.joint_view import render_joint_view, render_personal_assisted_contribution_banner
     from frontend.views.market_radar_view import render_market_radar_view
     from frontend.views.mobile_view import render_mobile_view
@@ -42,6 +46,10 @@ except ImportError:
     from views.committee_view import render_committee_view  # type: ignore
     from views.copilot_view import render_copilot_view  # type: ignore
     from views.deepdive_view import render_deepdive_view  # type: ignore
+    from views.fixed_commitments_view import (  # type: ignore
+        maybe_open_onboarding_wizard,
+        render_fixed_commitments_view,
+    )
     from views.joint_view import render_joint_view, render_personal_assisted_contribution_banner  # type: ignore
     from views.market_radar_view import render_market_radar_view  # type: ignore
     from views.mobile_view import render_mobile_view  # type: ignore
@@ -126,6 +134,8 @@ categorias = api_client.get_categorias()
 todas_subcats = api_client.get_subcategorias()
 subcat_options = {s["id"]: s["nombre"] for s in todas_subcats} if todas_subcats else {}
 
+maybe_open_onboarding_wizard(categorias=categorias, todas_subcats=todas_subcats)
+
 necesidades_name = "Necesidades Básicas"
 deseos_name = "Deseos y Estilo de vida"
 ahorro_name = "Ahorro e Inversión"
@@ -147,7 +157,12 @@ if modulo_personal == "📊 Presupuesto y Meses":
     except Exception as exc:
         logger.warning("Error al comprobar el estado de la cuenta conjunta: %s", exc)
 
-    tab_anual, tab_mensual, tab_fondos = st.tabs(["📊 Resumen Anual", "📅 Gestión Mensual", "🏦 Estado Fondos / Huchas"])
+    tab_anual, tab_mensual, tab_fijos, tab_fondos = st.tabs([
+        "📊 Resumen Anual",
+        "📅 Gestión Mensual",
+        "💼 Nómina y Fijos",
+        "🏦 Estado Fondos / Huchas",
+    ])
     with tab_anual:
         render_personal_annual_view(
             year_selected=year_selected,
@@ -170,6 +185,12 @@ if modulo_personal == "📊 Presupuesto y Meses":
             necesidades_name=necesidades_name,
             deseos_name=deseos_name,
             ahorro_name=ahorro_name,
+        )
+    with tab_fijos:
+        render_fixed_commitments_view(
+            categorias=categorias,
+            todas_subcats=todas_subcats,
+            colores_cabecera=colores_cabecera,
         )
     with tab_fondos:
         render_personal_funds_view()
@@ -196,7 +217,7 @@ elif modulo_personal == "🧠 Inversión y Mercado (IA)":
 
 elif modulo_personal == "⚙️ Ajustes y Sistema":
     tabs_list = [
-        "📝 Presupuesto Base y Fondo de Emergencia",
+        "⚙️ Ciclo, Subcategorías y Fondo de Emergencia",
         "💾 Base de Datos y Copias de Seguridad",
         "🚀 Actualizaciones del Sistema",
         "📱 Companion Móvil Quick-Capture",

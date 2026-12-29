@@ -1,44 +1,18 @@
-import logging
-from datetime import date, datetime
-from typing import Any, Dict, List, Optional
+from datetime import date
+from typing import Any, Dict, List
 
-import altair as alt
-import pandas as pd
 import streamlit as st
 
 from backend.domain.constants import is_default_personal_subcategory
 
 try:
     from frontend import api_client
-    from frontend.services.financial_calculator import (
-        calculate_503020_percentages,
-        calculate_annual_metrics,
-        calculate_category_totals,
-    )
-    from frontend.services.guidelines_view import (
-        render_annual_guidelines_expander,
-        render_monthly_guidelines_expander,
-    )
     from frontend.utils.formatting import format_datetime_es as _shared_format_datetime_es
+    from frontend.views.fixed_commitments_view import request_open_onboarding_wizard
 except ImportError:
     import api_client  # type: ignore
-    from services.financial_calculator import (  # type: ignore
-        calculate_503020_percentages,
-        calculate_annual_metrics,
-        calculate_category_totals,
-    )
-    from services.guidelines_view import (  # type: ignore
-        render_annual_guidelines_expander,
-        render_monthly_guidelines_expander,
-    )
     from utils.formatting import format_datetime_es as _shared_format_datetime_es  # type: ignore
-
-logger = logging.getLogger(__name__)
-
-MESES_NOMBRES = [
-    "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
-    "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
-]
+    from views.fixed_commitments_view import request_open_onboarding_wizard  # type: ignore
 
 
 def _format_datetime_es(raw: Any) -> str:
@@ -56,9 +30,8 @@ def _format_date_only_es(raw: Any) -> str:
 
 
 def render_base_budget_settings_view(categorias: List[Dict[str, Any]], todas_subcats: List[Dict[str, Any]], colores_cabecera: Dict[str, str]) -> None:
-    """Renderiza la pestaña de Plantilla BASE y Subcategorías."""
-    st.header("⚙️ Configuración del Presupuesto Base (Plantilla)")
-    st.caption("Establece las cantidades presupuestadas habituales para la columna Presupuesto. Cada mes nuevo las adoptará el Día 1 real si no tiene un presupuesto personalizado.")
+    """Renderiza la pestaña de Ciclo Financiero, Subcategorías y Fondo de Emergencia (Spec 023)."""
+    st.header("⚙️ Ciclo Financiero, Subcategorías y Fondo de Emergencia")
 
     if not categorias:
         st.info("La base de datos está vacía.")
@@ -66,61 +39,26 @@ def render_base_budget_settings_view(categorias: List[Dict[str, Any]], todas_sub
         presupuestos_base = api_client.get_presupuestos("BASE")
         cycle_cfg = api_client.get_financial_cycle_config()
         base_map = {(p.get('subcategoria_id') if p.get('subcategoria_id') is not None else p.get('subcategory_id')): (p.get('cantidad') if p.get('cantidad') is not None else p.get('amount', 0.0)) for p in presupuestos_base} if presupuestos_base else {}
-    
-        # 1. EXPANDER: FORMULARIO DE CONFIGURACIÓN DEL PRESUPUESTO BASE (ARRIBA)
-        with st.expander("⚙️ Formulario de Configuración del Presupuesto Base", expanded=False):
-            with st.form("form_presupuesto_base"):
-                nuevos_presupuestos = []
-            
-                for cat in categorias:
-                    n_cat = cat['nombre']
-                    subcats_c = [s for s in todas_subcats if (s.get('categoria_id') if s.get('categoria_id') is not None else s.get('category_id')) == cat['id']]
-                    if not subcats_c:
-                        continue
-                    
-                    h_color = colores_cabecera.get(n_cat, "#333333")
-                    st.markdown(f"""<div style="border-left: 6px solid {h_color}; padding-left: 12px; margin-top: 25px; margin-bottom: 10px;">
-<h4 style="margin: 0; color: inherit; font-family: 'Inter', sans-serif;">{n_cat}</h4>
-</div>""", unsafe_allow_html=True)
-                
-                    cols = st.columns(2)
-                    for i_s, s in enumerate(subcats_c):
-                        val_actual = base_map.get(s['id'], 0.0)
-                        with cols[i_s % 2]:
-                            nuevo_val = st.number_input(
-                                label=f"{s['nombre']} (€)",
-                                min_value=0.0,
-                                value=float(val_actual),
-                                step=10.0,
-                                key=f"base_input_{s['id']}"
-                            )
-                            nuevos_presupuestos.append({
-                                "mes": "BASE",
-                                "subcategoria_id": s['id'],
-                                "cantidad": nuevo_val
-                            })
-            
-                st.markdown("<br>", unsafe_allow_html=True)
-                curr_ym_str = str((cycle_cfg or {}).get("current_month_key") or date.today().strftime("%Y-%m"))
-                apply_diff_current = st.checkbox(
-                    f"Aplicar las partidas modificadas aquí al Presupuesto del mes en curso ({curr_ym_str})",
-                    value=True,
-                    key="chk_propagate_base_diff_current",
-                    help="Solo actualizará en el Presupuesto de este mes las subcategorías que hayas modificado respecto a la plantilla BASE anterior, sin tocar tus transacciones reales ni meses pasados.",
-                )
-                btn_save_base = st.form_submit_button("💾 Guardar Presupuesto Base", width="stretch")
-                if btn_save_base:
-                    res = api_client.save_presupuestos_bulk(
-                        nuevos_presupuestos,
-                        propagate_base_diff_to_current=apply_diff_current,
-                    )
-                    if res is not None:
-                        st.success("¡Presupuesto Base guardado correctamente!")
-                        st.rerun()
-                    else:
-                        st.error("Error al guardar el presupuesto base.")
 
-        # SEPARADOR Y EXPLICACIÓN DEL ADMINISTRADOR DE SUBCATEGORÍAS
+        # Acceso directo a Nómina y Fijos / Asistente de Configuración Inicial (Spec 023)
+        acc_c1, acc_c2 = st.columns([2.6, 1.4])
+        with acc_c1:
+            st.info(
+                "💼 **Nómina y Gastos Fijos Mensuales** ahora se gestionan por partida individual en la pestaña "
+                "**💼 Nómina y Fijos** dentro de *📊 Presupuesto y Meses*."
+            )
+        with acc_c2:
+            st.markdown("<div style='margin-top: 6px;'></div>", unsafe_allow_html=True)
+            if st.button(
+                "🧭 Abrir Asistente Guiado",
+                key="btn_open_wizard_from_settings",
+                width="stretch",
+                type="primary",
+            ):
+                request_open_onboarding_wizard()
+                st.rerun()
+
+        # SEPARADOR Y EXPLICACIÓN DEL CICLO FINANCIERO
         st.markdown("<br>", unsafe_allow_html=True)
         st.caption("Define qué día del mes comienza tu ciclo financiero personal (por ejemplo, el día de cobro de tu nómina). La Cuenta Conjunta permanece siempre en meses naturales.")
 
@@ -155,8 +93,8 @@ def render_base_budget_settings_view(categorias: List[Dict[str, Any]], todas_sub
                     help="Días 1–15 financian el propio mes; días 16–28 financian el mes siguiente (regla de mayoría de días).",
                 )
 
-                if int(new_day) != active_day:
-                    preview = api_client.preview_financial_cycle_change(int(new_day))
+                if new_day is not None and new_day != active_day:
+                    preview = api_client.preview_financial_cycle_change(new_day)
                     if preview:
                         msg = str(preview.get("message", ""))
                         if preview.get("uses_grace_window"):
@@ -170,7 +108,7 @@ def render_base_budget_settings_view(categorias: List[Dict[str, Any]], todas_sub
                         width="stretch",
                         key="btn_save_financial_cycle_day",
                     ):
-                        saved = api_client.update_financial_cycle_day(int(new_day))
+                        saved = api_client.update_financial_cycle_day(new_day)
                         if saved is not None:
                             st.cache_data.clear()
                             st.success(f"Ciclo financiero actualizado (día {new_day}).")
@@ -201,7 +139,7 @@ def render_base_budget_settings_view(categorias: List[Dict[str, Any]], todas_sub
                             break
 
                 with st.form("form_alta_subcat_personal", clear_on_submit=True):
-                    col_cat_sel, col_sub_nom, col_sub_pres, col_sub_mes = st.columns([1.4, 1.8, 1.1, 1.3])
+                    col_cat_sel, col_sub_nom = st.columns([1.6, 2.4])
                     with col_cat_sel:
                         selected_cat = st.selectbox(
                             "Categoría Principal",
@@ -215,25 +153,6 @@ def render_base_budget_settings_view(categorias: List[Dict[str, Any]], todas_sub
                             "Nombre de la Subcategoría",
                             placeholder="Ej: Veterinario, Cursos, etc.",
                             key="txt_new_subcat_name"
-                        )
-                    with col_sub_pres:
-                        new_sub_budget = st.number_input(
-                            "Presupuesto (€, opc.)",
-                            min_value=0.0,
-                            value=0.0,
-                            step=10.0,
-                            key="num_new_subcat_budget"
-                        )
-                    today_dt = date.today()
-                    curr_natural_year = today_dt.year
-                    default_month_idx = max(0, min(11, today_dt.month - 1))
-                    with col_sub_mes:
-                        start_month_name = st.selectbox(
-                            f"A partir de ({curr_natural_year})",
-                            options=MESES_NOMBRES,
-                            index=default_month_idx,
-                            key="sel_new_subcat_start_month",
-                            help=f"El presupuesto mensual se aplicará desde este mes hasta diciembre de {curr_natural_year}. Los meses anteriores tendrán 0,00 €."
                         )
 
                     btn_add_subcat = st.form_submit_button("💾 Guardar Nueva Subcategoría", width="stretch")
@@ -256,32 +175,6 @@ def render_base_budget_settings_view(categorias: List[Dict[str, Any]], todas_sub
                                     name=cleaned_name
                                 )
                                 if created_sub:
-                                    if new_sub_budget > 0:
-                                        start_month_num = (MESES_NOMBRES.index(start_month_name) + 1) if start_month_name in MESES_NOMBRES else today_dt.month
-                                        bulk_presupuestos = [
-                                            {"mes": "BASE", "subcategoria_id": created_sub["id"], "cantidad": new_sub_budget}
-                                        ]
-                                        # Solo persistir explícitamente desde el mes en curso hacia adelante si aplica; nunca ensuciar meses pasados con ceros
-                                        if start_month_num <= today_dt.month:
-                                            for m in range(start_month_num, today_dt.month + 1):
-                                                bulk_presupuestos.append({
-                                                    "mes": f"{curr_natural_year}-{m:02d}",
-                                                    "subcategoria_id": created_sub["id"],
-                                                    "cantidad": new_sub_budget,
-                                                })
-                                        else:
-                                            for m in range(today_dt.month, start_month_num):
-                                                bulk_presupuestos.append({
-                                                    "mes": f"{curr_natural_year}-{m:02d}",
-                                                    "subcategoria_id": created_sub["id"],
-                                                    "cantidad": 0.0,
-                                                })
-                                            bulk_presupuestos.append({
-                                                "mes": f"{curr_natural_year}-{start_month_num:02d}",
-                                                "subcategoria_id": created_sub["id"],
-                                                "cantidad": new_sub_budget,
-                                            })
-                                        api_client.save_presupuestos_bulk(bulk_presupuestos)
                                     st.success(f"✅ ¡Subcategoría '{cleaned_name}' creada exitosamente!")
                                     st.rerun()
                                 else:

@@ -23,6 +23,7 @@ try:
         render_monthly_guidelines_expander,
     )
     from frontend.utils.formatting import format_datetime_es as _shared_format_datetime_es
+    from frontend.views.fixed_commitments_view import render_monthly_fixed_commitments_section
 except ImportError:
     import api_client  # type: ignore
     from components.ui_cards import open_receipt_dialog  # type: ignore
@@ -36,6 +37,7 @@ except ImportError:
         render_monthly_guidelines_expander,
     )
     from utils.formatting import format_datetime_es as _shared_format_datetime_es  # type: ignore
+    from views.fixed_commitments_view import render_monthly_fixed_commitments_section  # type: ignore
 
 logger = logging.getLogger(__name__)
 
@@ -791,65 +793,12 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
                                     else:
                                         st.error(err_del)
 
-    # Personalizar Presupuesto del Mes (Opcional)
-    with st.expander(f"✏️ Personalizar Presupuesto de {nombre_mes} (Opcional)"):
-        st.caption("Personaliza la columna Presupuesto de este mes (incluidos los 0,00 €). El Presupuesto Personalizado tiene prioridad total sobre BASE y no modifica tus transacciones reales.")
-        current_ym_today = str(cycle_cfg.get("current_month_key") or date.today().strftime("%Y-%m"))
-        is_empty_future_month = (mes_key > current_ym_today) and not presupuestos_m
-        if is_empty_future_month:
-            pre_c1, pre_c2 = st.columns([2.2, 1.8])
-            with pre_c1:
-                st.info("Este mes futuro aún no ha llegado: todas las cajas arrancan a 0,00 €. Si guardas ahora, tus valores (incluidos 0,00 €) prevalecerán sobre BASE.")
-            with pre_c2:
-                st.markdown("<div style='margin-top: 4px;'></div>", unsafe_allow_html=True)
-                if st.button("📋 Precargar desde Presupuesto BASE", key=f"btn_preload_base_{mes_key}", width="stretch"):
-                    base_rows = api_client.get_presupuestos("BASE") or []
-                    base_preload_map: Dict[int, float] = {}
-                    for p in base_rows:
-                        raw_sid = p.get("subcategoria_id") if p.get("subcategoria_id") is not None else p.get("subcategory_id")
-                        if raw_sid is not None:
-                            raw_amt = p.get("cantidad") if p.get("cantidad") is not None else p.get("amount", 0.0)
-                            base_preload_map[int(raw_sid)] = float(raw_amt or 0.0)
-                    for s_item in todas_subcats:
-                        sid = int(s_item["id"])
-                        st.session_state[f"pm_in_{mes_key}_{sid}"] = base_preload_map.get(sid, 0.0)
-                    st.toast("Plantilla BASE precargada en pantalla. Edita lo que necesites y pulsa Guardar.", icon="📋")
-                    st.rerun()
-
-        with st.form(key=f"form_pres_mes_{mes_key}"):
-            mes_pres_nuevos = []
-            p_mes_map = {(p.get('subcategoria_id') if p.get('subcategoria_id') is not None else p.get('subcategory_id')): (p.get('cantidad') if p.get('cantidad') is not None else p.get('amount', 0.0)) for p in presupuestos_m} if presupuestos_m else {}
-        
-            for cat in categorias:
-                n_cat = cat['nombre']
-                subcats_c = [s for s in todas_subcats if (s.get('categoria_id') if s.get('categoria_id') is not None else s.get('category_id')) == cat['id']]
-                if not subcats_c:
-                    continue
-                st.markdown(f"**{n_cat}**")
-                cols_m = st.columns(2)
-                for i_s, s in enumerate(subcats_c):
-                    input_key = f"pm_in_{mes_key}_{s['id']}"
-                    v_actual = st.session_state.get(input_key, p_mes_map.get(s['id'], 0.0))
-                    with cols_m[i_s % 2]:
-                        nv = st.number_input(
-                            label=f"{s['nombre']} (€)",
-                            min_value=0.0,
-                            value=float(v_actual),
-                            step=10.0,
-                            key=input_key,
-                        )
-                        mes_pres_nuevos.append({
-                            "mes": mes_key,
-                            "subcategoria_id": s['id'],
-                            "cantidad": nv
-                        })
-        
-            btn_save_m = st.form_submit_button(f"💾 Guardar Presupuesto de {nombre_mes}", width="stretch")
-            if btn_save_m:
-                res_m = api_client.save_presupuestos_bulk(mes_pres_nuevos, mark_custom_full=True)
-                if res_m is not None:
-                    st.success(f"¡Presupuesto personalizado de {nombre_mes} guardado correctamente!")
-                    st.rerun()
+    # Nómina y Fijos materializados del ciclo (Spec 023 - sustituye al formulario de 25 subcategorías)
+    render_monthly_fixed_commitments_section(
+        mes_key=mes_key,
+        nombre_mes=nombre_mes,
+        colores_cabecera=colores_cabecera,
+    )
 
     st.markdown("---")
 

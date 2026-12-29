@@ -718,3 +718,215 @@ def update_financial_cycle_day(cycle_start_day: int) -> Optional[Dict[str, Any]]
     if res is not None:
         http.clear_cache_hook("clear_annual_cache")
     return res
+
+
+# ==============================================================================
+# COMPROMISOS FIJOS MENSUALES Y ONBOARDING GUIADO (SPEC 023)
+# ==============================================================================
+
+
+def get_onboarding_status() -> Optional[Dict[str, Any]]:
+    """Obtiene el estado de onboarding y la precarga completa del perfil personal."""
+    return http.request(
+        "GET",
+        "/fixed-commitments/status",
+        default=None,
+        log_context="get_onboarding_status",
+    )
+
+
+def preview_onboarding_cycle_change(cycle_start_day: int) -> Optional[Dict[str, Any]]:
+    """Previsualiza el efecto de cambiar el día de inicio del ciclo dentro del Asistente."""
+    return http.request(
+        "GET",
+        "/fixed-commitments/cycle-preview",
+        params={"cycle_start_day": cycle_start_day},
+        default=None,
+        log_context=f"preview_onboarding_cycle_change({cycle_start_day})",
+    )
+
+
+def apply_onboarding_setup(
+    cycle_start_day: int,
+    items: List[Dict[str, Any]],
+    emergency_fund_balance: float,
+    emergency_fund_target_months: int = 3,
+    apply_to_current_cycle: bool = True,
+) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+    """Envía atómicamente la configuración de los 4 pasos del Asistente de Configuración Inicial."""
+    resp = http.request(
+        "POST",
+        "/fixed-commitments/onboarding",
+        json={
+            "cycle_start_day": cycle_start_day,
+            "items": items,
+            "emergency_fund_balance": emergency_fund_balance,
+            "emergency_fund_target_months": emergency_fund_target_months,
+            "apply_to_current_cycle": apply_to_current_cycle,
+        },
+        raw_response=True,
+        default=None,
+        log_context="apply_onboarding_setup",
+    )
+    if resp is None:
+        return False, "No se pudo conectar con el servidor backend.", None
+    if resp.status_code == 200:
+        http.clear_cache_hook("clear_annual_cache")
+        data = resp.json()
+        return True, data.get("message", "Configuración guardada correctamente."), data
+    return False, http.safe_error_detail(resp, "No se pudo guardar la configuración inicial."), None
+
+
+def get_fixed_commitment_templates() -> Optional[Dict[str, Any]]:
+    """Obtiene la plantilla mensual de nómina y gastos fijos con KPIs."""
+    return http.request(
+        "GET",
+        "/fixed-commitments/templates",
+        default=None,
+        log_context="get_fixed_commitment_templates",
+    )
+
+
+def create_fixed_commitment_template(
+    name: str,
+    subcategory_id: int,
+    amount: float,
+    charge_day: Optional[int] = None,
+    is_active: bool = True,
+    propagate_to_current_cycle: bool = True,
+) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+    """Crea una nueva partida fija recurrente en la plantilla mensual."""
+    resp = http.request(
+        "POST",
+        "/fixed-commitments/templates",
+        json={
+            "name": name,
+            "subcategory_id": subcategory_id,
+            "amount": amount,
+            "charge_day": charge_day,
+            "is_active": is_active,
+            "propagate_to_current_cycle": propagate_to_current_cycle,
+        },
+        raw_response=True,
+        default=None,
+        log_context="create_fixed_commitment_template",
+    )
+    if resp is None:
+        return False, "No se pudo conectar con el servidor backend.", None
+    if resp.status_code in (200, 201):
+        http.clear_cache_hook("clear_annual_cache")
+        return True, "Partida fija creada correctamente.", resp.json()
+    return False, http.safe_error_detail(resp, "No se pudo crear la partida fija."), None
+
+
+def update_fixed_commitment_template(
+    template_id: int,
+    name: Optional[str] = None,
+    subcategory_id: Optional[int] = None,
+    amount: Optional[float] = None,
+    charge_day: Optional[int] = None,
+    clear_charge_day: bool = False,
+    is_active: Optional[bool] = None,
+    propagate_to_current_cycle: bool = True,
+) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+    """Edita o pausa/reactiva una partida fija recurrente."""
+    payload: Dict[str, Any] = {
+        "propagate_to_current_cycle": propagate_to_current_cycle,
+        "clear_charge_day": clear_charge_day,
+    }
+    if name is not None:
+        payload["name"] = name
+    if subcategory_id is not None:
+        payload["subcategory_id"] = subcategory_id
+    if amount is not None:
+        payload["amount"] = amount
+    if charge_day is not None and not clear_charge_day:
+        payload["charge_day"] = charge_day
+    if is_active is not None:
+        payload["is_active"] = is_active
+
+    resp = http.request(
+        "PUT",
+        f"/fixed-commitments/templates/{template_id}",
+        json=payload,
+        raw_response=True,
+        default=None,
+        log_context=f"update_fixed_commitment_template({template_id})",
+    )
+    if resp is None:
+        return False, "No se pudo conectar con el servidor backend.", None
+    if resp.status_code == 200:
+        http.clear_cache_hook("clear_annual_cache")
+        return True, "Partida fija actualizada correctamente.", resp.json()
+    return False, http.safe_error_detail(resp, "No se pudo actualizar la partida fija."), None
+
+
+def delete_fixed_commitment_template(
+    template_id: int,
+    propagate_to_current_cycle: bool = True,
+) -> Tuple[bool, str]:
+    """Elimina una partida fija recurrente preservando ciclos históricos."""
+    resp = http.request(
+        "DELETE",
+        f"/fixed-commitments/templates/{template_id}",
+        params={"propagate_to_current_cycle": propagate_to_current_cycle},
+        raw_response=True,
+        default=None,
+        log_context=f"delete_fixed_commitment_template({template_id})",
+    )
+    if resp is None:
+        return False, "No se pudo conectar con el servidor backend."
+    if resp.status_code == 200:
+        http.clear_cache_hook("clear_annual_cache")
+        return True, "Partida fija eliminada correctamente."
+    return False, http.safe_error_detail(resp, "No se pudo eliminar la partida fija.")
+
+
+def get_monthly_fixed_commitments(month: str) -> Optional[Dict[str, Any]]:
+    """Obtiene los compromisos fijos materializados para un ciclo concreto `YYYY-MM`."""
+    return http.request(
+        "GET",
+        f"/fixed-commitments/monthly/{month}",
+        default=None,
+        log_context=f"get_monthly_fixed_commitments({month})",
+    )
+
+
+def update_monthly_fixed_commitment_amount(
+    item_id: int,
+    amount: float,
+) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+    """Edita el importe de un compromiso fijo materializado dentro de su ciclo."""
+    resp = http.request(
+        "PATCH",
+        f"/fixed-commitments/monthly/{item_id}",
+        json={"amount": amount},
+        raw_response=True,
+        default=None,
+        log_context=f"update_monthly_fixed_commitment_amount({item_id})",
+    )
+    if resp is None:
+        return False, "No se pudo conectar con el servidor backend.", None
+    if resp.status_code == 200:
+        http.clear_cache_hook("clear_annual_cache")
+        return True, "Importe del ciclo actualizado correctamente.", resp.json()
+    return False, http.safe_error_detail(resp, "No se pudo actualizar el importe del ciclo."), None
+
+
+def reset_monthly_fixed_commitment(
+    item_id: int,
+) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+    """Restablece un compromiso fijo del ciclo a su importe en la plantilla mensual."""
+    resp = http.request(
+        "POST",
+        f"/fixed-commitments/monthly/{item_id}/reset",
+        raw_response=True,
+        default=None,
+        log_context=f"reset_monthly_fixed_commitment({item_id})",
+    )
+    if resp is None:
+        return False, "No se pudo conectar con el servidor backend.", None
+    if resp.status_code == 200:
+        http.clear_cache_hook("clear_annual_cache")
+        return True, "Importe restablecido al valor de la plantilla.", resp.json()
+    return False, http.safe_error_detail(resp, "No se pudo restablecer el importe."), None

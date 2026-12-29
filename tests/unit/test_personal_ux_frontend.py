@@ -46,6 +46,7 @@ def test_app_py_tab_lists_per_module():
     assert 'if modulo_personal == "📊 Presupuesto y Meses":' in app_code
     assert '"📊 Resumen Anual"' in app_code
     assert '"📅 Gestión Mensual"' in app_code
+    assert '"💼 Nómina y Fijos"' in app_code
     assert 'btn_personal_prev_month' in monthly_code
     assert 'btn_personal_next_month' in monthly_code
     assert 'personal_active_month_idx' in monthly_code
@@ -58,7 +59,7 @@ def test_app_py_tab_lists_per_module():
     assert '"🏛️ Comité Asesor Multiagente"' in app_code
 
     assert 'elif modulo_personal == "⚙️ Ajustes y Sistema":' in app_code
-    assert '"📝 Presupuesto Base y Fondo de Emergencia"' in app_code
+    assert '"⚙️ Ciclo, Subcategorías y Fondo de Emergencia"' in app_code
     assert '"💾 Base de Datos y Copias de Seguridad"' in app_code
     assert '"🚀 Actualizaciones del Sistema"' in app_code
 
@@ -78,25 +79,28 @@ def test_app_py_household_banner_confinement():
 
 
 def test_app_py_subcategories_management_expander():
-    """Valida la integración de gestión de subcategorías personalizadas en settings_view.py."""
+    """Valida la integración de gestión de subcategorías personalizadas y acceso al asistente en settings_view.py."""
     code = _read_file("views", "settings_view.py")
 
     pos_subcat_expander = code.find("🏷️ Administrar Subcategorías Personalizadas")
-    pos_base_form = code.find("⚙️ Formulario de Configuración del Presupuesto Base")
+    pos_wizard_btn = code.find("🧭 Abrir Asistente Guiado")
 
     assert pos_subcat_expander != -1, "El expander de subcategorías personalizadas debe existir"
-    assert pos_base_form != -1, "El formulario de presupuesto base debe existir"
-    assert pos_base_form < pos_subcat_expander
+    assert pos_wizard_btn != -1, "El acceso directo al Asistente Guiado debe existir"
+    assert pos_wizard_btn < pos_subcat_expander
 
     assert "api_client.create_subcategory" in code
     assert "api_client.update_subcategory" in code
     assert "api_client.delete_subcategory" in code
 
 
-def test_app_py_subcategory_start_month_and_budget_propagation():
-    """Valida la presencia del selector de mes de inicio y la propagación de presupuestos al crear subcategoría."""
+def test_app_py_subcategory_form_simplified_without_legacy_base_inputs():
+    """Valida que el alta de subcategorías quedó simplificada (Spec 023) sin los campos legacy de Presupuesto BASE."""
     code = _read_file("views", "settings_view.py")
-    assert "sel_new_subcat_start_month" in code
+    assert "sel_new_subcat_parent" in code
+    assert "txt_new_subcat_name" in code
+    assert "sel_new_subcat_start_month" not in code
+    assert "num_new_subcat_budget" not in code
 
 
 def test_personal_monthly_view_tags_filter_and_edit_popover():

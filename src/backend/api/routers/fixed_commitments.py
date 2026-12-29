@@ -1,6 +1,5 @@
 """Router REST de Compromisos Fijos Mensuales y Asistente de Onboarding (Spec 023)."""
 
-import logging
 from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -21,8 +20,6 @@ from backend.domain.schemas.fixed_commitments import (
     OnboardingStatusResponse,
 )
 from backend.services import financial_cycle_service, fixed_commitment_service
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/fixed-commitments", tags=["fixed-commitments"])
 

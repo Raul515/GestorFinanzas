@@ -132,7 +132,7 @@ def ensure_current_month_initialized(
                     template_id=tpl.id,
                     name=tpl.name,
                     subcategory_id=tpl.subcategory_id,
-                    amount=round(float(tpl.amount or 0.0), 2),
+                    amount=round(tpl.amount or 0.0, 2),
                     charge_day=tpl.charge_day,
                     is_modified_from_template=False,
                 )
@@ -143,12 +143,12 @@ def ensure_current_month_initialized(
     if active_templates:
         for tpl in active_templates:
             source_totals[tpl.subcategory_id] = round(
-                source_totals.get(tpl.subcategory_id, 0.0) + round(float(tpl.amount or 0.0), 2),
+                source_totals.get(tpl.subcategory_id, 0.0) + round(tpl.amount or 0.0, 2),
                 2,
             )
     else:
         for b in base_list:
-            source_totals[b.subcategory_id] = round(float(b.amount or 0.0), 2)
+            source_totals[b.subcategory_id] = round(b.amount or 0.0, 2)
 
     ef_delta = 0.0
     inserted = 0
