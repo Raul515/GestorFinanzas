@@ -18,11 +18,12 @@ class SubcategoryUpdate(BaseModel):
 
 
 class SubcategoryUsage(BaseModel):
-    """Esquema con auditoría de uso de una subcategoría en transacciones, presupuestos y fondos."""
+    """Esquema con auditoría de uso de una subcategoría en transacciones, presupuestos, fijos y fondos."""
     subcategory_id: int
     transactions_count: int
     budgets_count: int
     fund_movements_count: int = 0
+    fixed_commitments_count: int = 0
     can_delete: bool
     is_base: bool = False
 

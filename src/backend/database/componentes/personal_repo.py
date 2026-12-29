@@ -20,6 +20,7 @@ from backend.domain.models import (
     budgets as pres_model,
     categories as cat_model,
     emergency_fund as fund_model,
+    fixed_commitments as fc_model,
     guidelines as guideline_models,
     joint as joint_model,
     personal_funds as pf_model,
@@ -127,6 +128,13 @@ class PersonalFinanceMixin:
         fund_movements_count = self.db.query(pf_model.PersonalFundMovement).filter(
             pf_model.PersonalFundMovement.subcategory_id == subcategory_id
         ).count()
+        fixed_templates_count = self.db.query(fc_model.FixedCommitmentTemplate).filter(
+            fc_model.FixedCommitmentTemplate.subcategory_id == subcategory_id
+        ).count()
+        fixed_monthly_count = self.db.query(fc_model.MonthlyFixedCommitment).filter(
+            fc_model.MonthlyFixedCommitment.subcategory_id == subcategory_id
+        ).count()
+        fixed_commitments_count = fixed_templates_count + fixed_monthly_count
         subcat = self.db.query(cat_model.Subcategory).filter(cat_model.Subcategory.id == subcategory_id).first()
         is_base = is_default_personal_subcategory(subcat.name) if subcat else False
         return {
@@ -134,12 +142,18 @@ class PersonalFinanceMixin:
             "transactions_count": tx_count,
             "budgets_count": budgets_count,
             "fund_movements_count": fund_movements_count,
+            "fixed_commitments_count": fixed_commitments_count,
             "is_base": is_base,
-            "can_delete": (tx_count == 0 and fund_movements_count == 0 and not is_base),
+            "can_delete": (
+                tx_count == 0
+                and fund_movements_count == 0
+                and fixed_commitments_count == 0
+                and not is_base
+            ),
         }
 
     def delete_subcategory(self, subcategory_id: int) -> bool:
-        """Elimina una subcategoría si no tiene transacciones ni movimientos asociados, limpiando presupuestos y metas."""
+        """Elimina una subcategoría si no tiene transacciones, movimientos ni partidas fijas asociadas."""
         db_item = self.db.query(cat_model.Subcategory).filter(cat_model.Subcategory.id == subcategory_id).first()
         if not db_item:
             return False
@@ -149,7 +163,9 @@ class PersonalFinanceMixin:
         if not usage["can_delete"]:
             raise ValueError(
                 f"No se puede eliminar la subcategoría '{db_item.name}': "
-                f"tiene {usage['transactions_count']} transacciones y {usage['fund_movements_count']} movimientos de hucha vinculados."
+                f"tiene {usage['transactions_count']} transacciones, "
+                f"{usage['fund_movements_count']} movimientos de hucha y "
+                f"{usage['fixed_commitments_count']} partidas fijas vinculadas."
             )
         self.db.query(pres_model.MonthlyBudget).filter(
             pres_model.MonthlyBudget.subcategory_id == subcategory_id

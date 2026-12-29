@@ -355,6 +355,10 @@ def _decrement_budget_with_base_fallback(
     db: Session, target_month: str, subcategory_id: int, delta_amount: float
 ) -> float:
     """Reduce el presupuesto mensual de una subcategoría usando BASE como respaldo si no existe fila."""
+    from backend.services.fixed_commitment_service import (
+        apply_rf9_budget_reduction_to_monthly_commitments,
+    )
+
     b = (
         db.query(pres_models.MonthlyBudget)
         .filter(
@@ -365,6 +369,7 @@ def _decrement_budget_with_base_fallback(
     )
     if b:
         b.amount = round(max(0.0, float(b.amount) - float(delta_amount)), 2)
+        apply_rf9_budget_reduction_to_monthly_commitments(db, target_month, subcategory_id, delta_amount)
         return b.amount
 
     base_b = (
@@ -384,6 +389,7 @@ def _decrement_budget_with_base_fallback(
             amount=new_amount,
         )
     )
+    apply_rf9_budget_reduction_to_monthly_commitments(db, target_month, subcategory_id, delta_amount)
     return new_amount
 
 

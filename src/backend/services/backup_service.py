@@ -34,6 +34,8 @@ ESSENTIAL_TABLES = [
     "personal_fund_movements",
     "personal_fund_configs",
     "financial_cycle_rules",
+    "fixed_commitment_templates",
+    "monthly_fixed_commitments",
     "joint_accounts",
     "joint_transactions",
     "watchlist",

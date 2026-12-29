@@ -8,6 +8,7 @@ on-the-fly subcategories, and mobile monthly summary (50/30/20 & Emergency Fund)
 import datetime
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
+from backend.domain.schemas.fixed_commitments import MonthlyFixedCommitmentItem
 
 
 class MobileCatalogSubcategory(BaseModel):
@@ -208,6 +209,8 @@ class MobileMonthlySummaryResponse(BaseModel):
     cycle_start_day: int = 1
     cycle_start_date: Optional[str] = None
     cycle_end_date: Optional[str] = None
+    fixed_commitments: List[MonthlyFixedCommitmentItem] = Field(default_factory=list)
+    is_onboarding_pending: bool = False
 
 
 class MobileVersionResponse(BaseModel):

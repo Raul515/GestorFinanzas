@@ -306,6 +306,14 @@ def get_mobile_monthly_summary(
         is_funded=safety.is_completed,
     )
 
+    from backend.services.fixed_commitment_service import (
+        is_onboarding_pending as check_onboarding_pending,
+        list_monthly_commitments,
+    )
+
+    monthly_fc = list_monthly_commitments(db, current_m)
+    onboarding_pending = check_onboarding_pending(db)
+
     return MobileMonthlySummaryResponse(
         month=current_m,
         total_budgeted=round(total_b, 2),
@@ -326,6 +334,8 @@ def get_mobile_monthly_summary(
         cycle_start_day=cycle_start_day,
         cycle_start_date=start_d.isoformat(),
         cycle_end_date=end_d.isoformat(),
+        fixed_commitments=monthly_fc.items,
+        is_onboarding_pending=onboarding_pending,
     )
 
 

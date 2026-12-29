@@ -32,6 +32,7 @@ from backend.api.routers import (
     mobile,
     personal_funds,
     settings,
+    fixed_commitments,
 )
 from backend.database.componentes.sqlite_db import SessionLocal, get_db, init_db
 from backend.services import backup_service
@@ -212,6 +213,7 @@ app.include_router(updater.router)
 app.include_router(mobile.router)
 app.include_router(personal_funds.router)
 app.include_router(settings.router)
+app.include_router(fixed_commitments.router)
 
 # Montaje de la aplicación móvil estática (PWA)
 mobile_dist_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "mobile", "dist")

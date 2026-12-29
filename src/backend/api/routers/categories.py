@@ -70,12 +70,17 @@ def delete_subcategory(subcategory_id: int, repo: ICategoryRepository = Depends(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="No se puede eliminar una subcategoría base del sistema.",
             )
+        details: List[str] = []
+        if usage.get("transactions_count", 0) > 0:
+            details.append(f"{usage['transactions_count']} transacciones")
+        if usage.get("fund_movements_count", 0) > 0:
+            details.append(f"{usage['fund_movements_count']} movimientos de hucha")
+        if usage.get("fixed_commitments_count", 0) > 0:
+            details.append(f"{usage['fixed_commitments_count']} partidas fijas")
+        joined_details = ", ".join(details) or "registros vinculados"
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"No se puede eliminar la subcategoría: tiene {usage.get('transactions_count', 0)} "
-                f"transacciones vinculadas."
-            ),
+            detail=f"No se puede eliminar la subcategoría: tiene {joined_details}.",
         )
     try:
         success = repo.delete_subcategory(subcategory_id)

@@ -10,6 +10,7 @@ from .guidelines import AppliedGuidelineStrategy, MonthlyTargetAdjustment
 from .backup import BackupScheduleConfig
 from .personal_funds import PersonalFundMovement, PersonalFundConfig
 from .financial_cycle import FinancialCycleRule
+from .fixed_commitments import FixedCommitmentTemplate, MonthlyFixedCommitment
 from .joint import (
     JointAccount,
     JointCategory,
@@ -38,6 +39,8 @@ __all__ = [
     "PersonalFundMovement",
     "PersonalFundConfig",
     "FinancialCycleRule",
+    "FixedCommitmentTemplate",
+    "MonthlyFixedCommitment",
     "JointAccount",
     "JointCategory",
     "JointSubcategory",

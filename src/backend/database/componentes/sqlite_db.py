@@ -47,7 +47,7 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 def init_db():
-    from backend.domain.models import categories, budgets, transactions, emergency_fund, market_cache, watchlist, copilot, guidelines, joint, backup, personal_funds, financial_cycle
+    from backend.domain.models import categories, budgets, transactions, emergency_fund, market_cache, watchlist, copilot, guidelines, joint, backup, personal_funds, financial_cycle, fixed_commitments
     Base.metadata.create_all(bind=engine)
     try:
         with engine.connect() as conn:
@@ -188,6 +188,18 @@ def init_db():
                 conn.commit()
     except Exception as exc:
         logger.warning("Error comprobando/migrando columnas en SQLite: %s", exc)
+
+    # Migración defensiva idempotente de MonthlyBudget legacy a Compromisos Fijos (Spec 023)
+    try:
+        from backend.services.fixed_commitment_service import migrate_legacy_budgets_to_fixed_commitments
+
+        db_mig = SessionLocal()
+        try:
+            migrate_legacy_budgets_to_fixed_commitments(db_mig)
+        finally:
+            db_mig.close()
+    except Exception as exc:
+        logger.warning("Error ejecutando migración de compromisos fijos: %s", exc)
 
 def get_db():
     db = SessionLocal()

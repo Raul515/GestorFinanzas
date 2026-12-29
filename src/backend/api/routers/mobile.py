@@ -33,12 +33,26 @@ from backend.domain.schemas.mobile import (
     MobileSearchResponse,
     MobileReceiptUploadResponse,
 )
+from backend.domain.schemas.financial_cycle import FinancialCyclePreviewResponse
+from backend.domain.schemas.fixed_commitments import (
+    FixedCommitmentTemplateCreate,
+    FixedCommitmentTemplateItem,
+    FixedCommitmentTemplateUpdate,
+    FixedCommitmentsTemplatesResponse,
+    MonthlyFixedCommitmentAmountUpdate,
+    MonthlyFixedCommitmentItem,
+    MonthlyFixedCommitmentsResponse,
+    OnboardingApplyRequest,
+    OnboardingApplyResponse,
+    OnboardingStatusResponse,
+)
 from backend.domain.schemas.personal_funds import (
     PersonalFundConfigUpdate,
     PersonalFundsOverviewResponse,
     PersonalFundSummaryItem,
 )
 from backend.domain.schemas.transactions import TransactionReimbursableUpdate
+from backend.services import financial_cycle_service, fixed_commitment_service
 from backend.services.mobile_sync_service import MobileSyncService
 
 logger = logging.getLogger(__name__)
@@ -510,3 +524,163 @@ def delete_mobile_personal_fund_movement(
             detail=f"No se encontró el movimiento de hucha con identificador '{identifier}'.",
         )
     return {"success": True, "deleted_id": deleted_id, "identifier": identifier}
+
+
+# ---------------------------------------------------------------------------
+# Compromisos Fijos Mensuales y Asistente de Onboarding (Spec 023)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/fixed-commitments/status", response_model=OnboardingStatusResponse)
+def get_mobile_onboarding_status(
+    db: Session = Depends(get_db),
+    _auth: str = Depends(verify_mobile_token),
+) -> OnboardingStatusResponse:
+    """Retorna el estado de onboarding y precarga completa para el cliente móvil."""
+    return fixed_commitment_service.get_onboarding_status(db)
+
+
+@router.get("/fixed-commitments/cycle-preview", response_model=FinancialCyclePreviewResponse)
+def preview_mobile_cycle_change(
+    cycle_start_day: int = Query(..., ge=1, le=28),
+    db: Session = Depends(get_db),
+    _auth: str = Depends(verify_mobile_token),
+) -> FinancialCyclePreviewResponse:
+    """Previsualiza en el móvil el efecto de cambiar el día de inicio del ciclo financiero."""
+    try:
+        return financial_cycle_service.preview_cycle_change(db, cycle_start_day)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/fixed-commitments/onboarding", response_model=OnboardingApplyResponse)
+def apply_mobile_onboarding(
+    payload: OnboardingApplyRequest,
+    db: Session = Depends(get_db),
+    _auth: str = Depends(verify_mobile_token),
+) -> OnboardingApplyResponse:
+    """Aplica de forma atómica los 4 pasos del Asistente Inicial desde el cliente móvil."""
+    try:
+        return fixed_commitment_service.apply_onboarding_setup(db, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/fixed-commitments/templates", response_model=FixedCommitmentsTemplatesResponse)
+def list_mobile_fixed_templates(
+    db: Session = Depends(get_db),
+    _auth: str = Depends(verify_mobile_token),
+) -> FixedCommitmentsTemplatesResponse:
+    """Lista la plantilla mensual de nómina y gastos fijos para el cliente móvil."""
+    return fixed_commitment_service.list_templates(db)
+
+
+@router.post("/fixed-commitments/templates", response_model=FixedCommitmentTemplateItem)
+def create_mobile_fixed_template(
+    payload: FixedCommitmentTemplateCreate,
+    db: Session = Depends(get_db),
+    _auth: str = Depends(verify_mobile_token),
+) -> FixedCommitmentTemplateItem:
+    """Crea una nueva partida fija recurrente desde el cliente móvil."""
+    try:
+        return fixed_commitment_service.create_template(db, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.put("/fixed-commitments/templates/{template_id}", response_model=FixedCommitmentTemplateItem)
+def update_mobile_fixed_template(
+    template_id: int,
+    payload: FixedCommitmentTemplateUpdate,
+    db: Session = Depends(get_db),
+    _auth: str = Depends(verify_mobile_token),
+) -> FixedCommitmentTemplateItem:
+    """Edita o pausa/reactiva una partida fija recurrente desde el cliente móvil."""
+    try:
+        updated = fixed_commitment_service.update_template(db, template_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not updated:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Partida fija con ID {template_id} no encontrada.",
+        )
+    return updated
+
+
+@router.delete("/fixed-commitments/templates/{template_id}", response_model=Dict[str, Any])
+def delete_mobile_fixed_template(
+    template_id: int,
+    propagate_to_current_cycle: bool = Query(True),
+    db: Session = Depends(get_db),
+    _auth: str = Depends(verify_mobile_token),
+) -> Dict[str, Any]:
+    """Elimina una partida fija recurrente desde el cliente móvil."""
+    try:
+        deleted = fixed_commitment_service.delete_template(
+            db,
+            template_id,
+            propagate_to_current_cycle=propagate_to_current_cycle,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not deleted:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Partida fija con ID {template_id} no encontrada.",
+        )
+    return {"deleted": True, "template_id": template_id}
+
+
+@router.get("/fixed-commitments/monthly/{month}", response_model=MonthlyFixedCommitmentsResponse)
+def list_mobile_monthly_fixed_commitments(
+    month: str,
+    db: Session = Depends(get_db),
+    _auth: str = Depends(verify_mobile_token),
+) -> MonthlyFixedCommitmentsResponse:
+    """Obtiene los compromisos fijos materializados del ciclo `YYYY-MM` en el móvil."""
+    try:
+        return fixed_commitment_service.list_monthly_commitments(db, month)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.patch("/fixed-commitments/monthly/{item_id}", response_model=MonthlyFixedCommitmentItem)
+def update_mobile_monthly_fixed_commitment(
+    item_id: int,
+    payload: MonthlyFixedCommitmentAmountUpdate,
+    db: Session = Depends(get_db),
+    _auth: str = Depends(verify_mobile_token),
+) -> MonthlyFixedCommitmentItem:
+    """Ajusta el importe de un compromiso fijo materializado en el ciclo desde el móvil."""
+    try:
+        updated = fixed_commitment_service.update_monthly_commitment_amount(
+            db, item_id, payload.amount
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not updated:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Compromiso fijo mensual con ID {item_id} no encontrado.",
+        )
+    return updated
+
+
+@router.post("/fixed-commitments/monthly/{item_id}/reset", response_model=MonthlyFixedCommitmentItem)
+def reset_mobile_monthly_fixed_commitment(
+    item_id: int,
+    db: Session = Depends(get_db),
+    _auth: str = Depends(verify_mobile_token),
+) -> MonthlyFixedCommitmentItem:
+    """Restablece un compromiso fijo de ciclo al valor de su plantilla desde el móvil."""
+    try:
+        reset_item = fixed_commitment_service.reset_monthly_commitment_to_template(db, item_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not reset_item:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Compromiso fijo mensual con ID {item_id} no encontrado.",
+        )
+    return reset_item

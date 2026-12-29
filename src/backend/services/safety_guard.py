@@ -95,12 +95,20 @@ def ensure_current_month_initialized(
             return True
         return False
 
+    from backend.domain.models import fixed_commitments as fc_models
+
+    active_templates = (
+        db.query(fc_models.FixedCommitmentTemplate)
+        .filter(fc_models.FixedCommitmentTemplate.is_active.is_(True))
+        .order_by(fc_models.FixedCommitmentTemplate.id.asc())
+        .all()
+    )
     base_list = (
         db.query(pres_models.MonthlyBudget)
         .filter(pres_models.MonthlyBudget.month == "BASE")
         .all()
     )
-    if not base_list:
+    if not active_templates and not base_list:
         return False
 
     existing_specific = (
@@ -110,12 +118,42 @@ def ensure_current_month_initialized(
     )
     existing_sub_ids = {s.subcategory_id for s in existing_specific}
 
+    # Materializar también las partidas fijas detalladas del ciclo si hay plantillas activas
+    existing_fc_count = (
+        db.query(fc_models.MonthlyFixedCommitment)
+        .filter(fc_models.MonthlyFixedCommitment.month == current_ym)
+        .count()
+    )
+    if active_templates and existing_fc_count == 0:
+        for tpl in active_templates:
+            db.add(
+                fc_models.MonthlyFixedCommitment(
+                    month=current_ym,
+                    template_id=tpl.id,
+                    name=tpl.name,
+                    subcategory_id=tpl.subcategory_id,
+                    amount=round(float(tpl.amount or 0.0), 2),
+                    charge_day=tpl.charge_day,
+                    is_modified_from_template=False,
+                )
+            )
+        db.flush()
+
+    source_totals: Dict[int, float] = {}
+    if active_templates:
+        for tpl in active_templates:
+            source_totals[tpl.subcategory_id] = round(
+                source_totals.get(tpl.subcategory_id, 0.0) + round(float(tpl.amount or 0.0), 2),
+                2,
+            )
+    else:
+        for b in base_list:
+            source_totals[b.subcategory_id] = round(float(b.amount or 0.0), 2)
+
     ef_delta = 0.0
     inserted = 0
-    for b in base_list:
-        sub_id = b.subcategory_id
+    for sub_id, amt in source_totals.items():
         if sub_id not in existing_sub_ids:
-            amt = round(float(b.amount or 0.0), 2)
             db.add(
                 pres_models.MonthlyBudget(
                     month=current_ym,
