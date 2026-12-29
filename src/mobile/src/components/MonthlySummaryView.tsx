@@ -309,26 +309,33 @@ export const MonthlySummaryView = ({
 
       {effectiveSummary && (
         <>
-          {/* Acceso rápido a 💼 Nómina y Fijos (Spec 023) */}
+          {/* Acceso rápido a 💼 Nómina y Fijos (Spec 023) — altura equiparada a tarjetas de balance */}
           <button
             type="button"
             onClick={() => onOpenFixedCommitments(currentMonth, formatMonthLabelEs(currentMonth))}
-            className="w-full bg-[#0F172A] hover:bg-[#141E33] border border-white/[0.08] rounded-2xl px-3 py-2.5 flex items-center justify-between gap-2 active:scale-[0.99] transition-all shadow-sm"
+            className="w-full min-h-[84px] bg-[#0F172A] hover:bg-[#141E33] border border-white/[0.08] rounded-2xl p-3.5 flex items-center justify-between gap-3 active:scale-[0.99] transition-all shadow-sm"
           >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="p-1.5 rounded-xl bg-sky-500/10 text-sky-400 border border-sky-500/20 shrink-0">
-                <Briefcase className="w-4 h-4" />
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-sky-500/10 text-sky-400 border border-sky-500/20 flex items-center justify-center shrink-0">
+                <Briefcase className="w-5 h-5" />
               </div>
-              <div className="text-left min-w-0">
-                <div className="text-xs font-black text-slate-100 truncate">Nómina y Gastos Fijos</div>
-                <div className="text-[10px] text-slate-400 truncate">
-                  {(effectiveSummary.fixed_commitments || []).length > 0
-                    ? `${(effectiveSummary.fixed_commitments || []).length} partidas en ${formatMonthLabelEs(currentMonth)} · Ver o ajustar`
-                    : "Configura tu nómina y pagos fijos mensuales"}
+              <div className="text-left min-w-0 flex flex-col justify-center">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-sky-400/90">
+                  Compromisos del Ciclo
+                </span>
+                <div className="text-sm font-black text-slate-100 truncate mt-0.5">
+                  Nómina y Gastos Fijos
+                </div>
+                <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                  {(() => {
+                    const count = (effectiveSummary.fixed_commitments || []).length;
+                    if (count === 0) return "Configura tu nómina y pagos fijos mensuales";
+                    return `${count} partida${count === 1 ? "" : "s"} en ${formatMonthLabelEs(currentMonth)} · Ver o ajustar`;
+                  })()}
                 </div>
               </div>
             </div>
-            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+            <ChevronRight className="w-5 h-5 text-slate-400 shrink-0" />
           </button>
 
           {/* 2. Tarjetas Gemelas de Balance Financiero */}

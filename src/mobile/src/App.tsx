@@ -93,8 +93,8 @@ import {
 import { CheckCircle2, Eye, EyeOff, Settings } from "lucide-react";
 import { PrivacyProvider, usePrivacyMode } from "./context/PrivacyContext";
 
-const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.10.0";
-const CURRENT_APP_VERSION = { code: 22, name: APP_VERSION_NAME };
+const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.10.1";
+const CURRENT_APP_VERSION = { code: 23, name: APP_VERSION_NAME };
 
 function AppContent() {
   const { isPrivacyMode, togglePrivacyMode } = usePrivacyMode();

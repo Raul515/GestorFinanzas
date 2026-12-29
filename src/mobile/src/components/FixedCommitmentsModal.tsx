@@ -163,19 +163,21 @@ export const FixedCommitmentsModal = ({
   }, [isServerOnline, monthStr, cachedMonthlyItems]);
 
   useEffect(() => {
+    if (subcategories.length > 0 && newSubId === 0) {
+      setNewSubId(subcategories[0].id);
+    }
+  }, [subcategories, newSubId]);
+
+  useEffect(() => {
     if (!isOpen) return;
     setTab(initialTab);
     setEditingMonthlyId(null);
     setEditingTplId(null);
     setConfirmDeleteTplId(null);
     setShowAddForm(false);
-    if (subcategories.length > 0 && newSubId === 0) {
-      setNewSubId(subcategories[0].id);
-    }
     loadAll();
-  }, [isOpen, initialTab, loadAll, subcategories, newSubId]);
-
-  if (!isOpen) return null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, initialTab, monthStr, isServerOnline]);
 
   const cycleTotals = useMemo(() => {
     let inc = 0;
@@ -190,6 +192,8 @@ export const FixedCommitmentsModal = ({
       free: Math.round((inc - exp) * 100) / 100,
     };
   }, [monthlyItems]);
+
+  if (!isOpen) return null;
 
   const handleSaveMonthlyAmt = async (itemId: number) => {
     setBusyId(itemId);

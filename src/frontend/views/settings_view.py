@@ -41,14 +41,24 @@ def render_base_budget_settings_view(categorias: List[Dict[str, Any]], todas_sub
         base_map = {(p.get('subcategoria_id') if p.get('subcategoria_id') is not None else p.get('subcategory_id')): (p.get('cantidad') if p.get('cantidad') is not None else p.get('amount', 0.0)) for p in presupuestos_base} if presupuestos_base else {}
 
         # Acceso directo a Nómina y Fijos / Asistente de Configuración Inicial (Spec 023)
-        acc_c1, acc_c2 = st.columns([2.6, 1.4])
+        st.markdown(
+            """<style>
+.st-key-btn_open_wizard_from_settings button {
+    min-height: 54px;
+    padding-top: 0.7rem;
+    padding-bottom: 0.7rem;
+    font-weight: 600;
+}
+</style>""",
+            unsafe_allow_html=True,
+        )
+        acc_c1, acc_c2 = st.columns([2.4, 1.6])
         with acc_c1:
             st.info(
                 "💼 **Nómina y Gastos Fijos Mensuales** ahora se gestionan por partida individual en la pestaña "
                 "**💼 Nómina y Fijos** dentro de *📊 Presupuesto y Meses*."
             )
         with acc_c2:
-            st.markdown("<div style='margin-top: 6px;'></div>", unsafe_allow_html=True)
             if st.button(
                 "🧭 Abrir Asistente Guiado",
                 key="btn_open_wizard_from_settings",

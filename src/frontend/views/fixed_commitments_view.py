@@ -305,7 +305,7 @@ def _render_wizard_body(
 
             if rows_to_remove:
                 draft["income_items"] = [i for i in draft["income_items"] if i["_uid"] not in rows_to_remove]
-                st.rerun()
+                st.rerun(scope="fragment")
 
             if st.button("➕ Añadir otro ingreso fijo mensual", key="ob_btn_add_income", width="content"):
                 default_inc_id = _find_best_subcategory_id(income_subs, ("otros ingresos", "nomina")) or inc_sub_ids[0]
@@ -321,7 +321,7 @@ def _render_wizard_body(
                     }
                 )
                 draft["next_uid"] += 1
-                st.rerun()
+                st.rerun(scope="fragment")
 
             total_inc = round(sum(float(i["amount"] or 0.0) for i in draft["income_items"]), 2)
             st.info(f"💶 **Total Ingresos Fijos Mensuales**: **{total_inc:,.2f} €**")
@@ -361,7 +361,7 @@ def _render_wizard_body(
                             }
                         )
                         draft["next_uid"] += 1
-                        st.rerun()
+                        st.rerun(scope="fragment")
 
             st.markdown("<div style='margin-top: 8px;'></div>", unsafe_allow_html=True)
             rows_to_remove_exp: List[int] = []
@@ -414,7 +414,7 @@ def _render_wizard_body(
 
             if rows_to_remove_exp:
                 draft["expense_items"] = [i for i in draft["expense_items"] if i["_uid"] not in rows_to_remove_exp]
-                st.rerun()
+                st.rerun(scope="fragment")
 
             if st.button("➕ Añadir entrada personalizada", key="ob_btn_add_expense", width="content"):
                 draft["expense_items"].append(
@@ -429,7 +429,7 @@ def _render_wizard_body(
                     }
                 )
                 draft["next_uid"] += 1
-                st.rerun()
+                st.rerun(scope="fragment")
 
             total_inc = round(sum(float(i["amount"] or 0.0) for i in draft["income_items"]), 2)
             total_exp = round(sum(float(i["amount"] or 0.0) for i in draft["expense_items"] if i.get("is_active", True)), 2)
@@ -507,12 +507,12 @@ def _render_wizard_body(
     with nav2:
         if step > 1 and st.button("◀ Anterior", key="ob_btn_prev", width="stretch"):
             draft["step"] = step - 1
-            st.rerun()
+            st.rerun(scope="fragment")
     with nav3:
         if step < 4:
             if st.button("Siguiente ▶", key="ob_btn_next", type="primary", width="stretch"):
                 draft["step"] = step + 1
-                st.rerun()
+                st.rerun(scope="fragment")
         else:
             if st.button("💾 Guardar Configuración", key="ob_btn_save", type="primary", width="stretch"):
                 payload_items: List[Dict[str, Any]] = []
@@ -556,7 +556,13 @@ def _render_wizard_body(
                     st.error(f"❌ {msg}")
 
 
-@st.dialog("🧭 Asistente de Configuración Inicial", width="large")
+def _handle_wizard_dismiss() -> None:
+    st.session_state["onboarding_wizard_dismissed"] = True
+    st.session_state["open_onboarding_wizard_requested"] = False
+    st.session_state.pop("onboarding_wizard_draft", None)
+
+
+@st.dialog("🧭 Asistente de Configuración Inicial", width="large", on_dismiss=_handle_wizard_dismiss)
 def _open_onboarding_dialog(
     status_data: Dict[str, Any],
     categorias: List[Dict[str, Any]],
@@ -706,7 +712,7 @@ def render_fixed_commitments_view(
             status_badge = "" if is_active else " &nbsp; <span style='background: rgba(245, 158, 11, 0.2); color: #f59e0b; padding: 2px 6px; border-radius: 4px; font-size: 0.75rem;'>⏸️ Pausada</span>"
             opacity_style = "" if is_active else "opacity: 0.6;"
 
-            row_c1, row_c2, row_c3, row_c4, row_c5 = st.columns([3.0, 1.4, 0.6, 0.6, 0.6])
+            row_c1, row_c2, row_c3, row_c4, row_c5 = st.columns([3.4, 1.3, 0.45, 0.45, 0.45])
             with row_c1:
                 st.markdown(
                     f"<div style='{opacity_style}'><strong>{it['name']}</strong>{status_badge}<br>"
@@ -768,7 +774,7 @@ def render_fixed_commitments_view(
             with row_c4:
                 toggle_icon = "⏸️" if is_active else "▶️"
                 toggle_help = "Pausar partida (deja de aplicarse en nuevos ciclos)" if is_active else "Reactivar partida"
-                if st.button(toggle_icon, key=f"btn_toggle_fc_{tpl_id}", help=toggle_help, width="stretch"):
+                if st.button(toggle_icon, key=f"btn_toggle_fc_{tpl_id}", help=toggle_help):
                     ok, msg, _ = api_client.update_fixed_commitment_template(
                         template_id=tpl_id,
                         is_active=(not is_active),
