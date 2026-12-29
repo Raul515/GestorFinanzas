@@ -23,6 +23,7 @@ try:
         render_monthly_guidelines_expander,
     )
     from frontend.utils.formatting import format_datetime_es as _shared_format_datetime_es
+    from frontend.utils.navigation import PENDING_SIDEBAR_YEAR_KEY, shift_month_and_year
     from frontend.views.fixed_commitments_view import render_monthly_fixed_commitments_section
 except ImportError:
     import api_client  # type: ignore
@@ -37,6 +38,7 @@ except ImportError:
         render_monthly_guidelines_expander,
     )
     from utils.formatting import format_datetime_es as _shared_format_datetime_es  # type: ignore
+    from utils.navigation import PENDING_SIDEBAR_YEAR_KEY, shift_month_and_year  # type: ignore
     from views.fixed_commitments_view import render_monthly_fixed_commitments_section  # type: ignore
 
 logger = logging.getLogger(__name__)
@@ -99,7 +101,14 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
     with col_nav_prev:
         st.markdown("<div style='margin-top: 28px;'></div>", unsafe_allow_html=True)
         if st.button("◀ Mes Anterior", width="stretch", key="btn_personal_prev_month", help="Ir al mes anterior"):
-            st.session_state["personal_active_month_idx"] = (st.session_state["personal_active_month_idx"] - 1) % 12
+            new_year, new_idx = shift_month_and_year(
+                year_selected,
+                st.session_state["personal_active_month_idx"],
+                -1,
+            )
+            st.session_state["personal_active_month_idx"] = new_idx
+            if new_year != year_selected:
+                st.session_state[PENDING_SIDEBAR_YEAR_KEY] = new_year
             st.rerun()
 
     with col_nav_sel:
@@ -120,7 +129,14 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
     with col_nav_next:
         st.markdown("<div style='margin-top: 28px;'></div>", unsafe_allow_html=True)
         if st.button("Mes Siguiente ▶", width="stretch", key="btn_personal_next_month", help="Ir al mes siguiente"):
-            st.session_state["personal_active_month_idx"] = (st.session_state["personal_active_month_idx"] + 1) % 12
+            new_year, new_idx = shift_month_and_year(
+                year_selected,
+                st.session_state["personal_active_month_idx"],
+                1,
+            )
+            st.session_state["personal_active_month_idx"] = new_idx
+            if new_year != year_selected:
+                st.session_state[PENDING_SIDEBAR_YEAR_KEY] = new_year
             st.rerun()
 
     st.header(f"Gestión de Finanzas - {nombre_mes} {year_selected}")

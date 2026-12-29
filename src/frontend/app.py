@@ -23,6 +23,12 @@ except Exception as env_exc:
 
 try:
     from frontend import api_client
+    from frontend.utils.navigation import (
+        MAX_NAV_YEAR,
+        MIN_NAV_YEAR,
+        SIDEBAR_YEAR_SELECTOR_KEY,
+        apply_pending_sidebar_year,
+    )
     from frontend.views.backup_view import render_backup_view
     from frontend.views.committee_view import render_committee_view
     from frontend.views.copilot_view import render_copilot_view
@@ -42,6 +48,12 @@ try:
     from frontend.views.updater_view import render_updater_view
 except ImportError:
     import api_client  # type: ignore
+    from utils.navigation import (  # type: ignore
+        MAX_NAV_YEAR,
+        MIN_NAV_YEAR,
+        SIDEBAR_YEAR_SELECTOR_KEY,
+        apply_pending_sidebar_year,
+    )
     from views.backup_view import render_backup_view  # type: ignore
     from views.committee_view import render_committee_view  # type: ignore
     from views.copilot_view import render_copilot_view  # type: ignore
@@ -113,14 +125,18 @@ if context_mode == "👤 Mi Perfil Personal":
         except ValueError:
             pass
     if st.session_state.pop("_sync_sidebar_year_from_cycle", False):
-        st.session_state["sidebar_year_selector"] = year_today
+        st.session_state[SIDEBAR_YEAR_SELECTOR_KEY] = year_today
+
+apply_pending_sidebar_year(st.session_state)
+if SIDEBAR_YEAR_SELECTOR_KEY not in st.session_state:
+    st.session_state[SIDEBAR_YEAR_SELECTOR_KEY] = year_today
+
 year_selected = st.sidebar.number_input(
     "Año",
-    min_value=2000,
-    max_value=2100,
-    value=year_today,
+    min_value=MIN_NAV_YEAR,
+    max_value=MAX_NAV_YEAR,
     step=1,
-    key="sidebar_year_selector",
+    key=SIDEBAR_YEAR_SELECTOR_KEY,
 )
 
 if context_mode == "👥 Economía del Hogar (Cuenta Conjunta)":

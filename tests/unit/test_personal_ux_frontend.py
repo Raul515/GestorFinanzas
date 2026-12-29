@@ -158,3 +158,59 @@ def test_api_client_update_transaccion_handles_200_and_400(monkeypatch):
     ok_err, msg_err = api_client.update_transaccion(99, cantidad=10.0)
     assert ok_err is False
     assert "reembolsos" in msg_err.lower()
+
+
+def test_shift_month_and_year_rollover_and_bounds():
+    """Valida el avance/retroceso interanual de meses en PC (Diciembre -> Enero siguiente y viceversa)."""
+    from frontend.utils.navigation import (
+        PENDING_SIDEBAR_YEAR_KEY,
+        SIDEBAR_YEAR_SELECTOR_KEY,
+        apply_pending_sidebar_year,
+        shift_month_and_year,
+    )
+
+    # Salto hacia delante: Diciembre 2026 -> Enero 2027
+    assert shift_month_and_year(2026, 11, 1) == (2027, 0)
+    # Salto hacia atrás: Enero 2026 -> Diciembre 2025
+    assert shift_month_and_year(2026, 0, -1) == (2025, 11)
+    # Movimientos normales dentro del mismo año
+    assert shift_month_and_year(2026, 5, 1) == (2026, 6)
+    assert shift_month_and_year(2026, 5, -1) == (2026, 4)
+    # Límites inferior y superior del selector lateral (2000..2100)
+    assert shift_month_and_year(2000, 0, -1) == (2000, 0)
+    assert shift_month_and_year(2100, 11, 1) == (2100, 11)
+
+    # Sincronización diferida antes de instanciar st.sidebar.number_input
+    session: dict = {SIDEBAR_YEAR_SELECTOR_KEY: 2026, PENDING_SIDEBAR_YEAR_KEY: 2027}
+    applied = apply_pending_sidebar_year(session)
+    assert applied == 2027
+    assert session[SIDEBAR_YEAR_SELECTOR_KEY] == 2027
+    assert PENDING_SIDEBAR_YEAR_KEY not in session
+
+    # Sin valor pendiente no pisa el año elegido manualmente en el sidebar
+    assert apply_pending_sidebar_year(session) is None
+    assert session[SIDEBAR_YEAR_SELECTOR_KEY] == 2027
+
+    # Acotamiento defensivo fuera de rango
+    session[PENDING_SIDEBAR_YEAR_KEY] = 2250
+    assert apply_pending_sidebar_year(session) == 2100
+    assert session[SIDEBAR_YEAR_SELECTOR_KEY] == 2100
+
+
+def test_app_and_monthly_views_wire_year_rollover_navigation():
+    """Valida que app.py consuma el año pendiente antes del widget y ambas vistas mensuales propaguen saltos."""
+    app_code = _read_file("app.py")
+    monthly_code = _read_file("views", "personal_monthly_view.py")
+    joint_code = _read_file("views", "joint", "dashboard_view.py")
+
+    pos_apply = app_code.find("apply_pending_sidebar_year(st.session_state)")
+    pos_widget = app_code.find("st.sidebar.number_input(")
+    assert pos_apply != -1
+    assert pos_widget != -1
+    assert pos_apply < pos_widget, "apply_pending_sidebar_year debe ejecutarse antes del widget sidebar"
+
+    assert "shift_month_and_year(" in monthly_code
+    assert "PENDING_SIDEBAR_YEAR_KEY" in monthly_code
+    assert "shift_month_and_year(" in joint_code
+    assert "PENDING_SIDEBAR_YEAR_KEY" in joint_code
+

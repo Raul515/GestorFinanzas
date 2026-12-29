@@ -16,8 +16,10 @@ except ImportError:
 
 try:
     from utils.formatting import format_date_es as _shared_format_date_es  # type: ignore
+    from utils.navigation import PENDING_SIDEBAR_YEAR_KEY, shift_month_and_year  # type: ignore
 except ImportError:
     from frontend.utils.formatting import format_date_es as _shared_format_date_es  # type: ignore
+    from frontend.utils.navigation import PENDING_SIDEBAR_YEAR_KEY, shift_month_and_year  # type: ignore
 
 logger = logging.getLogger(__name__)
 
@@ -240,7 +242,10 @@ def _render_tab_12_meses(selected_year: int, account: Dict[str, Any]) -> None:
         st.markdown("<div style='margin-top: 28px;'></div>", unsafe_allow_html=True)
         if st.button("◀ Mes Anterior", width="stretch", key="btn_joint_prev_month", help="Ir al mes anterior"):
             cur_idx = MESES_ES.index(st.session_state["joint_active_month"])
-            st.session_state["joint_active_month"] = MESES_ES[(cur_idx - 1) % 12]
+            new_year, new_idx = shift_month_and_year(selected_year, cur_idx, -1)
+            st.session_state["joint_active_month"] = MESES_ES[new_idx]
+            if new_year != selected_year:
+                st.session_state[PENDING_SIDEBAR_YEAR_KEY] = new_year
             st.rerun()
 
     with col_nav_sel:
@@ -261,7 +266,10 @@ def _render_tab_12_meses(selected_year: int, account: Dict[str, Any]) -> None:
         st.markdown("<div style='margin-top: 28px;'></div>", unsafe_allow_html=True)
         if st.button("Mes Siguiente ▶", width="stretch", key="btn_joint_next_month", help="Ir al mes siguiente"):
             cur_idx = MESES_ES.index(st.session_state["joint_active_month"])
-            st.session_state["joint_active_month"] = MESES_ES[(cur_idx + 1) % 12]
+            new_year, new_idx = shift_month_and_year(selected_year, cur_idx, 1)
+            st.session_state["joint_active_month"] = MESES_ES[new_idx]
+            if new_year != selected_year:
+                st.session_state[PENDING_SIDEBAR_YEAR_KEY] = new_year
             st.rerun()
     transactions = api_client.get_joint_transactions(year=selected_year, month=month_str)
     contributions = api_client.get_joint_contributions(year=selected_year, month=month_str)
