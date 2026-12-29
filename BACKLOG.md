@@ -18,8 +18,9 @@ Orden sugerido de ejecución agrupando ítems de la **misma prioridad** y domini
 | **A4 — Barrido y Pautas Deterministas desde el Móvil** | 🔴 Alta | `#1` | Permite revisar pautas recomendadas y ejecutar/deshacer el barrido de cierre de ciclo (`<= 5 días` antes de la nómina) en `Mi Mes` sin encender el PC. |
 | **A5 — Economía del Hogar y Huchas Conjuntas en Móvil** | 🔴 Alta | `#2` | Switch `[👤 Personal \| 👥 Hogar]` con pagador, tarjeta de liquidación (*quién debe a quién*) y gestión de Huchas Compartidas (`Spec 010 + Spec 016`). |
 | **A6 — App Móvil Autónoma Simple (Sin IA)** | 🔴 Alta | `#3` | Persistencia local completa en dispositivo para operar presupuesto, huchas y 50/30/20 sin depender del PC/Docker (excluyendo módulos de análisis e IA). |
-| **M1 — Pulido UX Móvil y Comparativa 6 Ciclos** | 🟡 Media | `#4`, `#8` | *Pull-to-Refresh* / *Skeletons* / conmutador de calendario y barras apiladas de últimos 6 ciclos con resumen de cierre. |
-| **M2 — IA en Streaming, Newsletters y Rendimiento PC** | 🟡 Media | `#5`, `#6`, `#7` | Streaming SSE en Copiloto/Comité, conector MCP Gmail (`gmail.readonly`), paginación en buscador conjunto y downsampling en Altair. |
+| **A7 — Onboarding Guiado y Gestión de Nómina / Gastos Fijos (PC y Móvil)** | 🔴 Alta | `#4` | Cuestionario inicial guiado para nómina y gastos fijos, mejor accesibilidad fuera de Ajustes y replanteamiento del modelo `Presupuesto BASE` frente a entrada manual mensual. |
+| **M1 — Pulido UX Móvil y Comparativa 6 Ciclos** | 🟡 Media | `#5`, `#9` | *Pull-to-Refresh* / *Skeletons* / conmutador de calendario y barras apiladas de últimos 6 ciclos con resumen de cierre. |
+| **M2 — IA en Streaming, Newsletters y Rendimiento PC** | 🟡 Media | `#6`, `#7`, `#8` | Streaming SSE en Copiloto/Comité, conector MCP Gmail (`gmail.readonly`), paginación en buscador conjunto y downsampling en Altair. |
 
 ---
 
@@ -33,38 +34,44 @@ Orden sugerido de ejecución agrupando ítems de la **misma prioridad** y domini
 3. **App Móvil Autónoma / Independiente del PC (Versión Simple sin Módulos de IA)** *(Arquitectura Móvil)*:
    - Persistencia local completa en el dispositivo (SQLite embebido en Capacitor o IndexedDB estructurado) para operar catálogo, presupuestos, histórico completo, Fondo de Emergencia, huchas y cálculo 50/30/20 de forma 100 % autónoma sin tener el PC/Docker encendido.
    - **Alcance simplificado**: enfocada únicamente en gestión financiera diaria y huchas, **sin** incluir los módulos de análisis de inversión ni IA (Radar Macro, Screener, Deep Dive, Copiloto ni Comité LangGraph). Copias/exportación directa y sincronización opcional con PC cuando esté disponible.
+4. **Onboarding Guiado y Replanteamiento de Nómina / Gastos Fijos (PC y Móvil)** *(UX / Arquitectura — última de Prioridad Alta)*:
+   - **Problema actual**: los casos de uso de inicio de la app —especialmente configurar la nómina y los gastos fijos— resultan poco intuitivos para usuarios nuevos; en PC, la edición de la plantilla **`Presupuesto BASE`** queda algo oculta y difícil de encontrar.
+   - **Alternativas a diseñar y evaluar**:
+     - Lanzar un **cuestionario/asistente guiado** la primera vez que se abre la app para introducir nómina y gastos fijos habituales, rellenando la configuración automáticamente y dejando un acceso claro para modificarlos después.
+     - **Replantear el modelo contable**: valorar si conviene mantener el esquema actual de plantilla `Presupuesto BASE` (con materialización automática el Día 1) o simplificarlo permitiendo que cada mes se registren de forma manual y directa.
+   - **Ámbito**: incluir la posibilidad de configurar y modificar estos datos tanto desde **PC** como desde **Móvil**.
 
 ---
 
 ## Prioridad Media
 
-4. **Pulido Nativo de Interacción Móvil (*Pull-to-Refresh*, *Skeleton Loaders* y Conmutador de Calendario)** *(Frontend/UX)*:
+5. **Pulido Nativo de Interacción Móvil (*Pull-to-Refresh*, *Skeleton Loaders* y Conmutador de Calendario)** *(Frontend/UX)*:
    - Deslizar hacia abajo para recargar en `Mi Mes` y `Huchas`, esqueletos de carga suaves al cambiar de ciclo y opción en ajustes móviles para alternar en el Calendario Global entre puntos por bloque y puntos simples (`🔴 Gasto` / `🟢 Ingreso`).
-5. **Streaming de Respuestas de IA (`SSE` + `st.write_stream`) y Acceso Compacto al Copiloto en Móvil** *(Backend + PC/Móvil)*:
+6. **Streaming de Respuestas de IA (`SSE` + `st.write_stream`) y Acceso Compacto al Copiloto en Móvil** *(Backend + PC/Móvil)*:
    - Sustituir el modo por lotes en endpoints agénticos (`/copilot`, `/committee`) por `Server-Sent Events` consumidos con `st.write_stream()` en Streamlit para reducir el *Time-to-First-Token* (`< 500 ms`), y habilitar opcionalmente consultas rápidas desde móvil cuando el PC esté encendido.
-6. **Conector MCP / Gmail para Newsletters Financieras** *(Backend)*:
+7. **Conector MCP / Gmail para Newsletters Financieras** *(Backend)*:
    - Conector de solo lectura (`gmail.readonly`) filtrado estrictamente por remitente o etiqueta (ej. `newsletter-inversion`) manteniendo aislamiento absoluto de correos personales (Principio 9).
    - Síntesis ejecutiva (~3 min de lectura) y traducción automática de pautas cuantitativas (Yield, Payout, crecimiento de dividendos) a presets del Screener o candidatos de Watchlist.
-7. **Paginación en Buscador Conjunto y Downsampling Altair** *(Backend + PC)*:
+8. **Paginación en Buscador Conjunto y Downsampling Altair** *(Backend + PC)*:
    - Añadir `limit` y `offset` en `GET /joint/transactions/search` (actualmente retorna el listado completo sin paginar) y pre-agregación en Python para series largas en Altair.
-8. **Comparativa Multi-Ciclo (Últimos 6 Meses) y Tarjeta "Resumen de Cierre de Ciclo" en Móvil** *(Frontend/UX — última de Prioridad Media)*:
+9. **Comparativa Multi-Ciclo (Últimos 6 Meses) y Tarjeta "Resumen de Cierre de Ciclo" en Móvil** *(Frontend/UX — última de Prioridad Media)*:
    - Gráfico SVG de barras apiladas de los últimos 6 ciclos (`50/30/20 + Ahorro real`) en `Mi Mes` y tarjeta resumen al cerrar cada ciclo (`% ahorrado vs ciclo anterior`, comercio top y día récord).
 
 ---
 
 ## Prioridad Baja / Largo Plazo
 
-9. **"Seguro para Gastar Hoy" (*Safe-to-Spend*) y Marca de Ritmo (*Pacing*) en Barras 50/30/20** *(Frontend/UX)*:
-   - Píldora opcional en `Mi Mes` con el margen diario disponible en Deseos hasta fin de ciclo y marca vertical sutil en las barras 50/30/20 indicando el `%` de días transcurridos del ciclo.
-10. **OCR Inteligente de Tickets con IA (Foto → Autorrelleno de Captura)** *(Backend + Móvil)*:
+10. **"Seguro para Gastar Hoy" (*Safe-to-Spend*) y Marca de Ritmo (*Pacing*) en Barras 50/30/20** *(Frontend/UX)*:
+    - Píldora opcional en `Mi Mes` con el margen diario disponible en Deseos hasta fin de ciclo y marca vertical sutil en las barras 50/30/20 indicando el `%` de días transcurridos del ciclo.
+11. **OCR Inteligente de Tickets con IA (Foto → Autorrelleno de Captura)** *(Backend + Móvil)*:
     - Endpoint opcional bajo demanda `POST /api/mobile/receipts/parse` (reutilizando `GEMINI_API_KEY`, enviando solo la imagen del ticket según Principio 9) para extraer importe, comercio, fecha y sugerir subcategoría automáticamente.
-11. **Autocompletado Inteligente Comercio → Subcategoría** *(Backend + Móvil)*:
+12. **Autocompletado Inteligente Comercio → Subcategoría** *(Backend + Móvil)*:
     - Mapa determinista `{comercio → subcategoría más frecuente}` en `/api/mobile/catalog` (0 tokens IA) para preseleccionar subcategoría al pulsar un comercio sugerido.
-12. **Widgets de Pantalla de Inicio (APK Android) y Recordatorios Locales** *(Móvil APK)*:
+13. **Widgets de Pantalla de Inicio (APK Android) y Recordatorios Locales** *(Móvil APK)*:
     - Widget Android con resumen rápido y botón `+ Gasto`, más recordatorio local opcional (ej. aviso al abrirse la ventana de barrido de fin de ciclo).
-13. **Gamificación Sutil en Móvil (Días Sin Gasto de Deseos y Racha de Ciclos)** *(Frontend/UX)*:
+14. **Gamificación Sutil en Móvil (Días Sin Gasto de Deseos y Racha de Ciclos)** *(Frontend/UX)*:
     - Indicador discreto de días sin gasto en Deseos dentro del ciclo y racha de ciclos cumpliendo `>= 20 %` de ahorro.
-14. **Mejoras Futuras de Copias de Seguridad (Post-Spec 011)** *(verificado contra `backup_service.py` y `routers/backup.py`)*:
+15. **Mejoras Futuras de Copias de Seguridad (Post-Spec 011)** *(verificado contra `backup_service.py` y `routers/backup.py`)*:
     - *Descarga directa desde catálogo*: endpoint `GET /backup/download/local/{filename}` y acción por fila para descargar instantáneas históricas sin generar una copia nueva.
     - *Rotación de snapshots `safety_prerestore_*.db`*: archivar snapshots anteriores al encadenar restauraciones consecutivas sin rollback intermedio.
     - *Sanitización de `custom_name` en Windows*: filtrar caracteres inválidos (`:`, `*`, `?`, `"`, `<`, `>`, `|`) para evitar `OSError` (`WinError 123`).
@@ -73,12 +80,12 @@ Orden sugerido de ejecución agrupando ítems de la **misma prioridad** y domini
     - *Gradación `DEGRADED` en salud*: devolver estado `DEGRADED` si `PRAGMA integrity_check` pasa pero faltan tablas esenciales (hoy solo retorna `DEGRADED` cuando falta el fichero `.db`).
     - *Visor de Instantáneas en Modo Solo Lectura*: inspección temporal de copias históricas sin sobrescribir `finanzas.db`.
     - *Compresión, cifrado y nube*: copias `.db.gz`/`.zip`, cifrado AES-256-GCM/SQLCipher, sincronización WebDAV/Nextcloud/S3/Drive y alertas si transcurren > 30 días sin backup.
-15. **Modernización de UI PC**:
+16. **Modernización de UI PC**:
     - Paso 1: refinamiento visual en Streamlit con CSS/componentes personalizados.
     - Paso 2: frontend desacoplado moderno (React / Next.js / Vue / Tauri) consumiendo la API FastAPI actual.
-16. **Caché Compartida de Análisis Fundamental (`Deep Dive`)**:
+17. **Caché Compartida de Análisis Fundamental (`Deep Dive`)**:
     - Compartir informes cualitativos/cuantitativos cacheados (TTL 14 días) entre instancias/usuarios amigos para ahorrar cuota de Google GenAI.
-17. **Tailscale Sidecar Opcional en Docker**:
+18. **Tailscale Sidecar Opcional en Docker**:
     - Contenedor opcional `tailscale/tailscale` + `TS_AUTHKEY` bajo perfil Compose para evitar instalar Tailscale en el SO del host *(el soporte HTTPS vía `MOBILE_PUBLIC_URL` + `tailscale serve` en host ya está implementado)*.
-18. **Captura Rápida por Voz / Lenguaje Natural (`🎙️ "14,50 en Mercadona"`)** *(Frontend/UX — última de Prioridad Baja)*:
+19. **Captura Rápida por Voz / Lenguaje Natural (`🎙️ "14,50 en Mercadona"`)** *(Frontend/UX — última de Prioridad Baja)*:
     - Web Speech API nativa + parser determinista para rellenar importe, concepto y fecha hablando.
