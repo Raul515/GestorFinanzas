@@ -247,6 +247,111 @@ export interface MobileMonthlySummary {
   cycle_start_day?: number;
   cycle_start_date?: string | null;
   cycle_end_date?: string | null;
+  fixed_commitments?: MonthlyFixedCommitmentItem[];
+  is_onboarding_pending?: boolean;
+}
+
+export type FixedCommitmentBlock = "INCOME" | "NEEDS" | "WANTS" | "SAVINGS";
+
+export interface FixedCommitmentTemplateItem {
+  id: number;
+  name: string;
+  subcategory_id: number;
+  subcategory_name: string;
+  category_id: number;
+  category_name: string;
+  block: FixedCommitmentBlock;
+  amount: number;
+  charge_day?: number | null;
+  is_active: boolean;
+}
+
+export interface MonthlyFixedCommitmentItem {
+  id: number;
+  month: string;
+  template_id?: number | null;
+  name: string;
+  subcategory_id: number;
+  subcategory_name: string;
+  category_id: number;
+  category_name: string;
+  block: FixedCommitmentBlock;
+  amount: number;
+  charge_day?: number | null;
+  due_date?: string | null;
+  template_amount?: number | null;
+  is_modified_from_template: boolean;
+}
+
+export interface FixedCommitmentsTemplatesResponse {
+  current_month_key: string;
+  total_income: number;
+  total_needs: number;
+  total_wants: number;
+  total_savings: number;
+  free_variable_margin: number;
+  active_count: number;
+  paused_count: number;
+  items: FixedCommitmentTemplateItem[];
+}
+
+export interface MonthlyFixedCommitmentsResponse {
+  month: string;
+  cycle_start_date: string;
+  cycle_end_date: string;
+  is_future_uninitialized: boolean;
+  total_income: number;
+  total_needs: number;
+  total_wants: number;
+  total_savings: number;
+  free_variable_margin: number;
+  items: MonthlyFixedCommitmentItem[];
+}
+
+export interface OnboardingCommitmentInput {
+  id?: number | null;
+  name: string;
+  subcategory_id: number;
+  amount: number;
+  charge_day?: number | null;
+  is_active?: boolean;
+}
+
+export interface OnboardingStatusResponse {
+  is_onboarding_pending: boolean;
+  has_existing_data: boolean;
+  cycle_start_day: number;
+  current_month_key: string;
+  current_cycle_start: string;
+  current_cycle_end: string;
+  emergency_fund_balance: number;
+  emergency_fund_target_months: number;
+  emergency_fund_monthly_needs: number;
+  templates: FixedCommitmentTemplateItem[];
+}
+
+export interface OnboardingApplyRequest {
+  cycle_start_day: number;
+  items: OnboardingCommitmentInput[];
+  emergency_fund_balance: number;
+  emergency_fund_target_months: number;
+  apply_to_current_cycle: boolean;
+}
+
+export interface OnboardingApplyResponse {
+  success: boolean;
+  message: string;
+  cycle_message?: string | null;
+  applied_to_current_cycle: boolean;
+  status: OnboardingStatusResponse;
+}
+
+export interface MobileCyclePreviewResponse {
+  current_cycle_start_day: number;
+  requested_cycle_start_day: number;
+  scenario: string;
+  uses_grace_window: boolean;
+  message: string;
 }
 
 export interface MobileVersionInfo {

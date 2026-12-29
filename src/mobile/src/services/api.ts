@@ -1,10 +1,18 @@
 import {
   CatalogData,
+  FixedCommitmentsTemplatesResponse,
+  FixedCommitmentTemplateItem,
   HistoricalTransactionItem,
+  MobileCyclePreviewResponse,
   MobileMonthlySummary,
   MobilePersonalFundsSyncResponse,
   MobileTransaction,
   MobileVersionInfo,
+  MonthlyFixedCommitmentItem,
+  MonthlyFixedCommitmentsResponse,
+  OnboardingApplyRequest,
+  OnboardingApplyResponse,
+  OnboardingStatusResponse,
   PersonalFundsOverviewData,
   QueuedFundMovement,
   SearchResponse,
@@ -693,6 +701,237 @@ export const deleteMobileFundMovement = async (
     };
   } catch (err) {
     console.warn("Error de red en deleteMobileFundMovement:", err);
+    return { ok: false, errorMessage: "Sin conexión con el servidor." };
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Compromisos Fijos Mensuales y Asistente de Onboarding (Spec 023)
+// ---------------------------------------------------------------------------
+
+export const fetchMobileOnboardingStatus = async (): Promise<OnboardingStatusResponse | null> => {
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/fixed-commitments/status`,
+      { headers: getCommonHeaders() },
+      6000
+    );
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (err) {
+    console.warn("Error de red en fetchMobileOnboardingStatus:", err);
+    return null;
+  }
+};
+
+export const fetchMobileCyclePreview = async (
+  cycleStartDay: number
+): Promise<MobileCyclePreviewResponse | null> => {
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/fixed-commitments/cycle-preview?cycle_start_day=${encodeURIComponent(String(cycleStartDay))}`,
+      { headers: getCommonHeaders() },
+      5000
+    );
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (err) {
+    console.warn("Error de red en fetchMobileCyclePreview:", err);
+    return null;
+  }
+};
+
+export const applyMobileOnboarding = async (
+  payload: OnboardingApplyRequest
+): Promise<{ ok: boolean; data?: OnboardingApplyResponse; errorMessage?: string }> => {
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/fixed-commitments/onboarding`,
+      {
+        method: "POST",
+        headers: {
+          ...getCommonHeaders(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      },
+      10000
+    );
+    const body = await res.json().catch(() => ({}));
+    if (res.ok) {
+      return { ok: true, data: body };
+    }
+    return {
+      ok: false,
+      errorMessage: body.detail || `Error HTTP ${res.status} al guardar la configuración.`,
+    };
+  } catch (err) {
+    console.warn("Error de red en applyMobileOnboarding:", err);
+    return { ok: false, errorMessage: "Sin conexión con el servidor." };
+  }
+};
+
+export const fetchMobileFixedTemplates = async (): Promise<FixedCommitmentsTemplatesResponse | null> => {
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/fixed-commitments/templates`,
+      { headers: getCommonHeaders() },
+      6000
+    );
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (err) {
+    console.warn("Error de red en fetchMobileFixedTemplates:", err);
+    return null;
+  }
+};
+
+export const createMobileFixedTemplate = async (payload: {
+  name: string;
+  subcategory_id: number;
+  amount: number;
+  charge_day?: number | null;
+  is_active?: boolean;
+  propagate_to_current_cycle?: boolean;
+}): Promise<{ ok: boolean; data?: FixedCommitmentTemplateItem; errorMessage?: string }> => {
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/fixed-commitments/templates`,
+      {
+        method: "POST",
+        headers: {
+          ...getCommonHeaders(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      },
+      8000
+    );
+    const body = await res.json().catch(() => ({}));
+    if (res.ok) return { ok: true, data: body };
+    return { ok: false, errorMessage: body.detail || `Error HTTP ${res.status} al crear la partida fija.` };
+  } catch (err) {
+    console.warn("Error de red en createMobileFixedTemplate:", err);
+    return { ok: false, errorMessage: "Sin conexión con el servidor." };
+  }
+};
+
+export const updateMobileFixedTemplate = async (
+  templateId: number,
+  payload: {
+    name?: string;
+    subcategory_id?: number;
+    amount?: number;
+    charge_day?: number | null;
+    clear_charge_day?: boolean;
+    is_active?: boolean;
+    propagate_to_current_cycle?: boolean;
+  }
+): Promise<{ ok: boolean; data?: FixedCommitmentTemplateItem; errorMessage?: string }> => {
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/fixed-commitments/templates/${templateId}`,
+      {
+        method: "PUT",
+        headers: {
+          ...getCommonHeaders(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      },
+      8000
+    );
+    const body = await res.json().catch(() => ({}));
+    if (res.ok) return { ok: true, data: body };
+    return { ok: false, errorMessage: body.detail || `Error HTTP ${res.status} al actualizar la partida fija.` };
+  } catch (err) {
+    console.warn("Error de red en updateMobileFixedTemplate:", err);
+    return { ok: false, errorMessage: "Sin conexión con el servidor." };
+  }
+};
+
+export const deleteMobileFixedTemplate = async (
+  templateId: number,
+  propagateToCurrentCycle = true
+): Promise<{ ok: boolean; errorMessage?: string }> => {
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/fixed-commitments/templates/${templateId}?propagate_to_current_cycle=${propagateToCurrentCycle ? "true" : "false"}`,
+      {
+        method: "DELETE",
+        headers: getCommonHeaders(),
+      },
+      8000
+    );
+    if (res.ok) return { ok: true };
+    const body = await res.json().catch(() => ({}));
+    return { ok: false, errorMessage: body.detail || `Error HTTP ${res.status} al eliminar la partida fija.` };
+  } catch (err) {
+    console.warn("Error de red en deleteMobileFixedTemplate:", err);
+    return { ok: false, errorMessage: "Sin conexión con el servidor." };
+  }
+};
+
+export const fetchMobileMonthlyFixedCommitments = async (
+  month: string
+): Promise<MonthlyFixedCommitmentsResponse | null> => {
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/fixed-commitments/monthly/${encodeURIComponent(month)}`,
+      { headers: getCommonHeaders() },
+      6000
+    );
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (err) {
+    console.warn("Error de red en fetchMobileMonthlyFixedCommitments:", err);
+    return null;
+  }
+};
+
+export const updateMobileMonthlyFixedCommitmentAmount = async (
+  itemId: number,
+  amount: number
+): Promise<{ ok: boolean; data?: MonthlyFixedCommitmentItem; errorMessage?: string }> => {
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/fixed-commitments/monthly/${itemId}`,
+      {
+        method: "PATCH",
+        headers: {
+          ...getCommonHeaders(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ amount }),
+      },
+      8000
+    );
+    const body = await res.json().catch(() => ({}));
+    if (res.ok) return { ok: true, data: body };
+    return { ok: false, errorMessage: body.detail || `Error HTTP ${res.status} al ajustar el importe.` };
+  } catch (err) {
+    console.warn("Error de red en updateMobileMonthlyFixedCommitmentAmount:", err);
+    return { ok: false, errorMessage: "Sin conexión con el servidor." };
+  }
+};
+
+export const resetMobileMonthlyFixedCommitment = async (
+  itemId: number
+): Promise<{ ok: boolean; data?: MonthlyFixedCommitmentItem; errorMessage?: string }> => {
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/fixed-commitments/monthly/${itemId}/reset`,
+      {
+        method: "POST",
+        headers: getCommonHeaders(),
+      },
+      8000
+    );
+    const body = await res.json().catch(() => ({}));
+    if (res.ok) return { ok: true, data: body };
+    return { ok: false, errorMessage: body.detail || `Error HTTP ${res.status} al restablecer el importe.` };
+  } catch (err) {
+    console.warn("Error de red en resetMobileMonthlyFixedCommitment:", err);
     return { ok: false, errorMessage: "Sin conexión con el servidor." };
   }
 };

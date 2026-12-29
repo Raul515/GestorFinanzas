@@ -1,6 +1,6 @@
 import { MouseEvent, useState } from "react";
 import { Camera, X } from "lucide-react";
-import { HistoricalTransactionItem, SubcategoryItem } from "../types";
+import { HistoricalTransactionItem, MonthlyFixedCommitmentItem, SubcategoryItem } from "../types";
 import { getReceiptImageUrl } from "../services/api";
 import { getSubcategoryEmoji } from "../utils/categories";
 import { formatDateDisplay, formatEuro } from "../utils/formatters";
@@ -18,6 +18,7 @@ interface DayTransactionsSheetProps {
   dayCell: CalendarDayCell | null;
   subcategories: SubcategoryItem[];
   showIncomeSummary?: boolean;
+  fixedItems?: MonthlyFixedCommitmentItem[];
   onClose: () => void;
 }
 
@@ -25,6 +26,7 @@ export const DayTransactionsSheet = ({
   dayCell,
   subcategories,
   showIncomeSummary = true,
+  fixedItems = [],
   onClose,
 }: DayTransactionsSheetProps) => {
   usePrivacyMode();
@@ -49,6 +51,9 @@ export const DayTransactionsSheet = ({
             </h3>
             <p className="text-[10.5px] text-slate-400 font-medium">
               {dayCell.transactions.length} movimiento{dayCell.transactions.length === 1 ? "" : "s"}
+              {fixedItems.length > 0
+                ? ` · ${fixedItems.length} fijo${fixedItems.length === 1 ? "" : "s"}`
+                : ""}
             </p>
           </div>
           <button
@@ -163,6 +168,53 @@ export const DayTransactionsSheet = ({
               </div>
             );
           })}
+
+          {fixedItems.length > 0 && (
+            <div className="mt-1 pt-2.5 border-t border-white/[0.08] flex flex-col gap-1.5">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[10px] font-black uppercase tracking-wider text-sky-300">
+                  📌 Recibos fijos previstos este día
+                </span>
+              </div>
+              <p className="text-[9.5px] text-slate-400 px-1 leading-snug">
+                Informativos · ya descontados desde el inicio del ciclo (no se suman dos veces).
+              </p>
+              {fixedItems.map((fc) => {
+                const blockMeta = ANALYTICS_BLOCK_COLORS[fc.block];
+                const isInc = fc.block === "INCOME";
+                return (
+                  <div
+                    key={`fc-${fc.id}`}
+                    className="p-2.5 rounded-2xl bg-sky-500/[0.06] border border-sky-500/20 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-100 truncate">
+                        📌 {fc.name}
+                      </div>
+                      <div className="flex items-center gap-1.5 mt-0.5">
+                        <span
+                          className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md border ${blockMeta.bgSoftClass} ${blockMeta.textClass} ${blockMeta.borderClass}`}
+                        >
+                          {blockMeta.shortLabel}
+                        </span>
+                        <span className="text-[10px] text-slate-400 truncate">
+                          {fc.subcategory_name}
+                        </span>
+                      </div>
+                    </div>
+                    <span
+                      className={`font-mono font-black text-xs shrink-0 ${
+                        isInc ? "text-sky-400" : "text-slate-200"
+                      }`}
+                    >
+                      {isInc ? "+" : "-"}
+                      {formatEuro(fc.amount)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 

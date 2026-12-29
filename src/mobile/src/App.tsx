@@ -9,6 +9,8 @@ import { MonthlySummaryView } from "./components/MonthlySummaryView";
 import { NavigationBar } from "./components/NavigationBar";
 import { ServerConfigModal } from "./components/ServerConfigModal";
 import { EditTransactionFormValues, EditTransactionSheet } from "./components/EditTransactionSheet";
+import { FixedCommitmentsModal } from "./components/FixedCommitmentsModal";
+import { OnboardingWizardModal } from "./components/OnboardingWizardModal";
 import {
   ActiveTab,
   HistoricalTransactionItem,
@@ -91,8 +93,8 @@ import {
 import { CheckCircle2, Eye, EyeOff, Settings } from "lucide-react";
 import { PrivacyProvider, usePrivacyMode } from "./context/PrivacyContext";
 
-const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.9.1";
-const CURRENT_APP_VERSION = { code: 21, name: APP_VERSION_NAME };
+const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.10.0";
+const CURRENT_APP_VERSION = { code: 22, name: APP_VERSION_NAME };
 
 function AppContent() {
   const { isPrivacyMode, togglePrivacyMode } = usePrivacyMode();
@@ -163,6 +165,13 @@ function AppContent() {
 
   // Modal / Diálogo para configurar la URL del servidor y el token de emparejamiento
   const [showServerConfigModal, setShowServerConfigModal] = useState(false);
+  // Modales de Spec 023 (Nómina y Gastos Fijos + Asistente de Configuración Inicial)
+  const [showFixedModal, setShowFixedModal] = useState(false);
+  const [fixedModalMonth, setFixedModalMonth] = useState<string>("");
+  const [fixedModalMonthLabel, setFixedModalMonthLabel] = useState<string>("");
+  const [fixedModalInitialTab, setFixedModalInitialTab] = useState<"cycle" | "templates">("cycle");
+  const [showOnboardingWizard, setShowOnboardingWizard] = useState(false);
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   const lastDataFetchRef = useRef<number>(0);
 
   const pendingCount =
@@ -563,6 +572,65 @@ function AppContent() {
       refreshHeavyData();
     }
   }, [activeTab, isServerOnline, isPaired, refreshHeavyData]);
+
+  // Autodisparo no bloqueante del Asistente Inicial solo cuando el perfil personal está completamente vacío
+  useEffect(() => {
+    if (
+      isServerOnline &&
+      isPaired &&
+      !onboardingDismissed &&
+      !showOnboardingWizard &&
+      !showServerConfigModal &&
+      monthlySummary?.is_onboarding_pending === true
+    ) {
+      setShowOnboardingWizard(true);
+    }
+  }, [
+    isServerOnline,
+    isPaired,
+    onboardingDismissed,
+    showOnboardingWizard,
+    showServerConfigModal,
+    monthlySummary?.is_onboarding_pending,
+  ]);
+
+  const handleOpenFixedCommitments = useCallback(
+    (monthStr?: string, monthLabel?: string, tab: "cycle" | "templates" = "cycle") => {
+      const targetMonth = monthStr || activeCycleMonth;
+      setFixedModalMonth(targetMonth);
+      setFixedModalMonthLabel(monthLabel || targetMonth);
+      setFixedModalInitialTab(tab);
+      setShowFixedModal(true);
+    },
+    [activeCycleMonth]
+  );
+
+  const handleRefreshAfterFixedOrOnboarding = useCallback(
+    async (toastMsg: string, closeWizard = false) => {
+      if (closeWizard) {
+        setShowOnboardingWizard(false);
+        setOnboardingDismissed(true);
+      }
+      showToastMessage(toastMsg);
+      try {
+        const remoteCat = await fetchCatalog();
+        if (remoteCat) {
+          setCatalog(remoteCat);
+          saveStoredCatalog(remoteCat);
+        }
+        const targetM = fixedModalMonth || activeCycleMonth;
+        const freshSummary = await fetchMonthlySummary(targetM);
+        if (freshSummary) {
+          saveStoredMonthlySummary(freshSummary);
+          setMonthlySummariesMap(upsertStoredMonthlySummary(freshSummary));
+        }
+      } catch {
+        // Revalidación silenciosa; refreshHeavyData completa el refresco
+      }
+      await refreshHeavyData(true);
+    },
+    [activeCycleMonth, fixedModalMonth, refreshHeavyData, showToastMessage]
+  );
 
   // Auto-sync al detectar servidor online si hay pendientes y estamos emparejados
   useEffect(() => {
@@ -1403,6 +1471,7 @@ function AppContent() {
               setMonthlySummariesMap(updatedMap);
             }}
             onRequestReconnect={checkConnectivity}
+            onOpenFixedCommitments={(mStr, mLabel) => handleOpenFixedCommitments(mStr, mLabel, "cycle")}
           />
         )}
       </main>
@@ -1445,6 +1514,43 @@ function AppContent() {
         onSave={handleSaveServerConfig}
         latestApkInfo={latestApkInfo}
         onDownloadApk={handleOpenOtaDownload}
+        onOpenFixedCommitments={() => handleOpenFixedCommitments(activeCycleMonth, activeCycleMonth, "templates")}
+        onOpenOnboardingWizard={() => setShowOnboardingWizard(true)}
+      />
+
+      {/* Modal de Nómina y Gastos Fijos (Este Ciclo | Plantilla Mensual) */}
+      <FixedCommitmentsModal
+        isOpen={showFixedModal}
+        monthStr={fixedModalMonth || activeCycleMonth}
+        monthLabel={fixedModalMonthLabel || activeCycleMonth}
+        isServerOnline={isServerOnline && isPaired}
+        subcategories={catalog.personal_subcategories}
+        cachedMonthlyItems={
+          (monthlySummariesMap[fixedModalMonth || activeCycleMonth]?.fixed_commitments) || []
+        }
+        initialTab={fixedModalInitialTab}
+        onClose={() => setShowFixedModal(false)}
+        onOpenWizard={() => {
+          setShowFixedModal(false);
+          setShowOnboardingWizard(true);
+        }}
+        onDataChanged={(msg) => {
+          handleRefreshAfterFixedOrOnboarding(msg, false);
+        }}
+      />
+
+      {/* Asistente de Configuración Inicial de 4 pasos (Spec 023) */}
+      <OnboardingWizardModal
+        isOpen={showOnboardingWizard}
+        isServerOnline={isServerOnline && isPaired}
+        subcategories={catalog.personal_subcategories}
+        onClose={(dismissed) => {
+          setShowOnboardingWizard(false);
+          if (dismissed) setOnboardingDismissed(true);
+        }}
+        onCompleted={(msg) => {
+          handleRefreshAfterFixedOrOnboarding(msg, true);
+        }}
       />
     </div>
   );

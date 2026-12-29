@@ -1,6 +1,6 @@
 import { useState, useEffect, ChangeEvent } from "react";
 import { Capacitor } from "@capacitor/core";
-import { Server, KeyRound, Check, X, RefreshCw, AlertTriangle, ShieldCheck, Zap, Download } from "lucide-react";
+import { Server, KeyRound, Check, X, RefreshCw, AlertTriangle, ShieldCheck, Zap, Download, Briefcase, Compass } from "lucide-react";
 import { testServerConnection, TestConnectionResult, pairWithPin } from "../services/api";
 import { MobileVersionInfo } from "../types";
 import { isIOSDevice } from "../services/storage";
@@ -15,6 +15,8 @@ interface ServerConfigModalProps {
   onSave: (newServerUrl: string, newPairingToken: string) => void;
   latestApkInfo?: MobileVersionInfo | null;
   onDownloadApk?: () => void;
+  onOpenFixedCommitments?: () => void;
+  onOpenOnboardingWizard?: () => void;
 }
 
 export const ServerConfigModal = ({
@@ -27,6 +29,8 @@ export const ServerConfigModal = ({
   onSave,
   latestApkInfo,
   onDownloadApk,
+  onOpenFixedCommitments,
+  onOpenOnboardingWizard,
 }: ServerConfigModalProps) => {
   const [serverUrl, setServerUrl] = useState(currentServerUrl || "");
   const [pairingToken, setPairingToken] = useState(currentPairingToken || "");
@@ -160,6 +164,39 @@ export const ServerConfigModal = ({
             </span>
           </div>
         </div>
+
+        {/* Accesos directos de configuración financiera (Spec 023) */}
+        {(onOpenFixedCommitments || onOpenOnboardingWizard) && (
+          <div className="grid grid-cols-2 gap-2">
+            {onOpenFixedCommitments && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenFixedCommitments();
+                }}
+                className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl bg-slate-800/90 border border-white/[0.08] text-[11px] font-bold text-slate-200 active:scale-95"
+              >
+                <Briefcase className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                <span className="truncate">Nómina y Fijos</span>
+              </button>
+            )}
+            {onOpenOnboardingWizard && (
+              <button
+                type="button"
+                disabled={!isOnline || !isPaired}
+                onClick={() => {
+                  onClose();
+                  onOpenOnboardingWizard();
+                }}
+                className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-bold text-emerald-300 active:scale-95 disabled:opacity-40"
+              >
+                <Compass className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Asistente Inicial</span>
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Campo: Dirección del Servidor */}
         <div className="flex flex-col gap-1.5">

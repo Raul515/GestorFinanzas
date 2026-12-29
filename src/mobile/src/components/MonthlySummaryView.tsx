@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, ChangeEvent } from "react";
-import { RefreshCw, ShieldCheck, AlertTriangle, TrendingUp, PieChart } from "lucide-react";
+import { RefreshCw, ShieldCheck, AlertTriangle, TrendingUp, PieChart, Briefcase, ChevronRight } from "lucide-react";
 import {
   HistoricalTransactionItem,
   MobileCycleRuleItem,
@@ -38,6 +38,7 @@ interface MonthlySummaryViewProps {
   cachedSummariesMap: Record<string, MobileMonthlySummary>;
   onSummaryLoaded: (summary: MobileMonthlySummary) => void;
   onRequestReconnect: () => Promise<boolean> | void;
+  onOpenFixedCommitments: (monthStr: string, monthLabel: string) => void;
 }
 
 const MONTH_NAMES_ES = [
@@ -61,10 +62,30 @@ export const MonthlySummaryView = ({
   cachedSummariesMap,
   onSummaryLoaded,
   onRequestReconnect,
+  onOpenFixedCommitments,
 }: MonthlySummaryViewProps) => {
   usePrivacyMode();
   const initialCycleMonth = getCurrentFinancialMonthString(cycleRules);
   const [currentMonth, setCurrentMonth] = useState(() => initialCycleMonth);
+  const [showFixedOnCalendar, setShowFixedOnCalendar] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("gestor_mobile_calendar_show_fixed") === "true";
+    } catch {
+      return false;
+    }
+  });
+
+  const handleToggleFixedOnCalendar = useCallback(() => {
+    setShowFixedOnCalendar((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("gestor_mobile_calendar_show_fixed", next ? "true" : "false");
+      } catch {
+        // Ignorar restricciones de storage
+      }
+      return next;
+    });
+  }, []);
 
   const [summary, setSummary] = useState<MobileMonthlySummary | null>(
     () =>
@@ -288,6 +309,28 @@ export const MonthlySummaryView = ({
 
       {effectiveSummary && (
         <>
+          {/* Acceso rápido a 💼 Nómina y Fijos (Spec 023) */}
+          <button
+            type="button"
+            onClick={() => onOpenFixedCommitments(currentMonth, formatMonthLabelEs(currentMonth))}
+            className="w-full bg-[#0F172A] hover:bg-[#141E33] border border-white/[0.08] rounded-2xl px-3 py-2.5 flex items-center justify-between gap-2 active:scale-[0.99] transition-all shadow-sm"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="p-1.5 rounded-xl bg-sky-500/10 text-sky-400 border border-sky-500/20 shrink-0">
+                <Briefcase className="w-4 h-4" />
+              </div>
+              <div className="text-left min-w-0">
+                <div className="text-xs font-black text-slate-100 truncate">Nómina y Gastos Fijos</div>
+                <div className="text-[10px] text-slate-400 truncate">
+                  {(effectiveSummary.fixed_commitments || []).length > 0
+                    ? `${(effectiveSummary.fixed_commitments || []).length} partidas en ${formatMonthLabelEs(currentMonth)} · Ver o ajustar`
+                    : "Configura tu nómina y pagos fijos mensuales"}
+                </div>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+          </button>
+
           {/* 2. Tarjetas Gemelas de Balance Financiero */}
           <div className="grid grid-cols-2 gap-2">
             <div className="bg-[#0F172A] border border-white/[0.08] rounded-2xl p-3 flex flex-col justify-between shadow-sm">
@@ -413,11 +456,17 @@ export const MonthlySummaryView = ({
             />
           )}
 
-          {/* 5. Calendario Mensual Global (Opción 2A) */}
+          {/* 5. Calendario Mensual Global (con conmutador opcional 📌 Fijos) */}
           <MonthlyCalendar
             title="Calendario Mensual Global"
             weeks={globalCalendarWeeks}
             fixedBudgetNoticeAmount={totalFixedBudget}
+            fixedCommitments={effectiveSummary.fixed_commitments || []}
+            showFixedReminders={showFixedOnCalendar}
+            onToggleFixedReminders={handleToggleFixedOnCalendar}
+            onOpenFixedCommitments={() =>
+              onOpenFixedCommitments(currentMonth, formatMonthLabelEs(currentMonth))
+            }
             selectedDate={selectedDayCell?.isoDate || null}
             onSelectDay={(cell) => setSelectedDayCell(cell)}
           />
@@ -484,6 +533,13 @@ export const MonthlySummaryView = ({
           <DayTransactionsSheet
             dayCell={selectedDayCell}
             subcategories={subcategories}
+            fixedItems={
+              showFixedOnCalendar && selectedDayCell
+                ? (effectiveSummary.fixed_commitments || []).filter(
+                    (fc) => fc.due_date === selectedDayCell.isoDate && fc.amount > 0
+                  )
+                : []
+            }
             onClose={() => setSelectedDayCell(null)}
           />
 
@@ -498,6 +554,12 @@ export const MonthlySummaryView = ({
               prevSummary={prevSummary}
               monthTransactions={monthTransactions}
               subcategories={subcategories}
+              showFixedReminders={showFixedOnCalendar}
+              onToggleFixedReminders={handleToggleFixedOnCalendar}
+              onOpenFixedCommitments={() => {
+                setDetailBlock(null);
+                onOpenFixedCommitments(currentMonth, formatMonthLabelEs(currentMonth));
+              }}
               onClose={() => setDetailBlock(null)}
             />
           )}

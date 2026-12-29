@@ -28,6 +28,9 @@ interface CategoryDetailModalProps {
   prevSummary?: MobileMonthlySummary | null;
   monthTransactions: HistoricalTransactionItem[];
   subcategories: SubcategoryItem[];
+  showFixedReminders?: boolean;
+  onToggleFixedReminders?: () => void;
+  onOpenFixedCommitments?: () => void;
   onClose: () => void;
 }
 
@@ -46,6 +49,9 @@ export const CategoryDetailModal = ({
   prevSummary,
   monthTransactions,
   subcategories,
+  showFixedReminders = false,
+  onToggleFixedReminders,
+  onOpenFixedCommitments,
   onClose,
 }: CategoryDetailModalProps) => {
   usePrivacyMode();
@@ -181,6 +187,10 @@ export const CategoryDetailModal = ({
               title={`Calendario de ${meta.shortLabel}`}
               weeks={calendarWeeks}
               fixedBudgetNoticeAmount={fixedBudget}
+              fixedCommitments={summary.fixed_commitments || []}
+              showFixedReminders={showFixedReminders}
+              onToggleFixedReminders={onToggleFixedReminders}
+              onOpenFixedCommitments={onOpenFixedCommitments}
               highlightBlock={block}
               selectedDate={selectedDay?.isoDate || null}
               onSelectDay={(cell) => setSelectedDay(cell)}
@@ -356,6 +366,13 @@ export const CategoryDetailModal = ({
         dayCell={selectedDay}
         subcategories={subcategories}
         showIncomeSummary={false}
+        fixedItems={
+          showFixedReminders && selectedDay
+            ? (summary.fixed_commitments || []).filter(
+                (fc) => fc.block === block && fc.due_date === selectedDay.isoDate && fc.amount > 0
+              )
+            : []
+        }
         onClose={() => setSelectedDay(null)}
       />
     </div>

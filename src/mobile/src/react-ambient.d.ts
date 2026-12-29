@@ -161,6 +161,12 @@ declare module "lucide-react" {
   export const CalendarRange: any;
   export const MoreVertical: any;
   export const Pencil: any;
+  export const Briefcase: any;
+  export const Compass: any;
+  export const Pause: any;
+  export const Play: any;
+  export const Pin: any;
+  export const ChevronLeft: any;
 }
 
 declare namespace NodeJS {
