@@ -74,6 +74,18 @@ const BLOCK_META: Record<
 
 const BLOCK_KEYS: FixedCommitmentBlock[] = ["INCOME", "NEEDS", "WANTS", "SAVINGS"];
 
+const MONTH_NAMES_ES = [
+  "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+  "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
+];
+
+const formatMonthLabelEs = (monthStr: string): string => {
+  const parts = (monthStr || "").split("-");
+  if (parts.length !== 2) return monthStr;
+  const idx = parseInt(parts[1], 10) - 1;
+  return `${MONTH_NAMES_ES[idx] || parts[1]} ${parts[0]}`;
+};
+
 const isIncomeSub = (sub: SubcategoryItem): boolean =>
   sub.category_type === "income" ||
   (sub.category_name || "").toLowerCase().includes("ingreso");
@@ -96,6 +108,10 @@ export const FixedCommitmentsModal = ({
   onDataChanged,
 }: FixedCommitmentsModalProps) => {
   usePrivacyMode();
+  const displayMonthLabel =
+    monthLabel && !/^\d{4}-\d{2}$/.test(monthLabel.trim())
+      ? monthLabel
+      : formatMonthLabelEs(monthStr);
   const [tab, setTab] = useState<"cycle" | "templates">(initialTab);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -392,7 +408,7 @@ export const FixedCommitmentsModal = ({
                 : "text-slate-400 border border-transparent"
             }`}
           >
-            📌 {monthLabel}
+            📌 {displayMonthLabel}
           </button>
           <button
             type="button"
@@ -460,16 +476,16 @@ export const FixedCommitmentsModal = ({
             </div>
 
             <p className="text-[10.5px] text-slate-400 px-1 leading-snug">
-              Toca ✏️ para ajustar el importe de un recibo solo en {monthLabel}. Para gastos o ingresos puntuales de un solo día usa <strong className="text-slate-200">Captura</strong>.
+              Toca ✏️ para ajustar el importe de un recibo solo en {displayMonthLabel}. Para gastos o ingresos puntuales de un solo día usa <strong className="text-slate-200">Captura</strong>.
             </p>
 
             {isFutureUninitialized ? (
               <div className="p-4 rounded-2xl bg-[#0F172A] border border-white/[0.08] text-xs text-slate-400 text-center">
-                {monthLabel} es un ciclo futuro: tus partidas activas se materializarán solas al llegar su Día 1.
+                {displayMonthLabel} es un ciclo futuro: tus partidas activas se materializarán solas al llegar su Día 1.
               </div>
             ) : monthlyItems.length === 0 ? (
               <div className="p-4 rounded-2xl bg-[#0F172A] border border-white/[0.08] text-xs text-slate-400 text-center flex flex-col gap-2">
-                <span>No hay compromisos fijos en {monthLabel}.</span>
+                <span>No hay compromisos fijos en {displayMonthLabel}.</span>
                 {isServerOnline && (
                   <button
                     type="button"
@@ -681,7 +697,7 @@ export const FixedCommitmentsModal = ({
                         checked={newPropagate}
                         onChange={(e: ChangeEvent<HTMLInputElement>) => setNewPropagate(e.target.checked)}
                       />
-                      <span>Aplicar también al ciclo actual ({templatesResp?.current_month_key || monthStr})</span>
+                      <span>Aplicar también al ciclo actual ({formatMonthLabelEs(templatesResp?.current_month_key || monthStr)})</span>
                     </label>
                     <button
                       type="button"

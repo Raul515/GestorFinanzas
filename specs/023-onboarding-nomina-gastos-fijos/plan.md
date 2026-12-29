@@ -4,7 +4,7 @@ Ejecución estrictamente **fase a fase** en la rama `feat/spec-023-onboarding-no
 
 ---
 
-## Fase 1: Backend SSOT, Migración Transparente y Contratos REST (PC + Móvil)
+## Fase 1: Backend SSOT, Migración Transparente y Contratos REST (PC + Móvil) *(Completada)*
 
 - **Objetivo**: Construir las entidades `FixedCommitmentTemplate` y `MonthlyFixedCommitment`, su migración automática sin pérdida desde `monthly_budgets`, el servicio SSOT sincronizado con `MonthlyBudget` / `SafetyGuard` / `PersonalFunds` / `Guidelines RF-9`, y los endpoints REST para PC y Companion Móvil.
 - **Entregables**:
@@ -31,7 +31,7 @@ Ejecución estrictamente **fase a fase** en la rama `feat/spec-023-onboarding-no
 
 ---
 
-## Fase 2: Frontend PC (Streamlit) — Asistente Guiado, Pestaña `💼 Nómina y Fijos` y Limpieza de Formularios de 25 Casillas
+## Fase 2: Frontend PC (Streamlit) — Asistente Guiado, Pestaña `💼 Nómina y Fijos` y Limpieza de Formularios de 25 Casillas *(Completada)*
 
 - **Objetivo**: Incorporar en PC el Asistente de Configuración Inicial de 4 pasos, la nueva 4ª pestaña `💼 Nómina y Fijos` y la edición limpia de importes fijos del ciclo en `📅 Gestión Mensual`, retirando los dos formularios antiguos de ~25 subcategorías.
 - **Entregables**:
@@ -52,7 +52,7 @@ Ejecución estrictamente **fase a fase** en la rama `feat/spec-023-onboarding-no
 
 ---
 
-## Fase 3: Companion Móvil (`v1.10.0` / `code: 22` / `sw.js v26`) — Asistente, `💼 Nómina y Fijos` y Conmutador `📌 Fijos` en Calendario
+## Fase 3: Companion Móvil (`v1.10.0` → `v1.10.3` / `code: 25` / `sw.js v29`) — Asistente, `💼 Nómina y Fijos` y Conmutador `📌 Fijos` en Calendario y Evolución *(Completada)*
 
 - **Objetivo**: Llevar al móvil el Asistente de 4 pasos, la gestión de `💼 Nómina y Fijos` (`Este Ciclo | Plantilla Mensual`) con lectura offline + edición online, el recordatorio activable `📌 Fijos` en el Calendario de `Mi Mes` y soporte 100 % de Modo Privacidad `👁️`.
 - **Entregables**:

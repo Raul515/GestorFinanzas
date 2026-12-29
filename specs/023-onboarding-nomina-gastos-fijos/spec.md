@@ -1,8 +1,8 @@
 # Especificación 023: Paquete A7 — Onboarding Guiado y Gestión Híbrida Mensual de Nómina y Gastos Fijos (PC y Móvil)
 
-- **Estado**: Aprobada — Lista para iniciar Fase 1
-- **Rama de trabajo**: `feat/spec-023-onboarding-nomina-gastos-fijos` (nacida de `develop`)
-- **Ámbito**: Perfil Personal — Backend FastAPI/SQLite (`fixed_commitment_service.py`, `sqlite_db.py`, `safety_guard.py`, `backup_service.py`, routers `/fixed-commitments` y `/api/mobile/fixed-commitments`), Frontend PC Streamlit (`fixed_commitments_view.py`, `personal_monthly_view.py`, `settings_view.py`, `app.py`) y Companion Móvil PWA/APK (`v1.10.0` / `code: 22` / `sw.js v26`). La Cuenta Conjunta (Spec 010) permanece aislada y sin cambios.
+- **Estado**: Completada (Fases 1–3 y ajustes QA `v1.10.3` validados en uso real)
+- **Rama de trabajo**: `feat/spec-023-onboarding-nomina-gastos-fijos` (fusionada en `develop`)
+- **Ámbito**: Perfil Personal — Backend FastAPI/SQLite (`fixed_commitment_service.py`, `sqlite_db.py`, `safety_guard.py`, `backup_service.py`, routers `/fixed-commitments` y `/api/mobile/fixed-commitments`), Frontend PC Streamlit (`fixed_commitments_view.py`, `personal_monthly_view.py`, `settings_view.py`, `app.py`) y Companion Móvil PWA/APK (`v1.10.3` / `code: 25` / `sw.js v29`). La Cuenta Conjunta (Spec 010) permanece aislada y sin cambios.
 - **Ítem de `BACKLOG.md` cubierto**: `#1` (Paquete A7: Onboarding Guiado y Replanteamiento de Nómina / Gastos Fijos en PC y Móvil).
 
 ---

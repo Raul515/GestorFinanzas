@@ -93,8 +93,8 @@ import {
 import { CheckCircle2, Eye, EyeOff, Settings } from "lucide-react";
 import { PrivacyProvider, usePrivacyMode } from "./context/PrivacyContext";
 
-const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.10.2";
-const CURRENT_APP_VERSION = { code: 24, name: APP_VERSION_NAME };
+const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.10.3";
+const CURRENT_APP_VERSION = { code: 25, name: APP_VERSION_NAME };
 
 function AppContent() {
   const { isPrivacyMode, togglePrivacyMode } = usePrivacyMode();
@@ -1514,7 +1514,7 @@ function AppContent() {
         onSave={handleSaveServerConfig}
         latestApkInfo={latestApkInfo}
         onDownloadApk={handleOpenOtaDownload}
-        onOpenFixedCommitments={() => handleOpenFixedCommitments(activeCycleMonth, activeCycleMonth, "templates")}
+        onOpenFixedCommitments={() => handleOpenFixedCommitments(activeCycleMonth, undefined, "templates")}
         onOpenOnboardingWizard={() => setShowOnboardingWizard(true)}
       />
 
@@ -1522,7 +1522,7 @@ function AppContent() {
       <FixedCommitmentsModal
         isOpen={showFixedModal}
         monthStr={fixedModalMonth || activeCycleMonth}
-        monthLabel={fixedModalMonthLabel || activeCycleMonth}
+        monthLabel={fixedModalMonthLabel}
         isServerOnline={isServerOnline && isPaired}
         subcategories={catalog.personal_subcategories}
         cachedMonthlyItems={
