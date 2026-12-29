@@ -143,13 +143,14 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 | **020** | Paquete A1: Privacidad, Calc. y Reembolsos | Completada | Fusionada en `develop` y rama efímera eliminada (Privacidad `👁️`, calculadora teclado, reembolsos Bizum netos con bloqueo `HTTP 400`, toggle `🤝` en PC/Móvil y purga caché `v1.7.0` / `sw.js` `v22`). |
 | **021** | Paquete A2: Edición, Historial y `#hashtags` | Completada | Fusionada en `develop` y rama efímera eliminada (`PUT` con guardias SSOT, popover `✏️` alineado y filtro `#tag` en PC, `Historial` unificado agrupado con *swipe* `✏️/⚡/🗑️`, cola offline `PENDING_EDITS` y resumen de evento `#` en `v1.8.0` / `sw.js` `v23`). |
 | **022** | Paquete A3: Vista Detalle de Huchas Móvil | Completada | Fusionada en `develop` y rama efímera eliminada (`ledger_events` + `app_start_date` SSOT, tarjetas limpias, `FundDetailModal` con `+ Aportar` 50/30/20 + micro-celebración `100 %`, `Evolución` por tramos fijos `1S/1M/3M/6M/1A/Todo`, `Desglose` e historial exclusivo en `v1.9.1` / `sw.js` `v25`). |
+| **023** | Paquete A7: Onboarding y Nómina / Gastos Fijos | En curso | Rama `feat/spec-023-onboarding-nomina-gastos-fijos` abierta (Fases 1–3 planificadas: modelo híbrido mensual sincronizado con `MonthlyBudget`, Asistente 4 pasos PC/Móvil y `📌 Fijos` en Calendario `v1.10.0`). |
 
 ---
 
 ## 5. Foco Actual y Próximos Pasos Activos
 
-1. **Siguiente paquete de Prioridad Alta ([BACKLOG.md](BACKLOG.md))**: Paquete A4 (**Barrido y Pautas Deterministas desde el Móvil**), seguido de Paquete A5 (Economía del Hogar y Huchas Conjuntas en Móvil) y Paquete A6 (App Autónoma Simple sin IA).
-2. **Mantenimiento**: consolidar `develop` → `main` tras validación real en uso diario de las Specs 020–022 (`v1.9.1`).
+1. **Spec activa (`Spec 023` — Paquete A7)**: Onboarding Guiado y Gestión Híbrida Mensual de Nómina y Gastos Fijos en PC y Móvil (Fase 1 Backend SSOT pendiente de inicio), seguida de Paquete A4 (Barrido y Pautas en Móvil), Paquete A5 (Economía del Hogar en Móvil) y Paquete A6 (App Autónoma Simple sin IA).
+2. **Mantenimiento**: consolidar `develop` → `main` tras validación real en uso diario de las nuevas entregas.
 
 ---
 
