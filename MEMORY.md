@@ -147,12 +147,13 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 | **021** | Paquete A2: Edición, Historial y `#hashtags` | Completada | Fusionada en `develop` y rama efímera eliminada (`PUT` con guardias SSOT, popover `✏️` alineado y filtro `#tag` en PC, `Historial` unificado agrupado con *swipe* `✏️/⚡/🗑️`, cola offline `PENDING_EDITS` y resumen de evento `#` en `v1.8.0` / `sw.js` `v23`). |
 | **022** | Paquete A3: Vista Detalle de Huchas Móvil | Completada | Fusionada en `develop` y rama efímera eliminada (`ledger_events` + `app_start_date` SSOT, tarjetas limpias, `FundDetailModal` con `+ Aportar` 50/30/20 + micro-celebración `100 %`, `Evolución` por tramos fijos `1S/1M/3M/6M/1A/Todo`, `Desglose` e historial exclusivo en `v1.9.1` / `sw.js` `v25`). |
 | **023** | Paquete A7: Onboarding y Nómina / Gastos Fijos | Completada | Fusionada en `develop` y rama efímera eliminada (`FixedCommitmentTemplate`/`MonthlyFixedCommitment` sincronizados con `MonthlyBudget`, Asistente 4 pasos PC/Móvil, pestaña `💼 Nómina y Fijos`, conmutador `📌 Fijos` en Calendario/Evolución y PWA `v1.10.3` / `sw.js` `v29`). |
+| **024** | Paquete A4: Pautas y Barrido de Cierre en Móvil | En curso | Rama `feat/spec-024-pautas-barrido-movil` abierta (Fases 1–2 planificadas: endpoints SSOT `/api/mobile/guidelines*`, selector *"Dejar margen"* en PC/Móvil, `GuidelinesModal` completo con divisor 80/20 y filtro `🧭 Pautas` en `Historial` `v1.11.0`). |
 
 ---
 
 ## 5. Foco Actual y Próximos Pasos Activos
 
-1. **Próximos paquetes prioritarios (`BACKLOG.md`)**: Paquete **A4** (Barrido y Pautas Deterministas desde el Móvil), seguido de Paquete **A5** (Economía del Hogar y Huchas Conjuntas en Móvil), Paquetes **M1/M2** y Paquete **A6** (App Móvil Autónoma Simple sin IA).
+1. **Spec activa (`Spec 024` — Paquete A4)**: Pautas Deterministas y Barrido de Cierre de Ciclo desde el Móvil con paridad de margen en PC (Fase 1 pendiente de inicio), seguida de Paquete **A5** (Economía del Hogar en Móvil), Paquetes **M1/M2** y Paquete **A6** (App Móvil Autónoma Simple sin IA).
 2. **Mantenimiento**: consolidar `develop` → `main` tras validación real en uso diario de las nuevas entregas.
 
 ---
