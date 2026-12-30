@@ -16,6 +16,7 @@ from backend.domain.schemas.mobile import (
     MobileAdminPairingTokenResponse,
     MobileBudgetUpdate,
     MobileCatalogResponse,
+    MobileMonthlyGuidelinesResponse,
     MobileMonthlySummaryResponse,
     MobilePersonalFundsSyncRequest,
     MobilePersonalFundsSyncResponse,
@@ -46,13 +47,28 @@ from backend.domain.schemas.fixed_commitments import (
     OnboardingApplyResponse,
     OnboardingStatusResponse,
 )
+from backend.domain.schemas.guidelines import (
+    CompensateDeficitRequest,
+    CompensateDeficitResponse,
+    StrategyApplyRequest,
+    StrategyApplyResponse,
+    StrategyRevertRequest,
+    StrategyRevertResponse,
+    SweepRequest,
+    SweepResponse,
+)
 from backend.domain.schemas.personal_funds import (
     PersonalFundConfigUpdate,
     PersonalFundsOverviewResponse,
     PersonalFundSummaryItem,
 )
 from backend.domain.schemas.transactions import TransactionReimbursableUpdate
-from backend.services import financial_cycle_service, fixed_commitment_service
+from backend.services import (
+    financial_cycle_service,
+    fixed_commitment_service,
+    guidelines_application_service,
+)
+from backend.services.mobile import guidelines_mobile_service
 from backend.services.mobile_sync_service import MobileSyncService
 
 logger = logging.getLogger(__name__)
@@ -684,3 +700,109 @@ def reset_mobile_monthly_fixed_commitment(
             detail=f"Compromiso fijo mensual con ID {item_id} no encontrado.",
         )
     return reset_item
+
+
+# ==============================================================================
+# PAUTAS DETERMINISTAS Y BARRIDO DE CIERRE DE CICLO EN MÓVIL (SPEC 024)
+# ==============================================================================
+
+
+@router.get("/guidelines", response_model=MobileMonthlyGuidelinesResponse)
+def get_mobile_monthly_guidelines_endpoint(
+    month: Optional[str] = Query(None, description="Ciclo objetivo YYYY-MM (por defecto ciclo actual)"),
+    db: Session = Depends(get_db),
+    _auth: str = Depends(verify_mobile_token),
+) -> MobileMonthlyGuidelinesResponse:
+    """Evalúa en servidor (SSOT) el informe completo de pautas y ventana de barrido para el móvil."""
+    try:
+        return guidelines_mobile_service.get_mobile_monthly_guidelines(db, month_key=month)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.error("Error evaluando pautas móviles para mes %s: %s", month, exc, exc_info=True)
+        raise HTTPException(status_code=500, detail="Error interno evaluando las pautas del ciclo.") from exc
+
+
+@router.post("/guidelines/sweep", response_model=SweepResponse)
+def execute_mobile_sweep_endpoint(
+    payload: SweepRequest,
+    db: Session = Depends(get_db),
+    _auth: str = Depends(verify_mobile_token),
+) -> SweepResponse:
+    """Ejecuta el barrido de cierre de ciclo desde el móvil (validando ventana estricta y liquidez)."""
+    try:
+        return guidelines_mobile_service.execute_mobile_sweep(db, payload)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        db.rollback()
+        logger.error("Error ejecutando barrido móvil en %s: %s", payload.month_key, exc, exc_info=True)
+        raise HTTPException(status_code=500, detail="Error interno ejecutando el barrido de cierre.") from exc
+
+
+@router.post("/guidelines/apply-strategy", response_model=StrategyApplyResponse)
+def apply_mobile_guideline_strategy_endpoint(
+    payload: StrategyApplyRequest,
+    db: Session = Depends(get_db),
+    _auth: str = Depends(verify_mobile_token),
+) -> StrategyApplyResponse:
+    """Aplica atómicamente una estrategia de excedente o ingreso extraordinario desde el móvil."""
+    try:
+        return guidelines_application_service.apply_guideline_strategy(db, payload)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        db.rollback()
+        logger.error("Error aplicando estrategia móvil %s en %s: %s", payload.strategy_type, payload.month_key, exc, exc_info=True)
+        raise HTTPException(status_code=500, detail="Error interno aplicando la estrategia.") from exc
+
+
+@router.post("/guidelines/revert-strategy", response_model=StrategyRevertResponse)
+def revert_mobile_guideline_strategy_endpoint(
+    payload: StrategyRevertRequest,
+    db: Session = Depends(get_db),
+    _auth: str = Depends(verify_mobile_token),
+) -> StrategyRevertResponse:
+    """Revierte atómicamente una estrategia o barrido aplicado desde el móvil."""
+    try:
+        return guidelines_application_service.revert_guideline_strategy(db, payload)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        db.rollback()
+        logger.error("Error revirtiendo estrategia móvil %s en %s: %s", payload.scenario_type, payload.month_key, exc, exc_info=True)
+        raise HTTPException(status_code=500, detail="Error interno revirtiendo la pauta o barrido.") from exc
+
+
+@router.post("/guidelines/compensate-deficit", response_model=CompensateDeficitResponse)
+def compensate_mobile_guideline_deficit_endpoint(
+    payload: CompensateDeficitRequest,
+    db: Session = Depends(get_db),
+    _auth: str = Depends(verify_mobile_token),
+) -> CompensateDeficitResponse:
+    """Ejecuta acciones de compensación o contención de déficit desde el móvil."""
+    try:
+        return guidelines_application_service.compensate_guideline_deficit(db, payload)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        db.rollback()
+        logger.error("Error ejecutando compensación móvil %s en %s: %s", payload.action_type, payload.month_key, exc, exc_info=True)
+        raise HTTPException(status_code=500, detail="Error interno aplicando la compensación.") from exc
+
+
+@router.delete("/guidelines/target-adjustments/{adjustment_id}", response_model=Dict[str, Any])
+def delete_mobile_target_adjustment_endpoint(
+    adjustment_id: int,
+    db: Session = Depends(get_db),
+    _auth: str = Depends(verify_mobile_token),
+) -> Dict[str, Any]:
+    """Anula un ajuste compensatorio programado sobre el tope del 30 % desde el móvil."""
+    deleted = guidelines_application_service.delete_monthly_target_adjustment(db, adjustment_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Ajuste compensatorio no encontrado.")
+    return {"deleted": True, "id": adjustment_id}

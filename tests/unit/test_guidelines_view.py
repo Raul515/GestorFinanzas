@@ -1122,6 +1122,82 @@ def test_render_wants_deficit_filters_eligible_and_offers_30_pct_fallback(
     assert wants_sb[1]["options"] == [22, "TARGET_30_PCT"]
 
 
+def test_resolve_sweep_amount_from_margin_modes():
+    """Valida el cálculo de importe a barrer y margen en cuenta en PC (Spec 024)."""
+    from frontend.services.guidelines_view import resolve_sweep_amount_from_margin
+
+    assert resolve_sweep_amount_from_margin(150.0, "FULL") == (150.0, 0.0)
+    assert resolve_sweep_amount_from_margin(150.0, "LEAVE_20") == (130.0, 20.0)
+    assert resolve_sweep_amount_from_margin(150.0, "LEAVE_50") == (100.0, 50.0)
+    assert resolve_sweep_amount_from_margin(150.0, "CUSTOM", 85.5) == (85.5, 64.5)
+    # Acotamiento defensivo si el importe manual supera el disponible o es negativo
+    assert resolve_sweep_amount_from_margin(150.0, "CUSTOM", 220.0) == (150.0, 0.0)
+    assert resolve_sweep_amount_from_margin(15.0, "LEAVE_20") == (0.0, 15.0)
+    # Fallback seguro ante valores inesperados
+    assert resolve_sweep_amount_from_margin(90.0, "UNKNOWN") == (90.0, 0.0)
+
+
+@patch("streamlit.expander")
+@patch("streamlit.markdown")
+@patch("streamlit.columns")
+@patch("streamlit.caption")
+@patch("streamlit.radio")
+@patch("streamlit.button")
+@patch("streamlit.selectbox")
+@patch("streamlit.toast")
+@patch("streamlit.rerun")
+def test_pc_sweep_margin_selector_dispatches_discounted_amount(
+    mock_rerun,
+    mock_toast,
+    mock_selectbox,
+    mock_button,
+    mock_radio,
+    mock_caption,
+    mock_cols,
+    mock_markdown,
+    mock_expander,
+):
+    """Verifica que al elegir 'Dejar 50 €' en el barrido PC se envíe (Sin Asignar - 50 €) al backend."""
+    mock_expander.return_value.__enter__.return_value = MagicMock()
+
+    def _mock_cols(spec):
+        n = spec if isinstance(spec, int) else len(spec)
+        return [MagicMock(__enter__=lambda self: self, __exit__=lambda self, *a: None) for _ in range(n)]
+
+    mock_cols.side_effect = _mock_cols
+    mock_radio.side_effect = lambda label, options, **kw: "LEAVE_50" if kw.get("key", "").startswith("sweep_margin_mode_") else options[0]
+    mock_selectbox.side_effect = lambda label, options, **kw: options[0]
+    mock_button.side_effect = lambda label, **kw: kw.get("key") == "btn_sweep_2025-10"
+
+    api_mock = MagicMock()
+    api_mock.sweep_month_surplus.return_value = {"success": True}
+
+    cats = [{"id": 3, "nombre": "Ahorro e Inversión", "tipo": "ahorro"}]
+    subcats = [{"id": 30, "nombre": "Fondo de emergencia", "categoria_id": 3}]
+
+    report = evaluate_monthly_guidelines(
+        month_key="2025-10",
+        month_name="Octubre",
+        real_income=2000.0,
+        budget_income=2000.0,
+        real_needs=1000.0,
+        real_wants=600.0,
+        real_savings=200.0,  # 200 € sin asignar
+    )
+    report.is_cycle_end_window = True
+
+    render_monthly_guidelines_expander(
+        report,
+        expanded=True,
+        subcategories=subcats,
+        categories=cats,
+        api_client=api_mock,
+    )
+
+    api_mock.sweep_month_surplus.assert_called_once_with("2025-10", 150.0, 30, mode="DEFAULT_SAVINGS")
+
+
+
 
 
 

@@ -77,7 +77,111 @@ def _to_historical_transaction_item(tx: Transaction) -> MobileHistoricalTransact
         reimbursed_amount=reimb_amt,
         net_amount=net_amt,
         tags=list(getattr(tx, "tags", None) or []),
+        applied_strategy_id=getattr(tx, "applied_strategy_id", None),
     )
+
+
+def compute_mobile_cycle_aggregates(
+    db: Session,
+    month_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Resuelve los agregados SSOT de un ciclo para compartirlos entre resumen móvil y pautas."""
+    current_m = month_key or resolve_current_cycle_key(db)
+    categories = db.query(Category).order_by(Category.id).all()
+
+    effective_budgets = get_effective_monthly_budgets(db, current_m)
+    effective_map = {b.subcategory_id: float(b.amount or 0.0) for b in effective_budgets}
+
+    start_d, end_d = get_financial_cycle_range_for_month(db, current_m)
+    txs = (
+        db.query(Transaction)
+        .options(
+            joinedload(Transaction.subcategory).joinedload(Subcategory.category),
+            selectinload(Transaction.reimbursements),
+        )
+        .filter(Transaction.date.between(start_d, end_d))
+        .all()
+    )
+
+    spent_by_subcat: Dict[int, float] = defaultdict(float)
+    income_total = 0.0
+    subcat_to_cat = {
+        s.id: s.category
+        for s in db.query(Subcategory).join(Category).all()
+    }
+    unassigned_spent = 0.0
+    for t in txs:
+        if not t.amount:
+            continue
+        if (
+            getattr(t, "reimburses_transaction_id", None) is not None
+            or getattr(t, "reimburses_mobile_event_id", None)
+        ):
+            continue
+        raw_net = getattr(t, "net_amount", None)
+        amt = float(raw_net if raw_net is not None else t.amount)
+        if amt <= 0.0:
+            continue
+        cat = subcat_to_cat.get(t.subcategory_id)
+        if is_income_cat_canonical(cat):
+            income_total += amt
+        elif t.subcategory_id:
+            spent_by_subcat[t.subcategory_id] += amt
+        else:
+            unassigned_spent += amt
+
+    subcats = db.query(Subcategory).all()
+    cat_spent: Dict[int, float] = defaultdict(float)
+    income_budgeted = 0.0
+    for s in subcats:
+        cat = subcat_to_cat.get(s.id)
+        amt_budgeted = float(effective_map.get(s.id, 0.0))
+        amt_spent = float(spent_by_subcat.get(s.id, 0.0))
+        if is_income_cat_canonical(cat):
+            income_budgeted += amt_budgeted
+            continue
+        cat_spent[s.category_id] += amt_budgeted + amt_spent
+
+    real_needs = 0.0
+    real_wants = 0.0
+    real_savings = 0.0
+    for cat in categories:
+        if is_income_cat_canonical(cat):
+            continue
+        block = classify_category_block(cat)
+        if block == CategoryBlock.NEEDS:
+            real_needs += cat_spent[cat.id]
+        elif block == CategoryBlock.WANTS:
+            real_wants += cat_spent[cat.id]
+        elif block == CategoryBlock.SAVINGS:
+            real_savings += cat_spent[cat.id]
+
+    if unassigned_spent > 0:
+        real_wants += unassigned_spent
+
+    ef = db.query(EmergencyFund).first()
+    ef_obj = ef if ef else EmergencyFund(current_balance=0.0, target_months=3, target_amount=0.0)
+    monthly_needs = resolve_monthly_needs(db, current_m)
+    if monthly_needs <= 0 and not (ef_obj.target_amount and ef_obj.target_amount > 0):
+        monthly_needs = 1000.0
+    safety = evaluate_safety_status(ef_obj, monthly_needs)
+
+    return {
+        "month_key": current_m,
+        "real_income": round(income_budgeted + income_total, 2),
+        "budget_income": round(income_budgeted, 2),
+        "real_needs": round(real_needs, 2),
+        "real_wants": round(real_wants, 2),
+        "real_savings": round(real_savings, 2),
+        "safety_status": {
+            "current_balance": safety.current_balance,
+            "target_amount": safety.target_amount,
+            "coverage_months": safety.coverage_months,
+            "target_months": safety.target_months,
+            "is_completed": safety.is_completed,
+            "gap": safety.gap,
+        },
+    }
 
 
 def get_mobile_monthly_summary(
@@ -310,9 +414,36 @@ def get_mobile_monthly_summary(
         is_onboarding_pending as check_onboarding_pending,
         list_monthly_commitments,
     )
+    from backend.services.mobile.guidelines_mobile_service import (
+        evaluate_mobile_guidelines_from_aggregates,
+    )
 
     monthly_fc = list_monthly_commitments(db, current_m)
     onboarding_pending = check_onboarding_pending(db)
+
+    has_savings_subcats = any(
+        classify_category_block(subcat_to_cat[s.id]) == CategoryBlock.SAVINGS
+        for s in subcats
+        if s.id in subcat_to_cat and subcat_to_cat[s.id] is not None
+    )
+    _, guidelines_badge, _ = evaluate_mobile_guidelines_from_aggregates(
+        db=db,
+        month_key=current_m,
+        real_income=total_income_real,
+        budget_income=round(income_budgeted, 2),
+        real_needs=needs_summary.spent_amount,
+        real_wants=wants_summary.spent_amount,
+        real_savings=savings_summary.spent_amount,
+        safety_status={
+            "current_balance": safety.current_balance,
+            "target_amount": safety.target_amount,
+            "coverage_months": safety.coverage_months,
+            "target_months": safety.target_months,
+            "is_completed": safety.is_completed,
+            "gap": safety.gap,
+        },
+        has_savings_subcategories=has_savings_subcats,
+    )
 
     return MobileMonthlySummaryResponse(
         month=current_m,
@@ -336,6 +467,7 @@ def get_mobile_monthly_summary(
         cycle_end_date=end_d.isoformat(),
         fixed_commitments=monthly_fc.items,
         is_onboarding_pending=onboarding_pending,
+        guidelines_badge=guidelines_badge,
     )
 
 

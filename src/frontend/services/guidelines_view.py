@@ -87,6 +87,79 @@ def _get_severity_colors(severity: Any) -> Tuple[str, str, str]:
     return "#1565c0", "rgba(21, 101, 192, 0.08)", "💡"
 
 
+def resolve_sweep_amount_from_margin(
+    unassigned_cash: float,
+    margin_mode: str,
+    custom_amount: Optional[float] = None,
+) -> Tuple[float, float]:
+    """Calcula `(importe_a_barrer, margen_en_cuenta)` a partir del modo elegido (Spec 024)."""
+    avail = round(max(0.0, float(unassigned_cash or 0.0)), 2)
+    if avail <= 0.0:
+        return 0.0, 0.0
+
+    if margin_mode == "LEAVE_20":
+        eff = round(max(0.0, avail - 20.0), 2)
+        return eff, round(avail - eff, 2)
+    if margin_mode == "LEAVE_50":
+        eff = round(max(0.0, avail - 50.0), 2)
+        return eff, round(avail - eff, 2)
+    if margin_mode == "CUSTOM":
+        raw = custom_amount if isinstance(custom_amount, (int, float)) else avail
+        eff = round(min(max(0.0, float(raw)), avail), 2)
+        return eff, round(max(0.0, avail - eff), 2)
+
+    return avail, 0.0
+
+
+def _render_sweep_margin_selector(unassigned_cash: float, m_key: str) -> Tuple[float, float]:
+    """Renderiza el selector rápido de margen en cuenta para el Barrido de Fin de Ciclo."""
+    avail = round(max(0.0, float(unassigned_cash or 0.0)), 2)
+    options: List[str] = ["FULL"]
+    if avail > 20.0:
+        options.append("LEAVE_20")
+    if avail > 50.0:
+        options.append("LEAVE_50")
+    options.append("CUSTOM")
+
+    labels = {
+        "FULL": f"💯 Barrer 100% ({avail:,.2f} €)",
+        "LEAVE_20": f"🛟 Dejar 20 € (barrer {avail - 20.0:,.2f} €)",
+        "LEAVE_50": f"🛟 Dejar 50 € (barrer {avail - 50.0:,.2f} €)",
+        "CUSTOM": "✏️ Importe manual",
+    }
+    selected_mode = st.radio(
+        "Importe a Barrer (Margen en Cuenta):",
+        options=options,
+        index=0,
+        format_func=lambda opt: labels.get(opt, opt),
+        horizontal=True,
+        key=f"sweep_margin_mode_{m_key}",
+    )
+    if not isinstance(selected_mode, str) or selected_mode not in labels:
+        selected_mode = "FULL"
+
+    custom_val: Optional[float] = None
+    if selected_mode == "CUSTOM":
+        raw_input = st.number_input(
+            "Importe manual a barrer (€):",
+            min_value=0.01,
+            max_value=max(0.01, avail),
+            value=max(0.01, avail),
+            step=5.0,
+            key=f"sweep_custom_amount_{m_key}",
+        )
+        if isinstance(raw_input, (int, float)):
+            custom_val = float(raw_input)
+
+    eff_amount, left_margin = resolve_sweep_amount_from_margin(avail, selected_mode, custom_val)
+    if left_margin > 0.005:
+        st.caption(
+            f"🛟 Barrerás **{eff_amount:,.2f} €** y dejarás **{left_margin:,.2f} €** de margen en cuenta "
+            "(podrás barrer el resto más adelante dentro del cierre)."
+        )
+    return eff_amount, left_margin
+
+
 def render_monthly_guidelines_expander(
     report_data: Any,
     expanded: bool = False,
@@ -899,6 +972,8 @@ def render_monthly_guidelines_expander(
                     unsafe_allow_html=True,
                 )
 
+                eff_sweep_amount, _ = _render_sweep_margin_selector(unassigned_cash, m_key)
+
                 sweep_mode = st.radio(
                     "Modalidad de Liquidación del Remanente:",
                     options=["INHERIT_STRATEGY", "DEFAULT_SAVINGS"],
@@ -923,26 +998,27 @@ def render_monthly_guidelines_expander(
                             for x in orig_s:
                                 sh = float(x.get("amount", 0.0)) / tot_orig
                                 nm = x.get("name") or sub_names.get(x.get("subcategory_id"), f"Subcat {x.get('subcategory_id')}")
-                                items_preview.append(f"🔒 Ahorro ({nm}): **{unassigned_cash * sh:,.2f} €** ({sh*100:.0f}%)")
+                                items_preview.append(f"🔒 Ahorro ({nm}): **{eff_sweep_amount * sh:,.2f} €** ({sh*100:.0f}%)")
                             for x in orig_w:
                                 sh = float(x.get("amount", 0.0)) / tot_orig
                                 nm = x.get("name") or sub_names.get(x.get("subcategory_id"), f"Subcat {x.get('subcategory_id')}")
-                                items_preview.append(f"🎯 Deseos ({nm}): **{unassigned_cash * sh:,.2f} €** ({sh*100:.0f}%)")
+                                items_preview.append(f"🎯 Deseos ({nm}): **{eff_sweep_amount * sh:,.2f} €** ({sh*100:.0f}%)")
                             st.caption("Distribución proporcional según la pauta del mes: " + " · ".join(items_preview))
 
                     if st.button(
-                        f"⚡ Liquidar y Completar Estrategia ({unassigned_cash:,.2f} €)",
+                        f"⚡ Liquidar y Completar Estrategia ({eff_sweep_amount:,.2f} €)",
+                        disabled=eff_sweep_amount <= 0.0,
                         key=f"btn_sweep_inherit_{m_key}",
                         type="primary",
                     ):
                         if api_client:
                             res = api_client.sweep_month_surplus(
                                 month_key=m_key,
-                                amount=unassigned_cash,
+                                amount=eff_sweep_amount,
                                 mode="INHERIT_STRATEGY",
                             )
                             if res and res.get("success"):
-                                st.toast(f"¡Estrategia completada! Barrido proporcional de {unassigned_cash:,.2f} € ejecutado.", icon="✨")
+                                st.toast(f"¡Estrategia completada! Barrido proporcional de {eff_sweep_amount:,.2f} € ejecutado.", icon="✨")
                                 st.rerun()
                             else:
                                 st.error("No se pudo ejecutar el barrido proporcional en el backend.")
@@ -961,16 +1037,21 @@ def render_monthly_guidelines_expander(
                         )
                     with sweep_col2:
                         st.markdown("<div style='margin-top: 26px;'></div>", unsafe_allow_html=True)
-                        if st.button(f"⚡ Barrer 100% a Ahorro ({unassigned_cash:,.2f} €)", key=f"btn_sweep_def_{m_key}", type="primary"):
+                        if st.button(
+                            f"⚡ Barrer a Ahorro ({eff_sweep_amount:,.2f} €)",
+                            disabled=eff_sweep_amount <= 0.0,
+                            key=f"btn_sweep_def_{m_key}",
+                            type="primary",
+                        ):
                             if api_client:
                                 res = api_client.sweep_month_surplus(
                                     month_key=m_key,
-                                    amount=unassigned_cash,
+                                    amount=eff_sweep_amount,
                                     target_subcategory_id=target_sweep_id,
                                     mode="DEFAULT_SAVINGS",
                                 )
                                 if res and res.get("success"):
-                                    st.toast(f"¡Barrido a ahorro ejecutado ({unassigned_cash:,.2f} €)!", icon="🧹")
+                                    st.toast(f"¡Barrido a ahorro ejecutado ({eff_sweep_amount:,.2f} €)!", icon="🧹")
                                     st.rerun()
                                 else:
                                     st.error("No se pudo ejecutar el barrido en el backend.")
@@ -983,6 +1064,7 @@ def render_monthly_guidelines_expander(
 </div>""",
                     unsafe_allow_html=True,
                 )
+                eff_sweep_amount, _ = _render_sweep_margin_selector(unassigned_cash, m_key)
                 sweep_col1, sweep_col2 = st.columns([2, 1])
                 with sweep_col1:
                     sub_opts_sav = {s["id"]: s["nombre"] for s in savings_subcats}
@@ -996,11 +1078,16 @@ def render_monthly_guidelines_expander(
                     )
                 with sweep_col2:
                     st.markdown("<div style='margin-top: 26px;'></div>", unsafe_allow_html=True)
-                    if st.button(f"⚡ Ejecutar Barrido ({unassigned_cash:,.2f} €)", key=f"btn_sweep_{m_key}", type="primary"):
+                    if st.button(
+                        f"⚡ Ejecutar Barrido ({eff_sweep_amount:,.2f} €)",
+                        disabled=eff_sweep_amount <= 0.0,
+                        key=f"btn_sweep_{m_key}",
+                        type="primary",
+                    ):
                         if api_client:
-                            res = api_client.sweep_month_surplus(m_key, unassigned_cash, target_sweep_id, mode="DEFAULT_SAVINGS")
+                            res = api_client.sweep_month_surplus(m_key, eff_sweep_amount, target_sweep_id, mode="DEFAULT_SAVINGS")
                             if res and res.get("success"):
-                                st.toast(f"¡Barrido de fin de mes ejecutado ({unassigned_cash:,.2f} €)!", icon="🧹")
+                                st.toast(f"¡Barrido de fin de mes ejecutado ({eff_sweep_amount:,.2f} €)!", icon="🧹")
                                 st.rerun()
                             else:
                                 st.error("No se pudo ejecutar el barrido en el backend.")
@@ -1133,6 +1220,7 @@ def render_annual_guidelines_expander(
 
 __all__ = [
     "GuidelineSeverity",
+    "resolve_sweep_amount_from_margin",
     "render_monthly_guidelines_expander",
     "render_annual_guidelines_expander",
 ]

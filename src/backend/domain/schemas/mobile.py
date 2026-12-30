@@ -9,6 +9,10 @@ import datetime
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
 from backend.domain.schemas.fixed_commitments import MonthlyFixedCommitmentItem
+from backend.domain.schemas.guidelines import (
+    MonthlyGuidelineReport,
+    MonthlyTargetAdjustmentsResponse,
+)
 
 
 class MobileCatalogSubcategory(BaseModel):
@@ -186,6 +190,57 @@ class MobileHistoricalTransactionItem(BaseModel):
     reimbursed_amount: float = 0.0
     net_amount: Optional[float] = None
     tags: List[str] = Field(default_factory=list)
+    applied_strategy_id: Optional[int] = None
+
+
+class MobileGuidelinesBadgeSummary(BaseModel):
+    """Compact SSOT guidelines & sweep status for the mobile 'Mi Mes' contextual card."""
+    overall_status: str = "Cumplimiento Presupuestario Óptimo"
+    status_severity: str = "info"
+    is_empty_month: bool = False
+    unassigned_amount: float = 0.0
+    is_sweep_allowed: bool = False
+    is_sweep_ready: bool = False
+    has_applied_sweep: bool = False
+    applied_sweep_amount: float = 0.0
+    has_active_cushion: bool = False
+    active_guidelines_count: int = 0
+    actionable_guidelines_count: int = 0
+    primary_scenario_type: Optional[str] = None
+    primary_delta_amount: float = 0.0
+    days_until_sweep_window: int = 0
+    days_until_cycle_end: int = 0
+    sweep_window_start_date: Optional[str] = None
+
+
+class MobileGuidelineSubcategoryOption(BaseModel):
+    """Subcategory option for mobile guidelines and sweep destination selectors."""
+    id: int
+    name: str
+    category_id: int
+    category_name: str
+    is_emergency_fund: bool = False
+    is_wants_reserve: bool = False
+
+
+class MobileMonthlyGuidelinesResponse(BaseModel):
+    """Full SSOT monthly guidelines and sweep report payload for mobile GuidelinesModal."""
+    report: MonthlyGuidelineReport
+    badge: MobileGuidelinesBadgeSummary
+    is_past_cycle: bool = False
+    is_future_cycle: bool = False
+    is_sweep_allowed: bool = False
+    is_sweep_ready: bool = False
+    days_until_sweep_window: int = 0
+    days_until_cycle_end: int = 0
+    sweep_window_start_date: Optional[str] = None
+    next_month_key: str
+    savings_subcategories: List[MobileGuidelineSubcategoryOption] = Field(default_factory=list)
+    wants_subcategories: List[MobileGuidelineSubcategoryOption] = Field(default_factory=list)
+    reserve_wants_subcategories: List[MobileGuidelineSubcategoryOption] = Field(default_factory=list)
+    emergency_fund_subcategory_id: Optional[int] = None
+    current_month_target_adjustments: MonthlyTargetAdjustmentsResponse
+    next_month_target_adjustments: MonthlyTargetAdjustmentsResponse
 
 
 class MobileMonthlySummaryResponse(BaseModel):
@@ -211,6 +266,7 @@ class MobileMonthlySummaryResponse(BaseModel):
     cycle_end_date: Optional[str] = None
     fixed_commitments: List[MonthlyFixedCommitmentItem] = Field(default_factory=list)
     is_onboarding_pending: bool = False
+    guidelines_badge: Optional[MobileGuidelinesBadgeSummary] = None
 
 
 class MobileVersionResponse(BaseModel):
