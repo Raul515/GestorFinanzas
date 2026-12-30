@@ -10,6 +10,7 @@ import { NavigationBar } from "./components/NavigationBar";
 import { ServerConfigModal } from "./components/ServerConfigModal";
 import { EditTransactionFormValues, EditTransactionSheet } from "./components/EditTransactionSheet";
 import { FixedCommitmentsModal } from "./components/FixedCommitmentsModal";
+import { GuidelinesModal } from "./components/GuidelinesModal";
 import { OnboardingWizardModal } from "./components/OnboardingWizardModal";
 import {
   ActiveTab,
@@ -86,6 +87,8 @@ import {
   fetchMonthlySummary,
   searchMobileTransactions,
   fetchHistoryCache,
+  createMobilePersonalFund,
+  deleteMobilePersonalFund,
   fetchMobilePersonalFunds,
   syncMobileFundMovements,
   deleteMobileFundMovement,
@@ -93,8 +96,8 @@ import {
 import { CheckCircle2, Eye, EyeOff, Settings } from "lucide-react";
 import { PrivacyProvider, usePrivacyMode } from "./context/PrivacyContext";
 
-const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.10.3";
-const CURRENT_APP_VERSION = { code: 25, name: APP_VERSION_NAME };
+const APP_VERSION_NAME = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.11.4";
+const CURRENT_APP_VERSION = { code: 30, name: APP_VERSION_NAME };
 
 function AppContent() {
   const { isPrivacyMode, togglePrivacyMode } = usePrivacyMode();
@@ -172,10 +175,15 @@ function AppContent() {
   const [fixedModalInitialTab, setFixedModalInitialTab] = useState<"cycle" | "templates">("cycle");
   const [showOnboardingWizard, setShowOnboardingWizard] = useState(false);
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
+  // Modal de Spec 024 (Pautas Deterministas y Barrido de Cierre de Ciclo)
+  const [showGuidelinesModal, setShowGuidelinesModal] = useState(false);
+  const [guidelinesModalMonth, setGuidelinesModalMonth] = useState<string>("");
+  const [guidelinesModalMonthLabel, setGuidelinesModalMonthLabel] = useState<string>("");
   const lastDataFetchRef = useRef<number>(0);
 
   const pendingCount =
     transactions.filter((t) => t.status === "PENDING_SYNC").length + pendingEdits.length;
+  const syncErrorCount = transactions.filter((t) => t.status === "SYNC_ERROR").length;
   const pendingFundsCount = fundMovementsQueue.filter((m) => m.status === "PENDING_SYNC").length;
 
   const showToastMessage = useCallback((msg: string) => {
@@ -630,6 +638,36 @@ function AppContent() {
       await refreshHeavyData(true);
     },
     [activeCycleMonth, fixedModalMonth, refreshHeavyData, showToastMessage]
+  );
+
+  const handleOpenGuidelines = useCallback(
+    (monthStr?: string, monthLabel?: string) => {
+      const targetMonth = monthStr || activeCycleMonth;
+      setGuidelinesModalMonth(targetMonth);
+      setGuidelinesModalMonthLabel(monthLabel || "");
+      setShowGuidelinesModal(true);
+    },
+    [activeCycleMonth]
+  );
+
+  const handleRefreshAfterGuidelines = useCallback(
+    async (toastMsg: string) => {
+      showToastMessage(toastMsg);
+      try {
+        const targetM = guidelinesModalMonth || activeCycleMonth;
+        const freshSummary = await fetchMonthlySummary(targetM);
+        if (freshSummary) {
+          if (targetM === activeCycleMonth) {
+            saveStoredMonthlySummary(freshSummary);
+          }
+          setMonthlySummariesMap(upsertStoredMonthlySummary(freshSummary));
+        }
+      } catch {
+        // Revalidación silenciosa; refreshHeavyData completa el refresco
+      }
+      await refreshHeavyData(true);
+    },
+    [activeCycleMonth, guidelinesModalMonth, refreshHeavyData, showToastMessage]
   );
 
   // Auto-sync al detectar servidor online si hay pendientes y estamos emparejados
@@ -1224,6 +1262,35 @@ function AppContent() {
     });
   };
 
+  const handleCreatePersonalFund = async (payload: {
+    name: string;
+    block: "SAVINGS" | "WANTS" | "NEEDS";
+    target_amount?: number | null;
+  }): Promise<{ ok: boolean; errorMessage?: string }> => {
+    const res = await createMobilePersonalFund(payload);
+    if (!res.ok) {
+      return { ok: false, errorMessage: res.errorMessage };
+    }
+    await refreshHeavyData(true);
+    showToastMessage(`Hucha '${payload.name.trim()}' creada`);
+    return { ok: true };
+  };
+
+  const handleDeletePersonalFund = async (
+    subcategoryId: number
+  ): Promise<{ ok: boolean; message?: string; errorMessage?: string }> => {
+    if (pendingCount > 0 && syncErrorCount === 0) {
+      await handleTriggerSync();
+    }
+    const res = await deleteMobilePersonalFund(subcategoryId);
+    if (!res.ok) {
+      return { ok: false, errorMessage: res.errorMessage };
+    }
+    await refreshHeavyData(true);
+    showToastMessage(res.message || "Hucha eliminada");
+    return { ok: true, message: res.message };
+  };
+
   const handleDeleteServerFundMovement = async (mov: PersonalFundMovementItem) => {
     if (isServerOnline && isPaired) {
       const res = await deleteMobileFundMovement(mov.id);
@@ -1439,6 +1506,8 @@ function AppContent() {
             onRefresh={() => refreshHeavyData(true)}
             onTriggerSync={handleTriggerSync}
             onContributeFund={handleSaveExpense}
+            onCreateFund={handleCreatePersonalFund}
+            onDeleteFund={handleDeletePersonalFund}
             onQueueMovement={handleQueueFundMovement}
             onDismissQueueItem={handleDismissFundQueueItem}
             onDeleteServerMovement={handleDeleteServerFundMovement}
@@ -1472,6 +1541,7 @@ function AppContent() {
             }}
             onRequestReconnect={checkConnectivity}
             onOpenFixedCommitments={(mStr, mLabel) => handleOpenFixedCommitments(mStr, mLabel, "cycle")}
+            onOpenGuidelines={(mStr, mLabel) => handleOpenGuidelines(mStr, mLabel)}
           />
         )}
       </main>
@@ -1537,6 +1607,21 @@ function AppContent() {
         onDataChanged={(msg) => {
           handleRefreshAfterFixedOrOnboarding(msg, false);
         }}
+      />
+
+      {/* Modal de Pautas Deterministas y Barrido de Cierre (Spec 024) */}
+      <GuidelinesModal
+        isOpen={showGuidelinesModal}
+        monthStr={guidelinesModalMonth || activeCycleMonth}
+        monthLabel={guidelinesModalMonthLabel}
+        isServerOnline={isServerOnline && isPaired}
+        pendingSyncCount={pendingCount}
+        syncErrorCount={syncErrorCount}
+        onSyncPendingBeforeAction={async () => {
+          await handleTriggerSync();
+        }}
+        onClose={() => setShowGuidelinesModal(false)}
+        onDataChanged={(msg) => handleRefreshAfterGuidelines(msg)}
       />
 
       {/* Asistente de Configuración Inicial de 4 pasos (Spec 023) */}

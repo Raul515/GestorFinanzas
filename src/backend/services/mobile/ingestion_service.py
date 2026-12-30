@@ -91,7 +91,10 @@ def create_or_get_subcategory(
     clean_name = name.strip()
     existing = (
         db.query(Subcategory)
-        .filter(func.lower(Subcategory.name) == clean_name.lower())
+        .filter(
+            func.lower(Subcategory.name) == clean_name.lower(),
+            Subcategory.is_archived.is_(False),
+        )
         .first()
     )
     if existing:
@@ -146,6 +149,7 @@ def get_mobile_catalog(db: Session, local_device_id: Optional[str] = None) -> Mo
         db.query(Subcategory)
         .options(joinedload(Subcategory.category))
         .join(Category)
+        .filter(Subcategory.is_archived.is_(False))
         .order_by(Category.id, Subcategory.name)
         .all()
     )

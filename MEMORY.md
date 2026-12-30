@@ -30,7 +30,7 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 
 ### Companion Móvil (`src/mobile/`)
 - **Stack unificado**: React 19 + TypeScript + Tailwind CSS v3.4 + Vite 6 (`src/mobile/vite.config.ts`).
-- **Versión vigente**: **`1.10.3`** (`code: 25`) con Service Worker **`sw.js` `v29`** (sufijo de hash inyectado automáticamente por Vite al compilar), modo privacidad `👁️` (`gestor_mobile_privacy_mode`), calculadora integrada (`calculator.ts`, sin `eval`), reembolsos Bizum, edición offline (`gestor_mobile_pending_edits`), historial unificado con *swipe* (`✏️ / ⚡ Atajo / 🗑️`), etiquetas `#hashtags`, detalle de huchas (`FundDetailModal` + `FundEvolutionChart`), Asistente de Onboarding (`OnboardingWizardModal`), gestión de `💼 Nómina y Fijos` (`FixedCommitmentsModal`) y conmutador sincronizado `📌 Fijos` en Calendario y Evolución.
+- **Versión vigente**: **`1.11.4`** (`code: 30`) con Service Worker **`sw.js` `v34`** (sufijo de hash inyectado automáticamente por Vite al compilar), modo privacidad `👁️` (`gestor_mobile_privacy_mode`), calculadora integrada (`calculator.ts`, sin `eval`), reembolsos Bizum, edición offline (`gestor_mobile_pending_edits`), historial unificado con *swipe* (`✏️ / ⚡ Atajo / 🗑️`) y filtro `🧭 Pautas`, etiquetas `#hashtags`, detalle de huchas en 3 bloques (`FundDetailModal` con `⚙️ Ajustes` para borrado híbrido, selector jerárquico Categoría → Hucha en traspasos y `FundEvolutionChart`), Asistente de Onboarding (`OnboardingWizardModal`), gestión de `💼 Nómina y Fijos` (`FixedCommitmentsModal`), conmutador sincronizado `📌 Fijos` en Calendario/Evolución y `GuidelinesModal` (`🧭 Pautas 50/30/20` | `🧹 Cierre y Barrido` con reparto `%` libre).
 - **Empaquetado dual**:
   - **PWA**: `npm run build:pwa` genera `src/mobile/dist/`, servido por FastAPI en `/mobile/` (sin edición manual de un `index.html` monolítico).
   - **APK Android**: Capacitor 7 (`npm run build` → `src/mobile/dist-apk/`), compilada en CI con `.github/workflows/build-mobile-apk.yml`.
@@ -86,7 +86,8 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
   - `MONTH_END_SWEEP` es entidad independiente con reversión y restauración automática de colchón (`restore_sweep_cushion_if_needed`).
   - Las estrategias aplicadas vinculan transacciones mediante `applied_strategy_id` con reversión atómica y en cascada.
 - **Fondos Personales y Guardias Anti-Negativo**:
-  - `is_eligible_personal_fund_subcategory()` incluye Ahorro (excluyendo `"Aportación Cuenta Conjunta (Ahorro Futuro)"`) y huchas de Deseos.
+  - `is_eligible_personal_fund_subcategory()` incluye Ahorro (excluyendo `"Aportación Cuenta Conjunta (Ahorro Futuro)"`), huchas de Deseos y huchas de Necesidades (`"Hucha de Necesidades e Imprevistos"` de fábrica + `Subcategory.is_fund`).
+  - Borrado híbrido seguro (`delete_personal_fund()`, `Subcategory.is_archived`): las 7 huchas base están blindadas (`is_default_fund=True`, `HTTP 400`), exige saldo `0,00 €` y sin fijos activos; sin historial ejecuta borrado físico (`PHYSICAL`), con historial archiva (`ARCHIVED`) filtrando movimientos huérfanos en `overview.movements` y bloqueando deshacer traspasos con contraparte archivada.
   - `validate_no_negative_fund_impact()` bloquea con `HTTP 400` borrados de transacciones, reversiones de estrategia y recortes presupuestarios (`<= mes actual`) que dejen saldo negativo.
   - `"Fondo de emergencia"` mantiene sincronización híbrida bidireccional con `EmergencyFund.current_balance`.
 - **Compromisos Fijos Mensuales (`fixed_commitment_service.py`, Spec 023)**:
@@ -147,13 +148,13 @@ Memoria caliente del proyecto **Gestor de Finanzas Personales**, basado en la me
 | **021** | Paquete A2: Edición, Historial y `#hashtags` | Completada | Fusionada en `develop` y rama efímera eliminada (`PUT` con guardias SSOT, popover `✏️` alineado y filtro `#tag` en PC, `Historial` unificado agrupado con *swipe* `✏️/⚡/🗑️`, cola offline `PENDING_EDITS` y resumen de evento `#` en `v1.8.0` / `sw.js` `v23`). |
 | **022** | Paquete A3: Vista Detalle de Huchas Móvil | Completada | Fusionada en `develop` y rama efímera eliminada (`ledger_events` + `app_start_date` SSOT, tarjetas limpias, `FundDetailModal` con `+ Aportar` 50/30/20 + micro-celebración `100 %`, `Evolución` por tramos fijos `1S/1M/3M/6M/1A/Todo`, `Desglose` e historial exclusivo en `v1.9.1` / `sw.js` `v25`). |
 | **023** | Paquete A7: Onboarding y Nómina / Gastos Fijos | Completada | Fusionada en `develop` y rama efímera eliminada (`FixedCommitmentTemplate`/`MonthlyFixedCommitment` sincronizados con `MonthlyBudget`, Asistente 4 pasos PC/Móvil, pestaña `💼 Nómina y Fijos`, conmutador `📌 Fijos` en Calendario/Evolución y PWA `v1.10.3` / `sw.js` `v29`). |
-| **024** | Paquete A4: Pautas y Barrido de Cierre en Móvil | En curso | Rama `feat/spec-024-pautas-barrido-movil` abierta (Fases 1–2 planificadas: endpoints SSOT `/api/mobile/guidelines*`, selector *"Dejar margen"* en PC/Móvil, `GuidelinesModal` completo con divisor 80/20 y filtro `🧭 Pautas` en `Historial` `v1.11.0`). |
+| **024** | Paquete A4: Pautas y Barrido de Cierre en Móvil | Completada | Fusionada en `develop` y rama efímera eliminada (SSOT `/api/mobile/guidelines*`, `GuidelinesModal` `Pautas 50/30/20` primero + `Cierre y Barrido` `CUSTOM_SPLIT` con aviso previo, `Hucha de Necesidades e Imprevistos`, `➕ Nueva Hucha` en 3 bloques, borrado híbrido `is_archived`, traspasos Categoría → Hucha y PWA `v1.11.4` / `sw.js` `v34`). |
 
 ---
 
 ## 5. Foco Actual y Próximos Pasos Activos
 
-1. **Spec activa (`Spec 024` — Paquete A4)**: Pautas Deterministas y Barrido de Cierre de Ciclo desde el Móvil con paridad de margen en PC (Fase 1 pendiente de inicio), seguida de Paquete **A5** (Economía del Hogar en Móvil), Paquetes **M1/M2** y Paquete **A6** (App Móvil Autónoma Simple sin IA).
+1. **Siguiente spec (`Paquete A5` — Economía del Hogar y Huchas Conjuntas en Móvil)**: Switch `[👤 Personal | 👥 Hogar]`, liquidación (*quién debe a quién*), Huchas Compartidas y paginación en `GET /joint/transactions/search`, seguida de Paquetes **M1/M2** y Paquete **A6** (App Móvil Autónoma Simple sin IA).
 2. **Mantenimiento**: consolidar `develop` → `main` tras validación real en uso diario de las nuevas entregas.
 
 ---

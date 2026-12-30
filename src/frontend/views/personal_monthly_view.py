@@ -224,7 +224,7 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
     st.markdown("<br>", unsafe_allow_html=True)
 
     # 2. GRÁFICOS COMPARATIVOS PRESUPUESTO VS REAL POR CATEGORÍA (Estilo Excel)
-    with st.expander("📊 Gráficos Comparativos (Presupuesto vs Real)", expanded=True):
+    with st.expander("📊 Gráficos Comparativos (Presupuesto vs Real)", expanded=False):
         g_col1, g_col2 = st.columns(2)
     
         for index_cat, cat in enumerate(categorias):
@@ -253,6 +253,8 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
                         rval_trans = sum(t.get('cantidad', t.get('amount', 0.0)) for t in transacciones_m if (t.get('subcategoria_id') if t.get('subcategoria_id') is not None else t.get('subcategory_id')) == s_id)
                     rval_total = pval + rval_trans
             
+                if bool(s.get("is_archived", False)) and abs(pval) < 0.005 and abs(rval_total) < 0.005:
+                    continue
                 chart_data_cat.append({"Concepto": s['nombre'], "Tipo": "Presupuesto", "Monto": pval})
                 chart_data_cat.append({"Concepto": s['nombre'], "Tipo": "Real", "Monto": rval_total})
         
@@ -308,7 +310,11 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
         cat_sel_id = st.selectbox("Categoría", options=list(cat_options.keys()), format_func=lambda x: cat_options[x], key=f"cat_sb_{mes_key}")
     
     with f_col3:
-        subcats_filtradas = [s for s in todas_subcats if (s.get('categoria_id') if s.get('categoria_id') is not None else s.get('category_id')) == cat_sel_id]
+        subcats_filtradas = [
+            s for s in todas_subcats
+            if not s.get("is_archived", False)
+            and (s.get('categoria_id') if s.get('categoria_id') is not None else s.get('category_id')) == cat_sel_id
+        ]
         subcat_opts = {s['id']: s['nombre'] for s in subcats_filtradas}
         subcat_sel_id = st.selectbox("Subcategoría", options=list(subcat_opts.keys()), format_func=lambda x: subcat_opts[x], key=f"subcat_sb_{mes_key}") if subcat_opts else None
     
@@ -725,12 +731,18 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
                                     else:
                                         candidate_subcats = todas_subcats
                                     edit_sub_options: Dict[int, str] = {}
+                                    cur_tx_sub_int = int(tx_sub_id) if tx_sub_id is not None else None
                                     for s_opt in candidate_subcats:
                                         s_opt_id = int(s_opt["id"])
+                                        is_arch_opt = bool(s_opt.get("is_archived", False))
+                                        if is_arch_opt and s_opt_id != cur_tx_sub_int:
+                                            continue
                                         s_opt_cid = s_opt.get("categoria_id") if s_opt.get("categoria_id") is not None else s_opt.get("category_id")
                                         c_opt = cat_map.get(s_opt_cid)
                                         c_opt_name = (c_opt.get("nombre") or c_opt.get("name")) if c_opt else ""
                                         s_opt_name = str(s_opt.get("nombre") or s_opt.get("name") or f"Sub #{s_opt_id}")
+                                        if is_arch_opt:
+                                            s_opt_name = f"{s_opt_name} (eliminada)"
                                         edit_sub_options[s_opt_id] = f"{c_opt_name} · {s_opt_name}" if c_opt_name else s_opt_name
                                     sub_id_keys = list(edit_sub_options.keys())
                                     cur_sub_idx = sub_id_keys.index(int(tx_sub_id)) if tx_sub_id is not None and int(tx_sub_id) in sub_id_keys else 0
@@ -858,8 +870,11 @@ def render_personal_monthly_view(year_selected: int, categorias: List[Dict[str, 
                         rval_trans = sum(t.get('cantidad', t.get('amount', 0.0)) for t in transacciones_m if (t.get('subcategoria_id') if t.get('subcategoria_id') is not None else t.get('subcategory_id')) == s_id)
                     rval_total = pval + rval_trans
             
+                if bool(s.get("is_archived", False)) and abs(pval) < 0.005 and abs(rval_total) < 0.005:
+                    continue
+                row_label = f"{s['nombre']} (eliminada)" if bool(s.get("is_archived", False)) else s['nombre']
                 f_html += f"""<tr style="border-bottom: 1px solid rgba(128, 128, 128, 0.2);">
-<td style="padding: 10px; font-weight: 500; color: inherit;">{s['nombre']}</td>
+<td style="padding: 10px; font-weight: 500; color: inherit;">{row_label}</td>
 <td style="padding: 10px; text-align: right; font-variant-numeric: tabular-nums; color: inherit;">{pval:,.2f} €</td>
 <td style="padding: 10px; text-align: right; font-variant-numeric: tabular-nums; color: inherit;">{rval_total:,.2f} €</td>
 </tr>"""

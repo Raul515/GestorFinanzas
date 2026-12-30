@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from backend.domain.constants import (
     CategoryBlock,
     classify_category_block,
+    is_eligible_personal_fund_subcategory,
     is_emergency_fund_subcategory,
     is_wants_reserve_subcategory,
 )
@@ -65,9 +66,10 @@ def _collect_guideline_subcategories(
     List[MobileGuidelineSubcategoryOption],
     List[MobileGuidelineSubcategoryOption],
     List[MobileGuidelineSubcategoryOption],
+    List[MobileGuidelineSubcategoryOption],
     Optional[int],
 ]:
-    """Recopila subcategorías de Ahorro, Deseos y Huchas de Deseos para selectores móviles."""
+    """Recopila subcategorías de Ahorro, Deseos, Huchas de Deseos y todas las Huchas elegibles."""
     categories = db.query(Category).order_by(Category.id).all()
     cat_by_id = {c.id: c for c in categories}
     subcats = db.query(Subcategory).order_by(Subcategory.id).all()
@@ -75,22 +77,30 @@ def _collect_guideline_subcategories(
     savings_opts: List[MobileGuidelineSubcategoryOption] = []
     wants_opts: List[MobileGuidelineSubcategoryOption] = []
     reserve_wants_opts: List[MobileGuidelineSubcategoryOption] = []
+    all_funds_opts: List[MobileGuidelineSubcategoryOption] = []
     ef_subcat_id: Optional[int] = None
 
     for sub in subcats:
+        if getattr(sub, "is_archived", False):
+            continue
         cat = cat_by_id.get(sub.category_id)
         if not cat:
             continue
         block = classify_category_block(cat)
+        if block is None or block == CategoryBlock.INCOME:
+            continue
         is_ef = is_emergency_fund_subcategory(sub)
         is_reserve = is_wants_reserve_subcategory(sub)
+        is_fund_eligible = is_eligible_personal_fund_subcategory(cat, sub)
         opt = MobileGuidelineSubcategoryOption(
             id=sub.id,
             name=sub.name,
             category_id=cat.id,
             category_name=cat.name,
+            block=block.value,
             is_emergency_fund=is_ef,
             is_wants_reserve=is_reserve,
+            is_eligible_fund=is_fund_eligible,
         )
         if block == CategoryBlock.SAVINGS:
             savings_opts.append(opt)
@@ -101,7 +111,10 @@ def _collect_guideline_subcategories(
             if is_reserve:
                 reserve_wants_opts.append(opt)
 
-    return savings_opts, wants_opts, reserve_wants_opts, ef_subcat_id
+        if is_fund_eligible:
+            all_funds_opts.append(opt)
+
+    return savings_opts, wants_opts, reserve_wants_opts, all_funds_opts, ef_subcat_id
 
 
 def _compute_sweep_window_metadata(
@@ -259,7 +272,13 @@ def get_mobile_monthly_guidelines(
 
     agg = compute_mobile_cycle_aggregates(db, month_key=month_key)
     target_month = agg["month_key"]
-    savings_opts, wants_opts, reserve_wants_opts, ef_subcat_id = _collect_guideline_subcategories(db)
+    (
+        savings_opts,
+        wants_opts,
+        reserve_wants_opts,
+        all_funds_opts,
+        ef_subcat_id,
+    ) = _collect_guideline_subcategories(db)
 
     report, badge, window_meta = evaluate_mobile_guidelines_from_aggregates(
         db=db,
@@ -270,13 +289,20 @@ def get_mobile_monthly_guidelines(
         real_wants=agg["real_wants"],
         real_savings=agg["real_savings"],
         safety_status=agg["safety_status"],
-        has_savings_subcategories=bool(savings_opts),
+        has_savings_subcategories=bool(all_funds_opts),
         today=today,
     )
 
     next_m = get_next_month_key(target_month)
     curr_adj = get_monthly_target_adjustments(db, target_month)
     next_adj = get_monthly_target_adjustments(db, next_m)
+    unassigned_pct = (
+        round((report.unassigned_amount / report.real_income) * 100.0, 1)
+        if report.real_income > 0.0
+        else 0.0
+    )
+    applied_map = report.applied_strategies or {}
+    has_non_sweep_applied = any(k != "MONTH_END_SWEEP" for k in applied_map.keys())
 
     return MobileMonthlyGuidelinesResponse(
         report=report,
@@ -285,6 +311,8 @@ def get_mobile_monthly_guidelines(
         is_future_cycle=window_meta["is_future_cycle"],
         is_sweep_allowed=window_meta["is_sweep_allowed"],
         is_sweep_ready=badge.is_sweep_ready,
+        unassigned_percentage=unassigned_pct,
+        has_any_applied_guideline=has_non_sweep_applied,
         days_until_sweep_window=window_meta["days_until_sweep_window"],
         days_until_cycle_end=window_meta["days_until_cycle_end"],
         sweep_window_start_date=window_meta["sweep_window_start_date"],
@@ -292,6 +320,7 @@ def get_mobile_monthly_guidelines(
         savings_subcategories=savings_opts,
         wants_subcategories=wants_opts,
         reserve_wants_subcategories=reserve_wants_opts,
+        all_fund_subcategories=all_funds_opts,
         emergency_fund_subcategory_id=ef_subcat_id,
         current_month_target_adjustments=curr_adj,
         next_month_target_adjustments=next_adj,

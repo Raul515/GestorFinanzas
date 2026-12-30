@@ -1,6 +1,7 @@
 import { useState, ChangeEvent } from "react";
 import {
   PiggyBank,
+  Plus,
   RefreshCw,
   ArrowRightLeft,
   ShieldAlert,
@@ -40,6 +41,14 @@ interface PersonalFundsViewProps {
   onRefresh: () => Promise<void> | void;
   onTriggerSync: () => Promise<void> | void;
   onContributeFund: (tx: MobileTransaction) => void;
+  onCreateFund: (payload: {
+    name: string;
+    block: "SAVINGS" | "WANTS" | "NEEDS";
+    target_amount?: number | null;
+  }) => Promise<{ ok: boolean; errorMessage?: string }>;
+  onDeleteFund: (
+    subcategoryId: number
+  ) => Promise<{ ok: boolean; message?: string; errorMessage?: string }>;
   onQueueMovement: (
     payload: Omit<QueuedFundMovement, "event_id" | "created_at_utc" | "status">
   ) => void;
@@ -53,6 +62,13 @@ const MOVEMENT_BADGE_LABELS: Record<string, string> = {
   TRANSFER_OUT: "📤 Traspaso Out",
   TRANSFER_IN: "📥 Traspaso In",
 };
+
+type TransferBlockKey = "NEEDS" | "WANTS" | "SAVINGS";
+const TRANSFER_BLOCK_OPTIONS: ReadonlyArray<{ key: TransferBlockKey; label: string }> = [
+  { key: "NEEDS", label: "🛒 Necesidades" },
+  { key: "WANTS", label: "🏖️ Deseos" },
+  { key: "SAVINGS", label: "💎 Ahorro" },
+];
 
 function buildFundBreakdown(fund: PersonalFundItem): string {
   const parts: string[] = [];
@@ -87,6 +103,8 @@ export const PersonalFundsView = ({
   onRefresh,
   onTriggerSync,
   onContributeFund,
+  onCreateFund,
+  onDeleteFund,
   onQueueMovement,
   onDismissQueueItem,
   onDeleteServerMovement,
@@ -94,18 +112,27 @@ export const PersonalFundsView = ({
   usePrivacyMode();
   const [selectedFundId, setSelectedFundId] = useState<number | null>(null);
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [newFundName, setNewFundName] = useState("");
+  const [newFundBlock, setNewFundBlock] = useState<"SAVINGS" | "WANTS" | "NEEDS">("SAVINGS");
+  const [newFundGoal, setNewFundGoal] = useState("");
+  const [createFundError, setCreateFundError] = useState<string | null>(null);
+  const [creatingFund, setCreatingFund] = useState(false);
   const [amountInput, setAmountInput] = useState("");
   const [dateInput, setDateInput] = useState(() => getLocalDateString());
   const [descInput, setDescInput] = useState("");
   const [fromId, setFromId] = useState<number>(0);
+  const [toBlock, setToBlock] = useState<TransferBlockKey>("SAVINGS");
   const [toId, setToId] = useState<number>(0);
   const [formError, setFormError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const funds = overview.funds || [];
   const savingsFunds = funds.filter((f) => f.category_block === "SAVINGS");
-  const wantsFunds = funds.filter((f) => f.category_block !== "SAVINGS");
+  const wantsFunds = funds.filter((f) => f.category_block === "WANTS");
+  const needsFunds = funds.filter((f) => f.category_block === "NEEDS");
   const positiveFunds = funds.filter((f) => f.available_balance > 0);
+  const hasNeedsFunds = needsFunds.length > 0 || (overview.total_needs_reserves || 0) > 0;
   const selectedFund =
     selectedFundId !== null
       ? funds.find((f) => f.subcategory_id === selectedFundId) || null
@@ -118,10 +145,17 @@ export const PersonalFundsView = ({
     setFormError(null);
     const defaultFrom =
       initialFromId || positiveFunds[0]?.subcategory_id || funds[0]?.subcategory_id || 0;
-    const defaultTo =
-      funds.find((f) => f.subcategory_id !== defaultFrom)?.subcategory_id || defaultFrom;
+    const dstCandidates = funds.filter((f) => f.subcategory_id !== defaultFrom);
+    const defaultTarget = dstCandidates[0];
+    const defaultBlock: TransferBlockKey =
+      defaultTarget?.category_block === "NEEDS" ||
+      defaultTarget?.category_block === "WANTS" ||
+      defaultTarget?.category_block === "SAVINGS"
+        ? defaultTarget.category_block
+        : "SAVINGS";
     setFromId(defaultFrom);
-    setToId(defaultTo);
+    setToBlock(defaultBlock);
+    setToId(defaultTarget?.subcategory_id || defaultFrom);
     const src = funds.find((f) => f.subcategory_id === defaultFrom);
     setAmountInput(
       src && src.available_balance > 0 ? String(Math.min(50, src.available_balance)) : ""
@@ -177,10 +211,69 @@ export const PersonalFundsView = ({
     }
   };
 
+  const openCreateModal = () => {
+    setCreateFundError(null);
+    setNewFundName("");
+    setNewFundBlock("SAVINGS");
+    setNewFundGoal("");
+    setIsCreateModalOpen(true);
+  };
+
+  const handleSubmitCreateFund = async () => {
+    setCreateFundError(null);
+    if (!isServerOnline) {
+      setCreateFundError("Necesitas conexión con el servidor para crear una hucha nueva.");
+      return;
+    }
+    const cleanName = newFundName.trim();
+    if (!cleanName) {
+      setCreateFundError("Introduce un nombre para la hucha.");
+      return;
+    }
+    let targetAmount: number | null = null;
+    if (newFundGoal.trim()) {
+      const parsed = parseDecimalInput(newFundGoal);
+      if (parsed < 0) {
+        setCreateFundError("La meta objetivo no puede ser negativa.");
+        return;
+      }
+      targetAmount = parsed > 0 ? Math.round(parsed * 100) / 100 : null;
+    }
+    setCreatingFund(true);
+    try {
+      const res = await onCreateFund({
+        name: cleanName,
+        block: newFundBlock,
+        target_amount: targetAmount,
+      });
+      if (!res.ok) {
+        setCreateFundError(res.errorMessage || "No se pudo crear la hucha.");
+        return;
+      }
+      triggerHaptic(20);
+      setIsCreateModalOpen(false);
+    } finally {
+      setCreatingFund(false);
+    }
+  };
+
   const renderFundCard = (fund: PersonalFundItem) => {
     const target = fund.target_amount && fund.target_amount > 0 ? fund.target_amount : 0;
     const isCompleted = target > 0 && fund.available_balance >= target;
     const progressPct = Math.min(100, Math.max(0, Number(fund.progress_percentage || 0)));
+    const titleColor =
+      fund.category_block === "SAVINGS"
+        ? "text-sky-400"
+        : fund.category_block === "WANTS"
+        ? "text-amber-400"
+        : "text-emerald-400";
+    const barColor = isCompleted
+      ? "bg-emerald-400"
+      : fund.category_block === "SAVINGS"
+      ? "bg-sky-400"
+      : fund.category_block === "WANTS"
+      ? "bg-amber-400"
+      : "bg-emerald-400";
 
     return (
       <button
@@ -197,7 +290,7 @@ export const PersonalFundsView = ({
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <h4 className="text-[13.5px] font-extrabold text-sky-400 leading-snug">
+              <h4 className={`text-[13.5px] font-extrabold leading-snug ${titleColor}`}>
                 🎯 {fund.subcategory_name}
               </h4>
               {fund.is_emergency_fund && (
@@ -235,9 +328,7 @@ export const PersonalFundsView = ({
           <div className="space-y-1">
             <div className="w-full h-1.5 rounded-full bg-slate-900 overflow-hidden">
               <div
-                className={`h-full rounded-full transition-all duration-300 ${
-                  isCompleted ? "bg-emerald-400" : "bg-sky-400"
-                }`}
+                className={`h-full rounded-full transition-all duration-300 ${barColor}`}
                 style={{ width: `${progressPct}%` }}
               />
             </div>
@@ -272,9 +363,23 @@ export const PersonalFundsView = ({
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
+            onClick={openCreateModal}
+            disabled={!isServerOnline}
+            title={isServerOnline ? "Crear nueva hucha" : "Requiere conexión al servidor"}
+            className={`px-2 py-1.5 rounded-xl text-[11px] font-bold active:scale-95 flex items-center gap-1 border ${
+              isServerOnline
+                ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/35"
+                : "bg-slate-900 text-slate-500 border-white/[0.06] cursor-not-allowed"
+            }`}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Nueva
+          </button>
+          <button
+            type="button"
             onClick={() => openTransferModal()}
             disabled={funds.length < 2 || positiveFunds.length === 0}
-            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold active:scale-95 flex items-center gap-1 border ${
+            className={`px-2 py-1.5 rounded-xl text-[11px] font-bold active:scale-95 flex items-center gap-1 border ${
               funds.length >= 2 && positiveFunds.length > 0
                 ? "bg-sky-500/15 text-sky-300 border-sky-500/30"
                 : "bg-slate-900 text-slate-500 border-white/[0.06] cursor-not-allowed"
@@ -295,7 +400,7 @@ export const PersonalFundsView = ({
       </div>
 
       {/* KPIs Compactos */}
-      <div className="grid grid-cols-3 gap-1.5">
+      <div className={`grid gap-1.5 ${hasNeedsFunds ? "grid-cols-2" : "grid-cols-3"}`}>
         <div className="rounded-xl bg-[#0F172A] border border-white/[0.07] p-2">
           <div className="text-[9.5px] text-slate-400 font-semibold">Total Huchas</div>
           <div className="text-[13px] font-black font-mono text-emerald-400 mt-0.5">
@@ -314,6 +419,14 @@ export const PersonalFundsView = ({
             {formatEuro(overview.total_wants_reserves)}
           </div>
         </div>
+        {hasNeedsFunds && (
+          <div className="rounded-xl bg-[#0F172A] border border-white/[0.07] p-2">
+            <div className="text-[9.5px] text-slate-400 font-semibold">Necesidades</div>
+            <div className="text-[13px] font-black font-mono text-emerald-300 mt-0.5">
+              {formatEuro(overview.total_needs_reserves || 0)}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Avisos de Cola FIFO / Errores de Sincronización */}
@@ -390,6 +503,15 @@ export const PersonalFundsView = ({
                 🏖️ Huchas y Provisiones de Deseos
               </h3>
               {wantsFunds.map(renderFundCard)}
+            </div>
+          )}
+
+          {needsFunds.length > 0 && (
+            <div className="space-y-2 mt-1">
+              <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 px-1">
+                🛒 Huchas y Provisiones de Necesidades
+              </h3>
+              {needsFunds.map(renderFundCard)}
             </div>
           )}
         </>
@@ -474,12 +596,137 @@ export const PersonalFundsView = ({
           queuedMovements={queuedMovements}
           monthlySummary={monthlySummary}
           monthlySummariesMap={monthlySummariesMap}
+          isServerOnline={isServerOnline}
           onClose={() => setSelectedFundId(null)}
           onContributeFund={onContributeFund}
+          onDeleteFund={onDeleteFund}
           onQueueMovement={onQueueMovement}
           onDismissQueueItem={onDismissQueueItem}
           onDeleteServerMovement={onDeleteServerMovement}
         />
+      )}
+
+      {/* Modal de Creación de Nueva Hucha Personal (Spec 024) */}
+      {isCreateModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3">
+          <div className="w-full max-w-sm rounded-2xl bg-[#0F172A] border border-slate-700 p-4 space-y-3 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-slate-100">➕ Nueva Hucha Personal</h3>
+              <button
+                type="button"
+                onClick={() => setIsCreateModalOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-[11px] text-slate-400 leading-snug">
+              Aparecerá al instante en Huchas (con gráfico de evolución), Captura, Pautas y como destino del Barrido.
+            </p>
+
+            <div>
+              <label className="block text-[11px] text-slate-400 font-semibold mb-1">
+                Nombre de la hucha
+              </label>
+              <input
+                type="text"
+                maxLength={80}
+                value={newFundName}
+                onChange={(e: ChangeEvent<HTMLInputElement>) => setNewFundName(e.target.value)}
+                placeholder="Ej. Viaje a Japón 2027"
+                className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-emerald-500/60"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-slate-400 font-semibold mb-1.5">
+                Bloque 50/30/20
+              </label>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    {
+                      id: "SAVINGS",
+                      icon: "💎",
+                      label: "Ahorro",
+                      pct: "20%",
+                      activeClass: "bg-sky-500/20 border-sky-400/60 text-sky-200",
+                    },
+                    {
+                      id: "WANTS",
+                      icon: "🏖️",
+                      label: "Deseos",
+                      pct: "30%",
+                      activeClass: "bg-amber-500/20 border-amber-400/60 text-amber-200",
+                    },
+                    {
+                      id: "NEEDS",
+                      icon: "🛒",
+                      label: "Necesidades",
+                      pct: "50%",
+                      activeClass: "bg-emerald-500/20 border-emerald-400/60 text-emerald-200",
+                    },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setNewFundBlock(opt.id)}
+                    className={`py-2 px-1 rounded-xl border text-center transition-all active:scale-95 ${
+                      newFundBlock === opt.id
+                        ? opt.activeClass
+                        : "bg-slate-900 border-white/[0.08] text-slate-400"
+                    }`}
+                  >
+                    <div className="text-xs leading-none">{opt.icon}</div>
+                    <div className="text-[10px] font-extrabold mt-1">{opt.label}</div>
+                    <div className="text-[9px] opacity-75">{opt.pct}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-slate-400 font-semibold mb-1">
+                Meta objetivo (€, opcional)
+              </label>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={newFundGoal}
+                onChange={(e: ChangeEvent<HTMLInputElement>) => setNewFundGoal(e.target.value)}
+                placeholder="Ej. 1500"
+                className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-sm font-mono font-bold text-slate-100 focus:outline-none focus:border-emerald-500/60"
+              />
+            </div>
+
+            {createFundError && (
+              <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-[11px] text-rose-200 font-medium">
+                {createFundError}
+              </div>
+            )}
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                disabled={creatingFund}
+                onClick={() => setIsCreateModalOpen(false)}
+                className="flex-1 py-2.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold active:scale-95 disabled:opacity-45"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={creatingFund}
+                onClick={handleSubmitCreateFund}
+                className="flex-1 py-2.5 rounded-xl bg-emerald-500 text-slate-950 text-xs font-black active:scale-95 disabled:opacity-45"
+              >
+                {creatingFund ? "Creando..." : "Crear Hucha"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Modal Rápido de Traspaso Global desde Cabecera */}
@@ -517,9 +764,22 @@ export const PersonalFundsView = ({
                   onChange={(e: ChangeEvent<HTMLSelectElement>) => {
                     const nextFrom = Number(e.target.value);
                     setFromId(nextFrom);
-                    if (nextFrom === toId) {
-                      const alt = funds.find((f) => f.subcategory_id !== nextFrom);
-                      if (alt) setToId(alt.subcategory_id);
+                    const nextCandidates = funds.filter((f) => f.subcategory_id !== nextFrom);
+                    const inSameBlock = nextCandidates.filter((f) => f.category_block === toBlock);
+                    if (inSameBlock.length > 0) {
+                      if (!inSameBlock.some((f) => f.subcategory_id === toId)) {
+                        setToId(inSameBlock[0].subcategory_id);
+                      }
+                    } else if (nextCandidates.length > 0) {
+                      const fallback = nextCandidates[0];
+                      const nextBlk: TransferBlockKey =
+                        fallback.category_block === "NEEDS" ||
+                        fallback.category_block === "WANTS" ||
+                        fallback.category_block === "SAVINGS"
+                          ? fallback.category_block
+                          : "SAVINGS";
+                      setToBlock(nextBlk);
+                      setToId(fallback.subcategory_id);
                     }
                   }}
                   className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-slate-100"
@@ -531,24 +791,59 @@ export const PersonalFundsView = ({
                   ))}
                 </select>
               </div>
-              <div>
-                <label className="block text-[11px] text-slate-400 font-semibold mb-1">
-                  Hucha destino
-                </label>
-                <select
-                  value={toId}
-                  onChange={(e: ChangeEvent<HTMLSelectElement>) => setToId(Number(e.target.value))}
-                  className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-slate-100"
-                >
-                  {funds
-                    .filter((f) => f.subcategory_id !== fromId)
-                    .map((f) => (
-                      <option key={f.subcategory_id} value={f.subcategory_id}>
-                        {f.subcategory_name} ({formatEuro(f.available_balance)})
-                      </option>
-                    ))}
-                </select>
-              </div>
+              {(() => {
+                const dstCandidates = funds.filter((f) => f.subcategory_id !== fromId);
+                const availBlocks = TRANSFER_BLOCK_OPTIONS.filter((opt) =>
+                  dstCandidates.some((f) => f.category_block === opt.key)
+                );
+                const effBlock = availBlocks.some((b) => b.key === toBlock)
+                  ? toBlock
+                  : availBlocks[0]?.key || "SAVINGS";
+                const filteredDst = dstCandidates.filter((f) => f.category_block === effBlock);
+                return (
+                  <>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 font-semibold mb-1">
+                        Categoría de la hucha
+                      </label>
+                      <select
+                        value={effBlock}
+                        onChange={(e: ChangeEvent<HTMLSelectElement>) => {
+                          const nextBlk = e.target.value as TransferBlockKey;
+                          setToBlock(nextBlk);
+                          const firstDst = dstCandidates.find((f) => f.category_block === nextBlk);
+                          setToId(firstDst ? firstDst.subcategory_id : 0);
+                        }}
+                        className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-slate-100"
+                      >
+                        {availBlocks.map((opt) => (
+                          <option key={opt.key} value={opt.key}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 font-semibold mb-1">
+                        Hucha destino
+                      </label>
+                      <select
+                        value={toId}
+                        onChange={(e: ChangeEvent<HTMLSelectElement>) =>
+                          setToId(Number(e.target.value))
+                        }
+                        className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-slate-100"
+                      >
+                        {filteredDst.map((f) => (
+                          <option key={f.subcategory_id} value={f.subcategory_id}>
+                            {f.subcategory_name} ({formatEuro(f.available_balance)})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </>
+                );
+              })()}
             </div>
 
             <div>

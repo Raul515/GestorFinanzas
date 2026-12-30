@@ -122,6 +122,7 @@ export const SearchView = ({
       reimbursed_amount: reimbAmt,
       net_amount: isReimb ? effAmount : Math.round(Math.max(0, effAmount - reimbAmt) * 100) / 100,
       tags: pendingEdit?.tags ?? h.tags ?? [],
+      applied_strategy_id: h.applied_strategy_id ?? null,
       origin: h.mobile_event_id ? "MOBILE" : "PC",
       rawServer: h,
     };
@@ -189,6 +190,7 @@ export const SearchView = ({
             reimbursed_amount: reimb,
             net_amount: isReimb ? effAmount : Math.round(Math.max(0, effAmount - reimb) * 100) / 100,
             tags: pendingEdit?.tags ?? t.tags ?? srv?.tags ?? [],
+            applied_strategy_id: srv?.applied_strategy_id ?? null,
             origin: "MOBILE" as const,
             rawLocal: t,
             rawServer: srv,

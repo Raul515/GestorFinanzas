@@ -167,6 +167,10 @@ declare module "lucide-react" {
   export const Play: any;
   export const Pin: any;
   export const ChevronLeft: any;
+  export const Lock: any;
+  export const CalendarClock: any;
+  export const WifiOff: any;
+  export const Snowflake: any;
 }
 
 declare namespace NodeJS {

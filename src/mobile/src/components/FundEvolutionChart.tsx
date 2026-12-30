@@ -54,10 +54,23 @@ export const FundEvolutionChart = ({
   }, [range, evolution.points.length, fund.subcategory_id]);
 
   const isSavings = fund.category_block === "SAVINGS";
-  const accentHex = isSavings ? "#38BDF8" : "#F59E0B";
-  const accentTextClass = isSavings ? "text-sky-400" : "text-amber-400";
-  const accentSoftBg = isSavings ? "bg-sky-500/15" : "bg-amber-500/15";
-  const accentBorder = isSavings ? "border-sky-500/40" : "border-amber-500/40";
+  const isWants = fund.category_block === "WANTS";
+  const accentHex = isSavings ? "#38BDF8" : isWants ? "#F59E0B" : "#10B981";
+  const accentTextClass = isSavings
+    ? "text-sky-400"
+    : isWants
+    ? "text-amber-400"
+    : "text-emerald-400";
+  const accentSoftBg = isSavings
+    ? "bg-sky-500/15"
+    : isWants
+    ? "bg-amber-500/15"
+    : "bg-emerald-500/15";
+  const accentBorder = isSavings
+    ? "border-sky-500/40"
+    : isWants
+    ? "border-amber-500/40"
+    : "border-emerald-500/40";
 
   const targetAmount = fund.target_amount && fund.target_amount > 0 ? fund.target_amount : 0;
   const points = evolution.points;

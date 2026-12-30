@@ -54,6 +54,7 @@ PERSONAL_CATEGORY_CATALOG: List[Dict[str, Any]] = [
             "Cuota del Coche",
             "Gasolina y Transporte público",
             "Pago de Deudas (Préstamos personales, mínimos de Tarjetas de Crédito)",
+            "Hucha de Necesidades e Imprevistos",
             "Otros Gastos Esenciales",
         ],
     },
@@ -151,14 +152,16 @@ def is_emergency_fund_subcategory(subcategory_or_name: Any) -> bool:
     return "emergencia" in name.strip().lower()
 
 
-_WANTS_RESERVE_KEYWORDS: Tuple[str, ...] = (
+_RESERVE_FUND_KEYWORDS: Tuple[str, ...] = (
     "fondo",
     "hucha",
     "reserva",
     "provisi",
     "vacaciones",
     "viaje",
+    "imprevisto",
 )
+_WANTS_RESERVE_KEYWORDS: Tuple[str, ...] = _RESERVE_FUND_KEYWORDS
 
 JOINT_SAVINGS_SUBCATEGORY_NAME = "Aportación Cuenta Conjunta (Ahorro Futuro)"
 
@@ -178,12 +181,28 @@ def _normalize_text_for_match(raw_text: str) -> str:
     return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
 
 
-def is_wants_reserve_subcategory(subcategory_or_name: Any) -> bool:
-    """Determina si una subcategoría de Deseos representa una hucha o fondo de provisión futura."""
+def _extract_is_fund_flag(obj_or_name: Any) -> bool:
+    """Extrae la marca explícita `is_fund` si viene en un modelo ORM o diccionario."""
+    if isinstance(obj_or_name, str) or obj_or_name is None:
+        return False
+    if isinstance(obj_or_name, dict):
+        return bool(obj_or_name.get("is_fund", False))
+    return bool(getattr(obj_or_name, "is_fund", False))
+
+
+def is_reserve_fund_subcategory(subcategory_or_name: Any) -> bool:
+    """Determina si una subcategoría representa una hucha o fondo de provisión (explícita o por nombre)."""
+    if _extract_is_fund_flag(subcategory_or_name):
+        return True
     norm = _normalize_text_for_match(_extract_object_name(subcategory_or_name))
     if not norm:
         return False
-    return any(keyword in norm for keyword in _WANTS_RESERVE_KEYWORDS)
+    return any(keyword in norm for keyword in _RESERVE_FUND_KEYWORDS)
+
+
+def is_wants_reserve_subcategory(subcategory_or_name: Any) -> bool:
+    """Determina si una subcategoría de Deseos representa una hucha o fondo de provisión futura."""
+    return is_reserve_fund_subcategory(subcategory_or_name)
 
 
 def is_joint_savings_subcategory(subcategory_or_name: Any) -> bool:
@@ -198,15 +217,15 @@ def is_eligible_personal_fund_subcategory(
     subcategory_or_name: Any,
 ) -> bool:
     """
-    Regla canónica de elegibilidad para Estado Fondos / Huchas Personales (Spec 018):
+    Regla canónica de elegibilidad para Estado Fondos / Huchas Personales (Spec 018 / Spec 024):
     - Todas las subcategorías de Ahorro e Inversión, excepto 'Aportación Cuenta Conjunta (Ahorro Futuro)'.
-    - Todas las subcategorías de Deseos clasificadas como Hucha / Fondo de provisión.
+    - Todas las subcategorías de Deseos o Necesidades clasificadas como Hucha / Fondo (por `is_fund=True` o nombre).
     """
     block = classify_category_block(category_or_name)
     if block == CategoryBlock.SAVINGS:
         return not is_joint_savings_subcategory(subcategory_or_name)
-    if block == CategoryBlock.WANTS:
-        return is_wants_reserve_subcategory(subcategory_or_name)
+    if block in (CategoryBlock.WANTS, CategoryBlock.NEEDS):
+        return is_reserve_fund_subcategory(subcategory_or_name)
     return False
 
 

@@ -61,3 +61,43 @@ Ejecución estrictamente **fase a fase** en la rama `feat/spec-024-pautas-barrid
   .\venv\Scripts\pytest -v tests/integration/test_mobile_guidelines_api.py tests/integration/test_mobile_api.py
   .\venv\Scripts\python -m compileall -q src tests
   ```
+
+---
+
+## Fase 3: Refinamiento Contable y UX (`Opción A Evolucionada`) — Huchas en los 3 Bloques, `➕ Nueva Hucha` y Barrido `%` Libre
+
+- **Objetivo**: Incorporar las mejoras acordadas tras la prueba real en móvil: `🧭 Pautas 50/30/20` como pestaña principal + limpieza de `FONDO SEG.`, aviso preventivo en barrido cuando quedan pautas/alto `%` sin asignar, **Barrido Multi-Hucha con Reparto `%` Libre (`100 %`, `80/20`, `50/50` o manual)** en PC y Móvil, subcategoría base `"Hucha de Necesidades e Imprevistos"` y creación directa **`➕ Nueva Hucha`** en los 3 bloques (`Ahorro`, `Deseos`, `Necesidades`) compatible al 100 % con `Spec 022`.
+- **Entregables**:
+  1. **Dominio, BD y Huchas (`constants.py`, `models/categories.py`, `sqlite_db.py`, `schemas/personal_funds.py`, `personal_funds_service.py`, `routers/personal_funds.py`, `routers/mobile.py`)**:
+     - Añadir `"Hucha de Necesidades e Imprevistos"` a `PERSONAL_CATEGORY_CATALOG` (`NEEDS`), columna `is_fund: bool` en `Subcategory` + migración defensiva y sembrado idempotente en `sqlite_db.py`.
+     - Extender `is_eligible_personal_fund_subcategory()` a `NEEDS` (por keyword de reserva o `is_fund=True`), añadir `total_needs_reserves` a `PersonalFundsOverviewResponse` y crear `create_personal_fund()` (`POST /personal-funds` y `POST /api/mobile/personal-funds`).
+  2. **Barrido Multi-Hucha `%` Libre (`schemas/guidelines.py`, `guidelines_application_service.py`, `guidelines_mobile_service.py`)**:
+     - Añadir `allocations: Optional[List[AllocationItem]]` y modo `CUSTOM_SPLIT` en `SweepRequest` / `sweep_month_surplus()`, admitiendo cualquier hucha elegible (`SAVINGS`, `WANTS`, `NEEDS`), respetando Principio 8 (bloqueo de Deseos si FE `< 3 meses`), sincronización con `EmergencyFund` y reversión atómica.
+     - Exponer `all_fund_subcategories` (con su `block`) en `MobileMonthlyGuidelinesResponse`.
+  3. **Frontend PC (`guidelines_view.py`, `personal_funds_view.py`, `api/personal.py`, `api_client.py`)**:
+     - Repartidor `%` libre (`100 %`, `80/20`, `50/50`, manual `1..4` filas) + aviso preventivo de alto `% Sin Asignar` sin pautas en `guidelines_view.py`.
+     - Expander **`➕ Crear Nueva Hucha Personal`** y sección `🛒 Huchas y Provisiones de Necesidades` en `personal_funds_view.py`.
+  4. **Companion Móvil (`GuidelinesModal.tsx`, `PersonalFundsView.tsx`, `offlineEngine.ts`, `api.ts`, `types.ts`, `sw.js v31`)**:
+     - Eliminar `FONDO SEG. 60.0 / 6 m` y `🛡️ 60.0/6m`; invertir pestañas a `🧭 Pautas 50/30/20` (1ª, principal) | `🧹 Cierre y Barrido` (2ª); aviso preventivo con confirmación si queda alto `%` sin pautas; repartidor `%` libre multi-hucha (`100 %`, `80/20`, `50/50`, manual `1..4` filas).
+     - Botón y modal **`➕ Nueva Hucha`** en `PersonalFundsView.tsx` (eligiendo bloque `Ahorro | Deseos | Necesidades`, nombre y meta opcional) + agrupación de los 3 bloques compatible con `FundDetailModal` (Spec 022), recompilando PWA (`sw.js v31`).
+- **Verificación**:
+  ```powershell
+  .\venv\Scripts\pytest -v tests/integration/test_mobile_guidelines_api.py tests/integration/test_personal_funds_api.py tests/unit/test_guidelines_view.py tests/integration/test_guidelines_api.py
+  .\venv\Scripts\python -m compileall -q src tests
+  Set-Location src/mobile; npx tsc --noEmit; npm run build:pwa
+  ```
+
+---
+
+## Estado de Avance (30/12/2026)
+
+| Bloque | Estado |
+| :--- | :--- |
+| Fase 1 — Backend SSOT móvil + margen PC | ✅ Commit `2c96ecd` (67/67 pruebas) |
+| Fase 2 — Móvil `v1.11.0` (`GuidelinesModal`, tarjeta `Mi Mes`, filtro `🧭 Pautas`) | ✅ En árbol de trabajo (sin commit), probado en real por el usuario |
+| Fase 3.1 — Dominio/BD (`is_fund`, Hucha de Necesidades, `create_personal_fund`, `POST /personal-funds` y `/api/mobile/personal-funds`) | ✅ En árbol de trabajo |
+| Fase 3.2 — Barrido `CUSTOM_SPLIT` + `all_fund_subcategories`, `unassigned_percentage`, `has_any_applied_guideline` | ✅ En árbol de trabajo |
+| Fase 3.3 — Frontend PC (`is_fund` en esquema `Subcategory`, repartidor `%`, aviso previo, `➕ Nueva Hucha`, sección Necesidades) | ✅ Completado (29/29 tests unitarios PC en verde) |
+| Fase 3.4 — Móvil (pestañas invertidas, limpieza `FONDO SEG.`, aviso previo, repartidor `%`, `➕ Nueva Hucha`, soporte 3 bloques en `FundDetailModal`/`FundEvolutionChart`/`offlineEngine`, `sw.js v31`) | ✅ Completado |
+| Fase 3.5 — Borrado híbrido seguro de huchas creadas por el usuario (`is_archived`, `is_default_fund`, `DELETE /personal-funds/{id}` y `/api/mobile/personal-funds/{id}`, botón `⚙️` en cabecera de `FundDetailModal`, selector jerárquico Categoría → Hucha destino en traspasos, filtrado de movimientos huérfanos + opción `(eliminada)` en edición Móvil/PC, columna `🗑️` en PC, `v1.11.4` / `code: 30` / `sw.js v34`) | ✅ Completado |
+| Pruebas acotadas, `compileall`, `tsc`, `build:pwa` | ✅ Completado y validado en uso real por el usuario (`v1.11.4` / `code: 30` / `sw.js v34`) |

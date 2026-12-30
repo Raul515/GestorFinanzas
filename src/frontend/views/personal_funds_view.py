@@ -28,6 +28,7 @@ def _render_fund_card(fund: Dict[str, Any]) -> None:
     sid = fund["subcategory_id"]
     name = fund["subcategory_name"]
     is_ef = bool(fund.get("is_emergency_fund", False))
+    is_default_fund = bool(fund.get("is_default_fund", False)) or is_ef
     available = float(fund.get("available_balance", 0.0) or 0.0)
     b_contrib = float(fund.get("budget_contributed", 0.0) or 0.0)
     t_contrib = float(fund.get("tx_contributed", 0.0) or 0.0)
@@ -68,7 +69,7 @@ def _render_fund_card(fund: Dict[str, Any]) -> None:
         else ""
     )
 
-    col_card, col_action = st.columns([5.2, 1.0], gap="medium")
+    col_card, col_action, col_del = st.columns([4.8, 1.0, 0.55], gap="small")
     with col_card:
         st.markdown(
             f"""<div style="background: #1e293b; border: 1px solid {card_border}; border-radius: 10px; padding: 14px; margin-bottom: 8px;">
@@ -118,6 +119,39 @@ def _render_fund_card(fund: Dict[str, Any]) -> None:
                         err = res.get("detail") if isinstance(res, dict) and res.get("detail") else "No se pudo completar la retirada."
                         st.error(err)
 
+    with col_del:
+        if not is_default_fund:
+            with st.popover("🗑️", help="Eliminar hucha", width="stretch"):
+                st.markdown(f"##### 🗑️ Eliminar '{name}'")
+                if available > 0.0:
+                    st.warning(
+                        f"Esta hucha tiene **{available:,.2f} €**. Traspasa o retira primero su saldo "
+                        "hasta dejarla a **0,00 €** antes de eliminarla."
+                    )
+                    st.button(
+                        "Eliminar Hucha",
+                        key=f"pf_del_fund_btn_{sid}",
+                        disabled=True,
+                        width="stretch",
+                    )
+                else:
+                    st.caption(
+                        "Si nunca tuvo movimientos se eliminará definitivamente; si tuvo historial "
+                        "pasado se ocultará conservando intactos tus meses anteriores."
+                    )
+                    if st.button(
+                        "Sí, eliminar hucha",
+                        key=f"pf_del_fund_btn_{sid}",
+                        type="primary",
+                        width="stretch",
+                    ):
+                        ok_del, msg_del = api_client.delete_personal_fund(sid)
+                        if ok_del:
+                            st.toast(msg_del, icon="🗑️")
+                            st.rerun()
+                        else:
+                            st.error(msg_del)
+
     if target > 0.0:
         if is_completed:
             st.markdown(
@@ -134,6 +168,46 @@ def _render_fund_card(fund: Dict[str, Any]) -> None:
             st.caption(f"Progreso: {progress_pct:.1f}% | Faltan {remaining:,.2f} € para alcanzar la meta")
 
     st.markdown("<div style='margin-bottom: 14px;'></div>", unsafe_allow_html=True)
+
+
+_FUND_BLOCK_LABELS: Dict[str, str] = {
+    "SAVINGS": "💎 Ahorro e Inversión (20%)",
+    "WANTS": "🏖️ Deseos y Estilo de vida (30%)",
+    "NEEDS": "🛒 Necesidades Básicas (50%)",
+}
+
+
+def _render_create_fund_expander() -> None:
+    """Formulario para crear una nueva hucha personal en cualquiera de los 3 bloques (Spec 024)."""
+    with st.expander("➕ Crear Nueva Hucha Personal", expanded=False):
+        st.caption(
+            "Crea una hucha con nombre propio (p. ej. *Japón 2027* o *Dentista*). Aparecerá aquí, en Captura "
+            "(PC y Móvil), en las Pautas 50/30/20 y como destino del Barrido de cierre."
+        )
+        with st.form("pf_create_fund_form", clear_on_submit=True):
+            c_name, c_block, c_goal = st.columns([2.2, 2.0, 1.4])
+            with c_name:
+                new_name = st.text_input("Nombre de la hucha", placeholder="Ej. Viaje a Japón 2027", max_chars=80)
+            with c_block:
+                new_block = st.selectbox(
+                    "Bloque 50/30/20",
+                    options=list(_FUND_BLOCK_LABELS.keys()),
+                    format_func=lambda b: _FUND_BLOCK_LABELS.get(b, b),
+                )
+            with c_goal:
+                new_goal = st.number_input("Meta objetivo (€, opcional)", min_value=0.0, value=0.0, step=50.0)
+            submitted = st.form_submit_button("➕ Crear Hucha", type="primary")
+            if submitted:
+                ok, msg, _ = api_client.create_personal_fund(
+                    new_name or "",
+                    block=new_block or "SAVINGS",
+                    target_amount=new_goal if new_goal > 0 else None,
+                )
+                if ok:
+                    st.toast(msg, icon="🐷")
+                    st.rerun()
+                else:
+                    st.error(msg)
 
 
 def render_personal_funds_view() -> None:
@@ -154,7 +228,8 @@ def render_personal_funds_view() -> None:
     ef_status = overview.get("emergency_fund_status")
 
     # 1. KPIs Globales
-    k1, k2, k3, k4 = st.columns(4)
+    total_needs_reserves = float(overview.get("total_needs_reserves", 0.0) or 0.0)
+    k1, k2, k3, k4, k5 = st.columns(5)
     with k1:
         st.metric("Total Disponible en Huchas", f"{float(overview.get('total_available', 0.0)):,.2f} €")
     with k2:
@@ -162,6 +237,8 @@ def render_personal_funds_view() -> None:
     with k3:
         st.metric("Huchas de Deseos", f"{float(overview.get('total_wants_reserves', 0.0)):,.2f} €")
     with k4:
+        st.metric("Huchas de Necesidades", f"{total_needs_reserves:,.2f} €")
+    with k5:
         st.metric("Total Retirado Histórico", f"{float(overview.get('total_withdrawn', 0.0)):,.2f} €")
 
     if ef_status and not ef_status.get("is_completed", False) and float(ef_status.get("target_amount", 0.0) or 0.0) > 0:
@@ -170,7 +247,9 @@ def render_personal_funds_view() -> None:
             f"{ef_status.get('target_months', 3)} meses cubiertos ({ef_status.get('message', '')})"
         )
 
-    # 2. Traspaso Directo entre Huchas
+    # 2. Crear Nueva Hucha (Spec 024) y Traspaso Directo entre Huchas
+    _render_create_fund_expander()
+
     positive_funds = [f for f in funds if float(f.get("available_balance", 0.0) or 0.0) > 0.0]
     if len(funds) >= 2 and positive_funds:
         with st.expander("🔁 Traspasar Saldo entre Fondos / Huchas", expanded=False):
@@ -228,7 +307,8 @@ def render_personal_funds_view() -> None:
 
     # 3. Tarjetas apiladas (una debajo de otra) por bloque
     savings_funds = [f for f in funds if f.get("category_block") == "SAVINGS"]
-    wants_funds = [f for f in funds if f.get("category_block") != "SAVINGS"]
+    wants_funds = [f for f in funds if f.get("category_block") == "WANTS"]
+    needs_funds = [f for f in funds if f.get("category_block") == "NEEDS"]
 
     if savings_funds:
         st.markdown("### 💎 Fondos de Ahorro e Inversión")
@@ -238,6 +318,11 @@ def render_personal_funds_view() -> None:
     if wants_funds:
         st.markdown("### 🏖️ Huchas y Provisiones de Deseos")
         for f in wants_funds:
+            _render_fund_card(f)
+
+    if needs_funds:
+        st.markdown("### 🛒 Huchas y Provisiones de Necesidades")
+        for f in needs_funds:
             _render_fund_card(f)
 
     if not funds:

@@ -457,23 +457,34 @@ def sweep_month_surplus(
     amount: float,
     target_subcategory_id: Optional[int] = None,
     mode: str = "DEFAULT_SAVINGS",
+    allocations: Optional[List[Dict[str, Any]]] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Ejecuta el barrido de fin de mes e invalida la caché anual."""
-    res = http.request(
+    """Ejecuta el barrido de fin de mes (100 %, proporcional o reparto % multi-hucha) e invalida la caché anual."""
+    payload: Dict[str, Any] = {
+        "month_key": month_key,
+        "amount": float(amount or 0.0),
+        "target_subcategory_id": target_subcategory_id,
+        "mode": mode,
+    }
+    if allocations:
+        payload["allocations"] = allocations
+    response = http.request(
         "POST",
         "/guidelines/sweep",
-        json={
-            "month_key": month_key,
-            "amount": float(amount or 0.0),
-            "target_subcategory_id": target_subcategory_id,
-            "mode": mode,
-        },
+        json=payload,
+        raw_response=True,
         default=None,
         log_context="sweep_month_surplus",
     )
-    if res is not None:
+    if response is None:
+        return None
+    status_code = getattr(response, "status_code", None)
+    if status_code == 200:
         http.clear_cache_hook("clear_annual_cache")
-    return res
+        return response.json()
+    if status_code == 400:
+        return {"success": False, "detail": http.safe_error_detail(response, "Barrido rechazado por validación.")}
+    return None
 
 
 def get_monthly_target_adjustments(mes: str) -> Dict[str, Any]:
@@ -528,6 +539,51 @@ def _post_personal_funds_action(
         detail = http.safe_error_detail(response, "Operación rechazada por validación.")
         return {"success": False, "detail": detail}
     return None
+
+
+def create_personal_fund(
+    name: str,
+    block: str = "SAVINGS",
+    target_amount: Optional[float] = None,
+) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+    """Crea una nueva hucha personal en Ahorro, Deseos o Necesidades (Spec 024)."""
+    cleaned = name.strip() if name else ""
+    if not cleaned:
+        return False, "El nombre de la hucha no puede estar vacío.", None
+    response = http.request(
+        "POST",
+        "/personal-funds/",
+        json={"name": cleaned, "block": block, "target_amount": target_amount},
+        raw_response=True,
+        default=None,
+        log_context="create_personal_fund",
+    )
+    if response is None:
+        return False, "No se pudo conectar con el servidor backend.", None
+    if getattr(response, "status_code", None) in (200, 201):
+        http.clear_cache_hook("clear_categories_cache")
+        http.clear_cache_hook("clear_annual_cache")
+        return True, f"Hucha '{cleaned}' creada correctamente.", response.json()
+    return False, http.safe_error_detail(response, "No se pudo crear la hucha."), None
+
+
+def delete_personal_fund(subcategory_id: int) -> Tuple[bool, str]:
+    """Elimina (o archiva si tuvo histórico y ya está a 0 €) una hucha personal creada por el usuario."""
+    response = http.request(
+        "DELETE",
+        f"/personal-funds/{subcategory_id}",
+        raw_response=True,
+        default=None,
+        log_context=f"delete_personal_fund({subcategory_id})",
+    )
+    if response is None:
+        return False, "No se pudo conectar con el servidor backend."
+    if getattr(response, "status_code", None) == 200:
+        http.clear_cache_hook("clear_categories_cache")
+        http.clear_cache_hook("clear_annual_cache")
+        data = response.json()
+        return True, data.get("message", "Hucha eliminada correctamente.")
+    return False, http.safe_error_detail(response, "No se pudo eliminar la hucha.")
 
 
 def get_personal_funds() -> Optional[Dict[str, Any]]:

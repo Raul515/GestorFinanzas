@@ -4,6 +4,7 @@ import {
   FixedCommitmentTemplateItem,
   HistoricalTransactionItem,
   MobileCyclePreviewResponse,
+  MobileMonthlyGuidelinesResponse,
   MobileMonthlySummary,
   MobilePersonalFundsSyncResponse,
   MobileTransaction,
@@ -13,6 +14,7 @@ import {
   OnboardingApplyRequest,
   OnboardingApplyResponse,
   OnboardingStatusResponse,
+  PersonalFundItem,
   PersonalFundsOverviewData,
   QueuedFundMovement,
   SearchResponse,
@@ -609,6 +611,73 @@ export const fetchReceiptBlobUrl = async (imageUrl: string): Promise<string | nu
   }
 };
 
+export const createMobilePersonalFund = async (payload: {
+  name: string;
+  block: "SAVINGS" | "WANTS" | "NEEDS";
+  target_amount?: number | null;
+}): Promise<{ ok: boolean; fund?: PersonalFundItem; errorMessage?: string }> => {
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/personal-funds`,
+      {
+        method: "POST",
+        headers: {
+          ...getCommonHeaders(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      },
+      10000
+    );
+    const body = await res.json().catch(() => ({}));
+    if (res.ok) {
+      return { ok: true, fund: body as PersonalFundItem };
+    }
+    return {
+      ok: false,
+      errorMessage: body.detail || body.message || `Error HTTP ${res.status} al crear la hucha.`,
+    };
+  } catch (err) {
+    console.warn("Error de red en createMobilePersonalFund:", err);
+    return { ok: false, errorMessage: "Sin conexión con el servidor para crear la hucha." };
+  }
+};
+
+export const deleteMobilePersonalFund = async (
+  subcategoryId: number
+): Promise<{
+  ok: boolean;
+  message?: string;
+  deletedMode?: "PHYSICAL" | "ARCHIVED";
+  errorMessage?: string;
+}> => {
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/personal-funds/${subcategoryId}`,
+      {
+        method: "DELETE",
+        headers: getCommonHeaders(),
+      },
+      10000
+    );
+    const body = await res.json().catch(() => ({}));
+    if (res.ok && body?.success) {
+      return {
+        ok: true,
+        message: body.message || "Hucha eliminada correctamente.",
+        deletedMode: body.deleted_mode,
+      };
+    }
+    return {
+      ok: false,
+      errorMessage: body.detail || body.message || `Error HTTP ${res.status} al eliminar la hucha.`,
+    };
+  } catch (err) {
+    console.warn("Error de red en deleteMobilePersonalFund:", err);
+    return { ok: false, errorMessage: "Sin conexión con el servidor para eliminar la hucha." };
+  }
+};
+
 export const fetchMobilePersonalFunds = async (): Promise<PersonalFundsOverviewData | null> => {
   try {
     const res = await fetchWithTimeout(
@@ -932,6 +1001,229 @@ export const resetMobileMonthlyFixedCommitment = async (
     return { ok: false, errorMessage: body.detail || `Error HTTP ${res.status} al restablecer el importe.` };
   } catch (err) {
     console.warn("Error de red en resetMobileMonthlyFixedCommitment:", err);
+    return { ok: false, errorMessage: "Sin conexión con el servidor." };
+  }
+};
+
+// ==============================================================================
+// PAUTAS DETERMINISTAS Y BARRIDO DE CIERRE DE CICLO EN MÓVIL (SPEC 024)
+// ==============================================================================
+
+const GUIDELINES_CACHE_KEY = "gestor_mobile_guidelines_cache";
+
+export const loadCachedMobileGuidelines = (
+  monthStr: string
+): MobileMonthlyGuidelinesResponse | null => {
+  try {
+    const raw = localStorage.getItem(GUIDELINES_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, MobileMonthlyGuidelinesResponse>;
+    return parsed?.[monthStr] || null;
+  } catch {
+    return null;
+  }
+};
+
+export const saveCachedMobileGuidelines = (
+  monthStr: string,
+  payload: MobileMonthlyGuidelinesResponse
+): void => {
+  try {
+    const raw = localStorage.getItem(GUIDELINES_CACHE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, MobileMonthlyGuidelinesResponse>) : {};
+    parsed[monthStr] = payload;
+    // Conservar como máximo los últimos 18 ciclos cacheados
+    const keys = Object.keys(parsed).sort((a, b) => b.localeCompare(a));
+    if (keys.length > 18) {
+      for (const oldKey of keys.slice(18)) {
+        delete parsed[oldKey];
+      }
+    }
+    localStorage.setItem(GUIDELINES_CACHE_KEY, JSON.stringify(parsed));
+  } catch {
+    // Ignorar errores de cuota de almacenamiento
+  }
+};
+
+export const fetchMobileGuidelines = async (
+  monthStr?: string
+): Promise<MobileMonthlyGuidelinesResponse | null> => {
+  try {
+    const q = monthStr ? `?month=${encodeURIComponent(monthStr)}` : "";
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/guidelines${q}`,
+      { headers: getCommonHeaders() },
+      8000
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as MobileMonthlyGuidelinesResponse;
+    if (data?.report?.month_key) {
+      saveCachedMobileGuidelines(data.report.month_key, data);
+    }
+    return data;
+  } catch (err) {
+    console.warn("Error de red en fetchMobileGuidelines:", err);
+    return null;
+  }
+};
+
+export const executeMobileSweep = async (payload: {
+  month_key: string;
+  amount: number;
+  target_subcategory_id?: number | null;
+  mode?: "DEFAULT_SAVINGS" | "INHERIT_STRATEGY" | "CUSTOM_SPLIT";
+  allocations?: Array<{ subcategory_id: number; amount: number; percentage?: number | null }>;
+}): Promise<{ ok: boolean; message?: string; errorMessage?: string }> => {
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/guidelines/sweep`,
+      {
+        method: "POST",
+        headers: {
+          ...getCommonHeaders(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      },
+      10000
+    );
+    const body = await res.json().catch(() => ({}));
+    if (res.ok && body?.success) {
+      return { ok: true, message: body.message || "Barrido ejecutado con éxito." };
+    }
+    return {
+      ok: false,
+      errorMessage: body.detail || body.message || `Error HTTP ${res.status} al ejecutar el barrido.`,
+    };
+  } catch (err) {
+    console.warn("Error de red en executeMobileSweep:", err);
+    return { ok: false, errorMessage: "Sin conexión con el servidor para ejecutar el barrido." };
+  }
+};
+
+export const applyMobileGuidelineStrategy = async (payload: {
+  month_key: string;
+  strategy_type: string;
+  is_partial: boolean;
+  savings_allocations: Array<{ subcategory_id: number; amount: number; percentage?: number | null }>;
+  wants_allocations: Array<{ subcategory_id: number; amount: number; percentage?: number | null }>;
+}): Promise<{ ok: boolean; message?: string; errorMessage?: string }> => {
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/guidelines/apply-strategy`,
+      {
+        method: "POST",
+        headers: {
+          ...getCommonHeaders(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      },
+      10000
+    );
+    const body = await res.json().catch(() => ({}));
+    if (res.ok && body?.success) {
+      return { ok: true, message: body.message || "Estrategia aplicada con éxito." };
+    }
+    return {
+      ok: false,
+      errorMessage: body.detail || body.message || `Error HTTP ${res.status} al aplicar la estrategia.`,
+    };
+  } catch (err) {
+    console.warn("Error de red en applyMobileGuidelineStrategy:", err);
+    return { ok: false, errorMessage: "Sin conexión con el servidor para aplicar la estrategia." };
+  }
+};
+
+export const revertMobileGuidelineStrategy = async (
+  monthKey: string,
+  scenarioType: string
+): Promise<{ ok: boolean; message?: string; errorMessage?: string }> => {
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/guidelines/revert-strategy`,
+      {
+        method: "POST",
+        headers: {
+          ...getCommonHeaders(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ month_key: monthKey, scenario_type: scenarioType }),
+      },
+      10000
+    );
+    const body = await res.json().catch(() => ({}));
+    if (res.ok && body?.success) {
+      return { ok: true, message: body.message || "Acción revertida con éxito." };
+    }
+    return {
+      ok: false,
+      errorMessage: body.detail || body.message || `Error HTTP ${res.status} al deshacer la acción.`,
+    };
+  } catch (err) {
+    console.warn("Error de red en revertMobileGuidelineStrategy:", err);
+    return { ok: false, errorMessage: "Sin conexión con el servidor para revertir la acción." };
+  }
+};
+
+export const compensateMobileDeficit = async (payload: {
+  month_key: string;
+  action_type:
+    | "WANTS_COMPENSATION_NEXT_MONTH"
+    | "WANTS_TARGET_COMPENSATION_NEXT_MONTH"
+    | "NEEDS_ABSORPTION_CURRENT_WANTS"
+    | "FREEZE_WANTS";
+  amount?: number;
+  target_subcategory_id?: number | null;
+  target_subcategory_ids?: number[] | null;
+}): Promise<{ ok: boolean; message?: string; errorMessage?: string }> => {
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/guidelines/compensate-deficit`,
+      {
+        method: "POST",
+        headers: {
+          ...getCommonHeaders(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      },
+      10000
+    );
+    const body = await res.json().catch(() => ({}));
+    if (res.ok && body?.success) {
+      return { ok: true, message: body.message || "Compensación aplicada con éxito." };
+    }
+    return {
+      ok: false,
+      errorMessage: body.detail || body.message || `Error HTTP ${res.status} al aplicar la compensación.`,
+    };
+  } catch (err) {
+    console.warn("Error de red en compensateMobileDeficit:", err);
+    return { ok: false, errorMessage: "Sin conexión con el servidor para aplicar la compensación." };
+  }
+};
+
+export const deleteMobileTargetAdjustment = async (
+  adjustmentId: number
+): Promise<{ ok: boolean; errorMessage?: string }> => {
+  try {
+    const res = await fetchWithTimeout(
+      `${getBaseApiUrl()}/api/mobile/guidelines/target-adjustments/${adjustmentId}`,
+      {
+        method: "DELETE",
+        headers: getCommonHeaders(),
+      },
+      8000
+    );
+    if (res.ok) return { ok: true };
+    const body = await res.json().catch(() => ({}));
+    return {
+      ok: false,
+      errorMessage: body.detail || `Error HTTP ${res.status} al anular el recorte compensatorio.`,
+    };
+  } catch (err) {
+    console.warn("Error de red en deleteMobileTargetAdjustment:", err);
     return { ok: false, errorMessage: "Sin conexión con el servidor." };
   }
 };

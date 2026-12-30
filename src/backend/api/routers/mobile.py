@@ -59,6 +59,8 @@ from backend.domain.schemas.guidelines import (
 )
 from backend.domain.schemas.personal_funds import (
     PersonalFundConfigUpdate,
+    PersonalFundCreateRequest,
+    PersonalFundDeleteResponse,
     PersonalFundsOverviewResponse,
     PersonalFundSummaryItem,
 )
@@ -67,6 +69,7 @@ from backend.services import (
     financial_cycle_service,
     fixed_commitment_service,
     guidelines_application_service,
+    personal_funds_service,
 )
 from backend.services.mobile import guidelines_mobile_service
 from backend.services.mobile_sync_service import MobileSyncService
@@ -491,6 +494,34 @@ def get_mobile_personal_funds(
 ) -> PersonalFundsOverviewResponse:
     """Retorna el estado SSOT de fondos y huchas personales para el cliente móvil."""
     return service.get_mobile_personal_funds_overview(db)
+
+
+@router.post("/personal-funds", response_model=PersonalFundSummaryItem)
+def create_mobile_personal_fund_endpoint(
+    payload: PersonalFundCreateRequest,
+    db: Session = Depends(get_db),
+    _auth: str = Depends(verify_mobile_token),
+) -> PersonalFundSummaryItem:
+    """Crea una nueva hucha personal desde el móvil en el bloque elegido (`SAVINGS`, `WANTS`, `NEEDS`)."""
+    try:
+        return personal_funds_service.create_personal_fund(db, payload)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/personal-funds/{subcategory_id}", response_model=PersonalFundDeleteResponse)
+def delete_mobile_personal_fund_endpoint(
+    subcategory_id: int,
+    db: Session = Depends(get_db),
+    _auth: str = Depends(verify_mobile_token),
+) -> PersonalFundDeleteResponse:
+    """Elimina o archiva de forma segura una hucha personal creada por el usuario desde el móvil."""
+    try:
+        return personal_funds_service.delete_personal_fund(db, subcategory_id)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/personal-funds/sync", response_model=MobilePersonalFundsSyncResponse)

@@ -1020,7 +1020,10 @@ def test_render_80_20_filters_only_wants_reserve_subcategories(
         c for c in mock_selectbox.call_args_list if c[1].get("key") == "wants_single_2026-01_0"
     )
     assert wants_sb_call[1]["options"] == [22]  # Solo Hucha de Ocio; excluye Tomar algo y Comer fuera
-    assert mock_checkbox.called is False  # Con < 2 huchas no ofrece dividir
+    split_checkbox_calls = [
+        c for c in mock_checkbox.call_args_list if str(c[1].get("key", "")).startswith("chk_split_")
+    ]
+    assert split_checkbox_calls == []  # Con < 2 huchas no ofrece dividir
 
     # Sin ninguna Hucha/Fondo en Deseos -> deshabilita 80/20 con aviso
     mock_button.reset_mock()
@@ -1202,3 +1205,173 @@ def test_pc_sweep_margin_selector_dispatches_discounted_amount(
 
 
 
+
+def test_build_sweep_split_allocations_and_fund_options_principle_8():
+    """Spec 024: reparto al céntimo (última fila absorbe redondeo) y huchas destino en 3 bloques con Principio 8."""
+    from frontend.services.guidelines_view import build_sweep_fund_options, build_sweep_split_allocations
+
+    allocs = build_sweep_split_allocations(100.01, [(30, 50.0), (22, 50.0)])
+    assert [a["subcategory_id"] for a in allocs] == [30, 22]
+    assert round(sum(a["amount"] for a in allocs), 2) == 100.01
+    assert [a["percentage"] for a in allocs] == [50.0, 50.0]
+
+    allocs_3 = build_sweep_split_allocations(90.0, [(1, 33.3), (2, 33.3), (3, 33.4)])
+    assert round(sum(a["amount"] for a in allocs_3), 2) == 90.0
+
+    savings = [
+        {"id": 30, "nombre": "Fondo de emergencia"},
+        {"id": 31, "nombre": "Aportación Cuenta Conjunta (Ahorro Futuro)"},
+    ]
+    wants = [{"id": 22, "nombre": "Hucha de Ocio"}]
+    needs = [{"id": 12, "nombre": "Hucha de Necesidades e Imprevistos"}]
+
+    opts_incomplete = build_sweep_fund_options(savings, wants, needs, is_ef_completed=False)
+    assert list(opts_incomplete.keys()) == [30, 12]  # Sin Deseos (Principio 8) ni puente conjunto
+    opts_complete = build_sweep_fund_options(savings, wants, needs, is_ef_completed=True)
+    assert list(opts_complete.keys()) == [30, 22, 12]
+    assert "(Necesidades)" in opts_complete[12]
+
+
+_SPLIT_CATS = [
+    {"id": 1, "nombre": "Necesidades Básicas", "tipo": "gasto"},
+    {"id": 2, "nombre": "Deseos y Estilo de vida", "tipo": "gasto"},
+    {"id": 3, "nombre": "Ahorro e Inversión", "tipo": "ahorro"},
+]
+_SPLIT_SUBCATS = [
+    {"id": 10, "nombre": "Alquiler", "categoria_id": 1},
+    {"id": 12, "nombre": "Taller y Revisión", "categoria_id": 1, "is_fund": True},
+    {"id": 22, "nombre": "Hucha de Ocio", "categoria_id": 2},
+    {"id": 30, "nombre": "Fondo de emergencia", "categoria_id": 3},
+]
+
+
+def _cols_factory(spec, **_kw):
+    n = spec if isinstance(spec, int) else len(spec)
+    return [MagicMock(__enter__=lambda self: self, __exit__=lambda self, *a: None) for _ in range(n)]
+
+
+@patch("streamlit.expander")
+@patch("streamlit.markdown")
+@patch("streamlit.columns")
+@patch("streamlit.caption")
+@patch("streamlit.warning")
+@patch("streamlit.checkbox")
+@patch("streamlit.radio")
+@patch("streamlit.button")
+@patch("streamlit.selectbox")
+@patch("streamlit.toast")
+@patch("streamlit.rerun")
+def test_pc_sweep_custom_split_50_50_dispatches_allocations(
+    mock_rerun,
+    mock_toast,
+    mock_selectbox,
+    mock_button,
+    mock_radio,
+    mock_checkbox,
+    mock_warning,
+    mock_caption,
+    mock_cols,
+    mock_markdown,
+    mock_expander,
+):
+    """Spec 024: preset 50/50 envía CUSTOM_SPLIT con 2 huchas y la hucha NEEDS con is_fund aparece como destino."""
+    mock_expander.return_value.__enter__.return_value = MagicMock()
+    mock_cols.side_effect = _cols_factory
+    mock_checkbox.return_value = True
+    mock_radio.side_effect = lambda label, options, **kw: (
+        "SPLIT_50_50" if kw.get("key", "").startswith("sweep_split_preset_") else options[0]
+    )
+    mock_selectbox.side_effect = lambda label, options, **kw: options[kw.get("index", 0) or 0]
+    mock_button.side_effect = lambda label, **kw: kw.get("key") == "btn_sweep_split_sweep_target_trad_2025-10"
+
+    api_mock = MagicMock()
+    api_mock.sweep_month_surplus.return_value = {"success": True}
+
+    report = evaluate_monthly_guidelines(
+        month_key="2025-10",
+        month_name="Octubre",
+        real_income=2000.0,
+        budget_income=2000.0,
+        real_needs=1000.0,
+        real_wants=600.0,
+        real_savings=200.0,  # 200 € sin asignar
+        safety_status={"is_completed": True, "coverage_months": 3.0, "target_months": 3.0},
+    )
+    report.is_cycle_end_window = True
+
+    render_monthly_guidelines_expander(
+        report, expanded=True, subcategories=_SPLIT_SUBCATS, categories=_SPLIT_CATS, api_client=api_mock
+    )
+
+    preset_radio = next(c for c in mock_radio.call_args_list if c[1].get("key", "").startswith("sweep_split_preset_"))
+    assert preset_radio[1]["options"] == ["SINGLE", "SPLIT_50_50", "SPLIT_80_20", "CUSTOM"]
+    split_selects = [c for c in mock_selectbox.call_args_list if c[1].get("key", "").startswith("sweep_split_sub_")]
+    assert split_selects and split_selects[0][1]["options"] == [30, 22, 12]
+
+    api_mock.sweep_month_surplus.assert_called_once_with(
+        "2025-10",
+        200.0,
+        mode="CUSTOM_SPLIT",
+        allocations=[
+            {"subcategory_id": 30, "amount": 100.0, "percentage": 50.0},
+            {"subcategory_id": 22, "amount": 100.0, "percentage": 50.0},
+        ],
+    )
+
+
+@patch("streamlit.expander")
+@patch("streamlit.markdown")
+@patch("streamlit.columns")
+@patch("streamlit.caption")
+@patch("streamlit.warning")
+@patch("streamlit.checkbox")
+@patch("streamlit.radio")
+@patch("streamlit.button")
+@patch("streamlit.selectbox")
+def test_pc_pre_sweep_warning_requires_explicit_confirmation(
+    mock_selectbox,
+    mock_button,
+    mock_radio,
+    mock_checkbox,
+    mock_warning,
+    mock_caption,
+    mock_cols,
+    mock_markdown,
+    mock_expander,
+):
+    """Spec 024: con >= 15 % sin asignar y sin pautas aplicadas, el barrido exige confirmación explícita."""
+    mock_expander.return_value.__enter__.return_value = MagicMock()
+    mock_cols.side_effect = _cols_factory
+    mock_checkbox.return_value = False
+    mock_radio.side_effect = lambda label, options, **kw: options[kw.get("index", 0) or 0]
+    mock_selectbox.side_effect = lambda label, options, **kw: options[kw.get("index", 0) or 0]
+    mock_button.side_effect = lambda label, **kw: kw.get("key") == "btn_sweep_2026-01"
+
+    api_mock = MagicMock()
+    report = evaluate_monthly_guidelines(
+        month_key="2026-01",
+        month_name="Enero",
+        real_income=2000.0,
+        budget_income=2000.0,
+        real_needs=700.0,
+        real_wants=400.0,
+        real_savings=400.0,  # 500 € sin asignar (25 %)
+        safety_status={"is_completed": False, "coverage_months": 1.0, "target_months": 3.0},
+    )
+    report.is_cycle_end_window = True
+
+    render_monthly_guidelines_expander(
+        report, expanded=True, subcategories=_SPLIT_SUBCATS, categories=_SPLIT_CATS, api_client=api_mock
+    )
+
+    warn_text = " ".join(str(c[0][0]) for c in mock_warning.call_args_list if c[0])
+    assert "Antes de barrer" in warn_text
+    assert "25.0 %" in warn_text
+    confirm_calls = [c for c in mock_checkbox.call_args_list if c[1].get("key") == "chk_confirm_direct_sweep_2026-01"]
+    assert len(confirm_calls) == 1
+    # FE incompleto: Hucha de Ocio (Deseos) excluida como destino, Necesidades sí
+    preset_radio = next(c for c in mock_radio.call_args_list if c[1].get("key", "").startswith("sweep_split_preset_"))
+    assert preset_radio is not None
+    sweep_btn = next(c for c in mock_button.call_args_list if c[1].get("key") == "btn_sweep_2026-01")
+    assert sweep_btn[1].get("disabled") is True
+    api_mock.sweep_month_surplus.assert_not_called()

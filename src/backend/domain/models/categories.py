@@ -1,5 +1,5 @@
 from typing import TYPE_CHECKING
-from sqlalchemy import String, ForeignKey
+from sqlalchemy import Boolean, String, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.ext.hybrid import hybrid_property
 from .base import Base
@@ -53,6 +53,8 @@ class Subcategory(Base):
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     name: Mapped[str] = mapped_column(String, index=True)
     category_id: Mapped[int] = mapped_column(ForeignKey("categories.id"))
+    is_fund: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_archived: Mapped[bool] = mapped_column(Boolean, default=False)
 
     category: Mapped["Category"] = relationship("Category", back_populates="subcategories")
     budgets: Mapped[list["MonthlyBudget"]] = relationship("MonthlyBudget", back_populates="subcategory")

@@ -8,11 +8,13 @@ import {
   CheckCircle2,
   Clock,
   Plus,
+  Settings,
   ShieldAlert,
   Sparkles,
   Target,
   Trash2,
   TrendingUp,
+  X,
   Zap,
 } from "lucide-react";
 import {
@@ -44,8 +46,12 @@ interface FundDetailModalProps {
   queuedMovements: QueuedFundMovement[];
   monthlySummary?: MobileMonthlySummary | null;
   monthlySummariesMap?: Record<string, MobileMonthlySummary>;
+  isServerOnline: boolean;
   onClose: () => void;
   onContributeFund: (tx: MobileTransaction) => void;
+  onDeleteFund: (
+    subcategoryId: number
+  ) => Promise<{ ok: boolean; message?: string; errorMessage?: string }>;
   onQueueMovement: (
     payload: Omit<QueuedFundMovement, "event_id" | "created_at_utc" | "status">
   ) => void;
@@ -60,6 +66,13 @@ const PANES = [
 ] as const;
 
 type ActionKind = "contribute" | "withdraw" | "transfer" | "goal";
+type FundBlockKey = "NEEDS" | "WANTS" | "SAVINGS";
+
+const FUND_BLOCK_OPTIONS: ReadonlyArray<{ key: FundBlockKey; label: string }> = [
+  { key: "NEEDS", label: "🛒 Necesidades" },
+  { key: "WANTS", label: "🏖️ Deseos" },
+  { key: "SAVINGS", label: "💎 Ahorro" },
+];
 
 const LEDGER_LABELS: Record<string, { badge: string; tone: string }> = {
   ADJUSTMENT: { badge: "🔧 Saldo inicial / ajuste", tone: "text-slate-300" },
@@ -80,8 +93,10 @@ export const FundDetailModal = ({
   queuedMovements,
   monthlySummary,
   monthlySummariesMap,
+  isServerOnline,
   onClose,
   onContributeFund,
+  onDeleteFund,
   onQueueMovement,
   onDismissQueueItem,
   onDeleteServerMovement,
@@ -92,9 +107,20 @@ export const FundDetailModal = ({
   const [amountInput, setAmountInput] = useState("");
   const [dateInput, setDateInput] = useState(() => getLocalDateString());
   const [descInput, setDescInput] = useState("");
+  const [toBlock, setToBlock] = useState<FundBlockKey>(() => {
+    const others = allFunds.filter((f) => f.subcategory_id !== fund.subcategory_id);
+    const sameBlock = others.find((f) => f.category_block === fund.category_block);
+    const first = sameBlock || others[0];
+    if (first?.category_block === "NEEDS" || first?.category_block === "WANTS" || first?.category_block === "SAVINGS") {
+      return first.category_block;
+    }
+    return "SAVINGS";
+  });
   const [toFundId, setToFundId] = useState<number>(() => {
-    const alt = allFunds.find((f) => f.subcategory_id !== fund.subcategory_id);
-    return alt ? alt.subcategory_id : 0;
+    const others = allFunds.filter((f) => f.subcategory_id !== fund.subcategory_id);
+    const sameBlock = others.find((f) => f.category_block === fund.category_block);
+    const first = sameBlock || others[0];
+    return first ? first.subcategory_id : 0;
   });
   const [goalInput, setGoalInput] = useState(() =>
     fund.target_amount && fund.target_amount > 0 ? String(fund.target_amount) : ""
@@ -102,18 +128,62 @@ export const FundDetailModal = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [justCelebrated, setJustCelebrated] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [confirmDeleteStep, setConfirmDeleteStep] = useState(false);
+  const [deletingFund, setDeletingFund] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const touchStartXRef = useRef<number | null>(null);
 
+  const canManageDelete = !fund.is_default_fund && !fund.is_emergency_fund;
+  const hasPendingQueueForFund = useMemo(
+    () =>
+      queuedMovements.some(
+        (m) =>
+          m.status === "PENDING_SYNC" &&
+          (m.subcategory_id === fund.subcategory_id || m.to_subcategory_id === fund.subcategory_id)
+      ),
+    [queuedMovements, fund.subcategory_id]
+  );
+
   const isSavings = fund.category_block === "SAVINGS";
+  const isWants = fund.category_block === "WANTS";
   const target = fund.target_amount && fund.target_amount > 0 ? fund.target_amount : 0;
   const isCompleted = target > 0 && fund.available_balance >= target;
   const progressPct = Math.min(100, Math.max(0, Number(fund.progress_percentage || 0)));
   const remainingToGoal = target > 0 ? Math.max(0, Math.round((target - fund.available_balance) * 100) / 100) : 0;
 
-  const accentText = isSavings ? "text-sky-400" : "text-amber-400";
-  const accentBgSoft = isSavings ? "bg-sky-500/15" : "bg-amber-500/15";
-  const accentBorder = isSavings ? "border-sky-500/40" : "border-amber-500/40";
-  const accentDot = isSavings ? "bg-sky-400" : "bg-amber-400";
+  const accentText = isSavings
+    ? "text-sky-400"
+    : isWants
+    ? "text-amber-400"
+    : "text-emerald-400";
+  const accentBgSoft = isSavings
+    ? "bg-sky-500/15"
+    : isWants
+    ? "bg-amber-500/15"
+    : "bg-emerald-500/15";
+  const accentBorder = isSavings
+    ? "border-sky-500/40"
+    : isWants
+    ? "border-amber-500/40"
+    : "border-emerald-500/40";
+  const accentDot = isSavings
+    ? "bg-sky-400"
+    : isWants
+    ? "bg-amber-400"
+    : "bg-emerald-400";
+  const accentBar = isCompleted
+    ? "bg-gradient-to-r from-emerald-400 to-teal-300"
+    : isSavings
+    ? "bg-sky-400"
+    : isWants
+    ? "bg-amber-400"
+    : "bg-emerald-400";
+  const blockLabel = isSavings
+    ? "Ahorro (20%)"
+    : isWants
+    ? "Deseos (30%)"
+    : "Necesidades (50%)";
 
   // Mantener meta sincronizada si cambia externamente
   useEffect(() => {
@@ -122,11 +192,38 @@ export const FundDetailModal = ({
     }
   }, [fund.target_amount, activeAction]);
 
-  // Otros fondos disponibles para Traspasar
+  // Otros fondos disponibles para Traspasar agrupados por categoría (Necesidades / Deseos / Ahorro)
   const otherFunds = useMemo(
     () => allFunds.filter((f) => f.subcategory_id !== fund.subcategory_id),
     [allFunds, fund.subcategory_id]
   );
+
+  const availableTargetBlocks = useMemo(
+    () =>
+      FUND_BLOCK_OPTIONS.filter((opt) =>
+        otherFunds.some((f) => f.category_block === opt.key)
+      ),
+    [otherFunds]
+  );
+
+  const filteredTargetFunds = useMemo(
+    () => otherFunds.filter((f) => f.category_block === toBlock),
+    [otherFunds, toBlock]
+  );
+
+  useEffect(() => {
+    if (availableTargetBlocks.length === 0) return;
+    if (!availableTargetBlocks.some((b) => b.key === toBlock)) {
+      const nextBlock = availableTargetBlocks[0].key;
+      setToBlock(nextBlock);
+      const nextFirst = otherFunds.find((f) => f.category_block === nextBlock);
+      setToFundId(nextFirst ? nextFirst.subcategory_id : 0);
+      return;
+    }
+    if (!filteredTargetFunds.some((f) => f.subcategory_id === toFundId)) {
+      setToFundId(filteredTargetFunds[0]?.subcategory_id ?? 0);
+    }
+  }, [availableTargetBlocks, filteredTargetFunds, otherFunds, toBlock, toFundId]);
 
   // Aviso preventivo del techo del 30% de Deseos al usar + Aportar en una hucha de Deseos
   const parsedContributeAmt = activeAction === "contribute" ? parseDecimalInput(amountInput) : 0;
@@ -136,7 +233,7 @@ export const FundDetailModal = ({
   const wantsBudget = activeCycleSummary?.wants?.budget || 0;
   const currentWantsSpent = activeCycleSummary?.wants?.spent || 0;
   const wantsOverLimitWarning =
-    !isSavings &&
+    isWants &&
     activeAction === "contribute" &&
     parsedContributeAmt > 0 &&
     wantsBudget > 0 &&
@@ -352,14 +449,31 @@ export const FundDetailModal = ({
           <span>Volver</span>
         </button>
 
-        <div className="text-right min-w-0">
-          <div className={`text-xs font-black truncate ${accentText}`}>
-            🎯 {fund.subcategory_name}
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="text-right min-w-0">
+            <div className={`text-xs font-black truncate ${accentText}`}>
+              🎯 {fund.subcategory_name}
+            </div>
+            <div className="text-[10.5px] text-slate-400 font-semibold font-mono">
+              {formatEuro(fund.available_balance)}
+              {target > 0 ? ` / ${formatEuro(target)}` : ""}
+            </div>
           </div>
-          <div className="text-[10.5px] text-slate-400 font-semibold font-mono">
-            {formatEuro(fund.available_balance)}
-            {target > 0 ? ` / ${formatEuro(target)}` : ""}
-          </div>
+          {canManageDelete && (
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteError(null);
+                setConfirmDeleteStep(false);
+                setIsSettingsOpen(true);
+              }}
+              className="p-2 rounded-xl bg-slate-800/80 border border-white/[0.08] text-slate-300 hover:text-slate-100 active:scale-95 shrink-0"
+              title="Ajustes de la hucha"
+              aria-label="Ajustes de la hucha"
+            >
+              <Settings className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </header>
 
@@ -443,13 +557,7 @@ export const FundDetailModal = ({
                 <div className="mt-3 space-y-1.5">
                   <div className="w-full h-2 rounded-full bg-[#070B12] overflow-hidden border border-white/[0.06]">
                     <div
-                      className={`h-full rounded-full transition-all duration-500 ${
-                        isCompleted
-                          ? "bg-gradient-to-r from-emerald-400 to-teal-300"
-                          : isSavings
-                          ? "bg-sky-400"
-                          : "bg-amber-400"
-                      }`}
+                      className={`h-full rounded-full transition-all duration-500 ${accentBar}`}
                       style={{ width: `${progressPct}%` }}
                     />
                   </div>
@@ -535,23 +643,46 @@ export const FundDetailModal = ({
                 </div>
               )}
 
-              {/* Selector de hucha destino para Traspasar */}
+              {/* Selector jerárquico Categoría -> Hucha destino para Traspasar */}
               {activeAction === "transfer" && (
-                <div>
-                  <label className="block text-[10.5px] text-slate-400 font-semibold mb-1">
-                    Hucha destino
-                  </label>
-                  <select
-                    value={toFundId}
-                    onChange={(e: ChangeEvent<HTMLSelectElement>) => setToFundId(Number(e.target.value))}
-                    className="w-full rounded-xl bg-[#070B12] border border-white/[0.10] px-3 py-2 text-xs text-slate-100"
-                  >
-                    {otherFunds.map((f) => (
-                      <option key={f.subcategory_id} value={f.subcategory_id}>
-                        {f.subcategory_name} ({formatEuro(f.available_balance)})
-                      </option>
-                    ))}
-                  </select>
+                <div className="space-y-2">
+                  <div>
+                    <label className="block text-[10.5px] text-slate-400 font-semibold mb-1">
+                      Categoría de la hucha
+                    </label>
+                    <select
+                      value={toBlock}
+                      onChange={(e: ChangeEvent<HTMLSelectElement>) => {
+                        const nextBlock = e.target.value as FundBlockKey;
+                        setToBlock(nextBlock);
+                        const firstInBlock = otherFunds.find((f) => f.category_block === nextBlock);
+                        setToFundId(firstInBlock ? firstInBlock.subcategory_id : 0);
+                      }}
+                      className="w-full rounded-xl bg-[#070B12] border border-white/[0.10] px-3 py-2 text-xs text-slate-100"
+                    >
+                      {availableTargetBlocks.map((opt) => (
+                        <option key={opt.key} value={opt.key}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] text-slate-400 font-semibold mb-1">
+                      Hucha destino
+                    </label>
+                    <select
+                      value={toFundId}
+                      onChange={(e: ChangeEvent<HTMLSelectElement>) => setToFundId(Number(e.target.value))}
+                      className="w-full rounded-xl bg-[#070B12] border border-white/[0.10] px-3 py-2 text-xs text-slate-100"
+                    >
+                      {filteredTargetFunds.map((f) => (
+                        <option key={f.subcategory_id} value={f.subcategory_id}>
+                          {f.subcategory_name} ({formatEuro(f.available_balance)})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               )}
 
@@ -637,7 +768,7 @@ export const FundDetailModal = ({
                   {activeAction === "contribute" && (
                     <p className="text-[10px] text-slate-400 leading-snug">
                       Se registra como aportación real del ciclo en{" "}
-                      <strong>{isSavings ? "Ahorro (20%)" : "Deseos (30%)"}</strong>, actualizando
+                      <strong>{blockLabel}</strong>, actualizando
                       esta hucha y tu resumen de Mi Mes.
                     </p>
                   )}
@@ -913,6 +1044,164 @@ export const FundDetailModal = ({
           </div>
         )}
       </div>
+
+      {/* Panel de Ajustes de Hucha (solo huchas creadas por el usuario) */}
+      {isSettingsOpen && canManageDelete && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3">
+          <div className="w-full max-w-sm rounded-2xl bg-[#0F172A] border border-slate-700 p-4 space-y-3 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-sm font-black text-slate-100 truncate">
+                  ⚙️ Ajustes de la Hucha
+                </h3>
+                <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                  {fund.subcategory_name} ·{" "}
+                  <span className="font-mono font-bold text-slate-200">
+                    {formatEuro(fund.available_balance)}
+                  </span>
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={deletingFund}
+                onClick={() => setIsSettingsOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-200 disabled:opacity-40"
+                aria-label="Cerrar ajustes"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {fund.available_balance > 0 ? (
+              <div className="space-y-2.5">
+                <div className="rounded-xl bg-amber-500/10 border border-amber-500/35 p-3 flex items-start gap-2 text-[11px] text-amber-200 leading-snug">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    Para eliminar esta hucha primero debe quedar a{" "}
+                    <strong>{formatEuro(0)}</strong>. Actualmente contiene{" "}
+                    <strong className="font-mono">{formatEuro(fund.available_balance)}</strong>.
+                  </span>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  {otherFunds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsSettingsOpen(false);
+                        setPaneIndex(0);
+                        switchAction("transfer");
+                        setAmountInput(String(fund.available_balance));
+                      }}
+                      className="w-full py-2.5 px-3 rounded-xl bg-sky-500/15 border border-sky-500/40 text-sky-200 text-xs font-extrabold flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                    >
+                      <ArrowRightLeft className="w-3.5 h-3.5" />
+                      <span>Traspasar saldo a otra hucha</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSettingsOpen(false);
+                      setPaneIndex(0);
+                      switchAction("withdraw");
+                      setAmountInput(String(fund.available_balance));
+                    }}
+                    className="w-full py-2.5 px-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs font-extrabold flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                    <span>Retirar saldo</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  disabled
+                  className="w-full py-2.5 rounded-xl bg-slate-800/70 border border-white/[0.06] text-slate-500 text-xs font-bold flex items-center justify-center gap-1.5 cursor-not-allowed"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Eliminar Hucha</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {!isServerOnline && (
+                  <div className="rounded-xl bg-amber-500/10 border border-amber-500/35 p-2.5 text-[11px] text-amber-200">
+                    Necesitas conexión con el servidor para eliminar esta hucha.
+                  </div>
+                )}
+                {hasPendingQueueForFund && (
+                  <div className="rounded-xl bg-amber-500/10 border border-amber-500/35 p-2.5 text-[11px] text-amber-200">
+                    Hay movimientos pendientes de sincronizar en esta hucha. Sincroniza antes de eliminarla.
+                  </div>
+                )}
+                <div className="rounded-xl bg-slate-900/90 border border-white/[0.08] p-3 text-[11px] text-slate-300 leading-snug">
+                  Si esta hucha nunca tuvo movimientos se eliminará definitivamente. Si tuvo
+                  historial pasado, desaparecerá de tus huchas activas y de Captura conservando
+                  intactos tus meses anteriores.
+                </div>
+
+                {deleteError && (
+                  <div className="rounded-xl bg-rose-500/15 border border-rose-500/40 px-3 py-2 text-[11px] text-rose-200 font-medium">
+                    {deleteError}
+                  </div>
+                )}
+
+                {!confirmDeleteStep ? (
+                  <button
+                    type="button"
+                    disabled={!isServerOnline || hasPendingQueueForFund || deletingFund}
+                    onClick={() => setConfirmDeleteStep(true)}
+                    className="w-full py-2.5 rounded-xl bg-rose-500/20 border border-rose-500/50 text-rose-200 text-xs font-extrabold flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Eliminar Hucha</span>
+                  </button>
+                ) : (
+                  <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/45 space-y-2">
+                    <div className="text-[11px] text-rose-100 font-semibold leading-snug">
+                      ¿Confirmas eliminar <strong>{fund.subcategory_name}</strong>?
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        disabled={deletingFund}
+                        onClick={() => setConfirmDeleteStep(false)}
+                        className="py-2 rounded-lg bg-slate-900 border border-white/[0.1] text-slate-300 text-[11px] font-bold"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingFund}
+                        onClick={async () => {
+                          setDeleteError(null);
+                          setDeletingFund(true);
+                          try {
+                            const res = await onDeleteFund(fund.subcategory_id);
+                            if (!res.ok) {
+                              setDeleteError(res.errorMessage || "No se pudo eliminar la hucha.");
+                              return;
+                            }
+                            triggerHaptic(20);
+                            setIsSettingsOpen(false);
+                            onClose();
+                          } finally {
+                            setDeletingFund(false);
+                          }
+                        }}
+                        className="py-2 rounded-lg bg-rose-500 text-white text-[11px] font-black disabled:opacity-50"
+                      >
+                        {deletingFund ? "Eliminando..." : "Sí, eliminar"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

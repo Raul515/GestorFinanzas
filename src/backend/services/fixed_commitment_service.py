@@ -746,8 +746,8 @@ def create_template(
         .filter(cat_models.Subcategory.id == payload.subcategory_id)
         .first()
     )
-    if not sub:
-        raise ValueError(f"La subcategoría {payload.subcategory_id} no existe.")
+    if not sub or bool(getattr(sub, "is_archived", False)):
+        raise ValueError(f"La subcategoría {payload.subcategory_id} no existe o está archivada.")
 
     today = target_date or datetime.date.today()
     current_ym = resolve_current_cycle_key(db, today)
@@ -818,8 +818,8 @@ def update_template(
             .filter(cat_models.Subcategory.id == payload.subcategory_id)
             .first()
         )
-        if not sub_exists:
-            raise ValueError(f"La subcategoría {payload.subcategory_id} no existe.")
+        if not sub_exists or bool(getattr(sub_exists, "is_archived", False)):
+            raise ValueError(f"La subcategoría {payload.subcategory_id} no existe o está archivada.")
 
     today = target_date or datetime.date.today()
     current_ym = resolve_current_cycle_key(db, today)

@@ -219,8 +219,10 @@ class MobileGuidelineSubcategoryOption(BaseModel):
     name: str
     category_id: int
     category_name: str
+    block: str = "SAVINGS"
     is_emergency_fund: bool = False
     is_wants_reserve: bool = False
+    is_eligible_fund: bool = False
 
 
 class MobileMonthlyGuidelinesResponse(BaseModel):
@@ -231,6 +233,8 @@ class MobileMonthlyGuidelinesResponse(BaseModel):
     is_future_cycle: bool = False
     is_sweep_allowed: bool = False
     is_sweep_ready: bool = False
+    unassigned_percentage: float = 0.0
+    has_any_applied_guideline: bool = False
     days_until_sweep_window: int = 0
     days_until_cycle_end: int = 0
     sweep_window_start_date: Optional[str] = None
@@ -238,6 +242,7 @@ class MobileMonthlyGuidelinesResponse(BaseModel):
     savings_subcategories: List[MobileGuidelineSubcategoryOption] = Field(default_factory=list)
     wants_subcategories: List[MobileGuidelineSubcategoryOption] = Field(default_factory=list)
     reserve_wants_subcategories: List[MobileGuidelineSubcategoryOption] = Field(default_factory=list)
+    all_fund_subcategories: List[MobileGuidelineSubcategoryOption] = Field(default_factory=list)
     emergency_fund_subcategory_id: Optional[int] = None
     current_month_target_adjustments: MonthlyTargetAdjustmentsResponse
     next_month_target_adjustments: MonthlyTargetAdjustmentsResponse

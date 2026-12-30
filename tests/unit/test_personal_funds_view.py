@@ -63,6 +63,55 @@ def test_personal_funds_client_methods_and_http_400_handling():
         assert "Saldo insuficiente" in msg_bad
 
 
+def test_create_personal_fund_client_success_validation_and_http_400():
+    """Spec 024: crea huchas en cualquier bloque y propaga errores de validación legibles."""
+    ok_empty, msg_empty, data_empty = api_client.create_personal_fund("   ", block="NEEDS")
+    assert ok_empty is False
+    assert "vacío" in msg_empty
+    assert data_empty is None
+
+    mock_created = MagicMock()
+    mock_created.status_code = 200
+    mock_created.json.return_value = {"subcategory_id": 77, "subcategory_name": "Dentista", "category_block": "NEEDS"}
+    with patch.object(api_client._session, "post", return_value=mock_created) as mock_post:
+        ok, msg, data = api_client.create_personal_fund(" Dentista ", block="NEEDS", target_amount=300.0)
+        assert ok is True
+        assert "Dentista" in msg
+        assert data is not None and data["subcategory_id"] == 77
+        sent = mock_post.call_args[1]["json"]
+        assert sent == {"name": "Dentista", "block": "NEEDS", "target_amount": 300.0}
+        assert "/personal-funds/" in mock_post.call_args[0][0]
+
+    mock_dup = MagicMock()
+    mock_dup.status_code = 400
+    mock_dup.json.return_value = {"detail": "Ya existe una hucha llamada 'Dentista'."}
+    with patch.object(api_client._session, "post", return_value=mock_dup):
+        ok_dup, msg_dup, data_dup = api_client.create_personal_fund("Dentista", block="NEEDS")
+        assert ok_dup is False
+        assert "Ya existe" in msg_dup
+        assert data_dup is None
+
+
+def test_delete_personal_fund_client_success_and_http_400():
+    """Spec 024 RF-7: cliente PC para DELETE /personal-funds/{id}."""
+    mock_ok = MagicMock()
+    mock_ok.status_code = 200
+    mock_ok.json.return_value = {"success": True, "deleted_mode": "PHYSICAL", "message": "Hucha eliminada."}
+    with patch.object(api_client._session, "delete", return_value=mock_ok) as mock_del:
+        ok, msg = api_client.delete_personal_fund(42)
+        assert ok is True
+        assert "eliminada" in msg
+        assert "/personal-funds/42" in mock_del.call_args[0][0]
+
+    mock_400 = MagicMock()
+    mock_400.status_code = 400
+    mock_400.json.return_value = {"detail": "No puedes eliminar mientras tenga saldo."}
+    with patch.object(api_client._session, "delete", return_value=mock_400):
+        ok_bad, msg_bad = api_client.delete_personal_fund(42)
+        assert ok_bad is False
+        assert "saldo" in msg_bad
+
+
 @patch("streamlit.header")
 @patch("streamlit.caption")
 @patch("streamlit.columns")
@@ -105,7 +154,7 @@ def test_render_personal_funds_view_sections_dates_and_ef_alert(
     mock_expander.return_value = ctx_mock
     mock_popover.return_value = ctx_mock
     mock_button.return_value = False
-    mock_selectbox.side_effect = [1, 2, 1]
+    mock_selectbox.side_effect = ["SAVINGS", 1, 2, 1]
 
     def _mock_cols(spec, **kwargs):
         n = spec if isinstance(spec, int) else len(spec)
@@ -133,6 +182,7 @@ def test_render_personal_funds_view_sections_dates_and_ef_alert(
                 "category_name": "Ahorro e Inversión",
                 "category_block": "SAVINGS",
                 "is_emergency_fund": True,
+                "is_default_fund": True,
                 "budget_contributed": 200.0,
                 "tx_contributed": 300.0,
                 "manual_adjustment": 500.0,
@@ -150,6 +200,7 @@ def test_render_personal_funds_view_sections_dates_and_ef_alert(
                 "category_name": "Deseos y Estilo de vida",
                 "category_block": "WANTS",
                 "is_emergency_fund": False,
+                "is_default_fund": True,
                 "budget_contributed": 100.0,
                 "tx_contributed": 400.0,
                 "manual_adjustment": 0.0,
@@ -167,6 +218,7 @@ def test_render_personal_funds_view_sections_dates_and_ef_alert(
                 "category_name": "Ahorro e Inversión",
                 "category_block": "SAVINGS",
                 "is_emergency_fund": False,
+                "is_default_fund": False,
                 "budget_contributed": 0.0,
                 "tx_contributed": 0.0,
                 "manual_adjustment": 0.0,
@@ -209,10 +261,15 @@ def test_render_personal_funds_view_sections_dates_and_ef_alert(
     assert "Sin aportaciones todavía" in md_text
     assert "Presup. (≤ hoy)" not in md_text
     assert "Principio 8" in warn_text
-    assert "💸 Retirar" in popover_labels
+    assert popover_labels.count("💸 Retirar") == 3
+    assert popover_labels.count("🗑️") == 1  # Solo en la hucha personalizada (is_default_fund=False)
     assert all("Poner a 0" not in lbl for lbl in popover_labels)
     assert all("Meta" not in lbl for lbl in popover_labels)
     assert any("Administrar Metas de Huchas" in lbl for lbl in expander_labels)
+    assert any("Crear Nueva Hucha Personal" in lbl for lbl in expander_labels)
+    assert "Huchas y Provisiones de Necesidades" not in md_text  # Sin huchas NEEDS no se muestra la sección
+    metric_labels = [str(c[0][0]) for c in mock_metric.call_args_list if c[0]]
+    assert "Huchas de Necesidades" in metric_labels
     assert mock_progress.call_count == 2
     assert "28/11/2026" in write_text
     assert "2026-11-28" not in write_text

@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from backend.domain.constants import (
     CategoryBlock,
     classify_category_block,
+    is_eligible_personal_fund_subcategory,
     is_emergency_fund_subcategory,
     is_wants_reserve_subcategory,
 )
@@ -43,7 +44,7 @@ from backend.domain.schemas.guidelines import (
 )
 from backend.services.guidelines_service import evaluate_monthly_guidelines
 from backend.services.personal_funds_service import validate_no_negative_fund_impact
-from backend.services.safety_guard import resolve_monthly_needs, sync_fund_state
+from backend.services.safety_guard import evaluate_safety_status, resolve_monthly_needs, sync_fund_state
 from backend.services.financial_cycle_service import (
     get_active_cycle_start_day,
     get_cycle_rule_specs,
@@ -105,7 +106,7 @@ def _enrich_split_names(db: Session, cfg: Dict[str, Any]) -> Dict[str, Any]:
     """Completa el nombre de cada subcategoría en un diccionario de reparto guardado."""
     all_ids = {
         int(item["subcategory_id"])
-        for key in ("savings", "wants")
+        for key in ("savings", "wants", "needs")
         for item in cfg.get(key, [])
         if isinstance(item, dict) and item.get("subcategory_id") is not None
     }
@@ -114,7 +115,9 @@ def _enrich_split_names(db: Session, cfg: Dict[str, Any]) -> Dict[str, Any]:
         subs = db.query(cat_models.Subcategory).filter(cat_models.Subcategory.id.in_(all_ids)).all()
         name_map = {s.id: s.name for s in subs}
 
-    for key in ("savings", "wants"):
+    for key in ("savings", "wants", "needs"):
+        if key not in cfg and key == "needs":
+            continue
         enriched_list = []
         for item in cfg.get(key, []):
             if not isinstance(item, dict):
@@ -590,7 +593,12 @@ def apply_guideline_strategy(db: Session, request: StrategyApplyRequest) -> Stra
             is_valid_block = sub is not None and (
                 sub.category is None or classify_category_block(sub.category) == CategoryBlock.WANTS
             )
-            if not sub or not is_valid_block or not is_wants_reserve_subcategory(sub):
+            if (
+                not sub
+                or bool(getattr(sub, "is_archived", False))
+                or not is_valid_block
+                or not is_wants_reserve_subcategory(sub)
+            ):
                 sub_label = sub.name if sub else f"#{item.subcategory_id}"
                 raise ValueError(
                     f"La subcategoría '{sub_label}' no es una Hucha o Fondo de Deseos. "
@@ -873,6 +881,105 @@ def sweep_month_surplus(db: Session, request: SweepRequest) -> SweepResponse:
     mode_applied = request.mode
     new_savings_items: list[Tuple[int, float]] = []
     new_wants_items: list[Tuple[int, float]] = []
+    new_needs_items: list[Tuple[int, float]] = []
+
+    if mode_applied == "CUSTOM_SPLIT":
+        raw_allocs = list(request.allocations or [])
+        if not raw_allocs:
+            raw_allocs = list(request.savings_allocations or []) + list(request.wants_allocations or [])
+        positive_allocs = [
+            item for item in raw_allocs if round(float(item.amount or 0.0), 2) > 0.0
+        ]
+        if not positive_allocs:
+            raise ValueError("Debes indicar al menos una hucha destino con importe mayor que 0,00 €.")
+
+        sum_allocs = round(sum(float(item.amount) for item in positive_allocs), 2)
+        if abs(sum_allocs - round(float(request.amount), 2)) > 0.05:
+            raise ValueError(
+                f"La suma del reparto ({sum_allocs:,.2f} €) no coincide con el importe total a barrer "
+                f"({request.amount:,.2f} €)."
+            )
+
+        sub_ids = {item.subcategory_id for item in positive_allocs}
+        subs_found = (
+            db.query(cat_models.Subcategory)
+            .filter(cat_models.Subcategory.id.in_(sub_ids))
+            .all()
+        )
+        subs_map = {s.id: s for s in subs_found}
+
+        ef_record = db.query(ef_models.EmergencyFund).first()
+        is_ef_ok = True
+        if ef_record is not None:
+            m_needs = resolve_monthly_needs(db, request.month_key)
+            if m_needs > 0.0 or (ef_record.target_amount and ef_record.target_amount > 0.0):
+                is_ef_ok = evaluate_safety_status(ef_record, max(m_needs, 0.01)).is_completed
+
+        for item in positive_allocs:
+            sub = subs_map.get(item.subcategory_id)
+            cat = sub.category if sub else None
+            if (
+                not sub
+                or bool(getattr(sub, "is_archived", False))
+                or not cat
+                or not is_eligible_personal_fund_subcategory(cat, sub)
+            ):
+                sub_lbl = sub.name if sub else f"#{item.subcategory_id}"
+                raise ValueError(
+                    f"La subcategoría '{sub_lbl}' no es una Hucha o Fondo elegible para el barrido."
+                )
+            blk = classify_category_block(cat)
+            if blk == CategoryBlock.WANTS and not is_ef_ok:
+                raise ValueError(
+                    "Por salvaguarda patrimonial (Principio 8), no puedes desviar el barrido a "
+                    "Huchas de Deseos mientras tu Fondo de Emergencia no cubra los 3 meses mínimos."
+                )
+
+        # Agrupar posibles filas duplicadas de la misma hucha manteniendo orden
+        grouped_allocs: list[Tuple[int, float]] = []
+        idx_map: Dict[int, int] = {}
+        for item in positive_allocs:
+            amt_r = round(float(item.amount), 2)
+            if item.subcategory_id in idx_map:
+                pos = idx_map[item.subcategory_id]
+                prev_sid, prev_amt = grouped_allocs[pos]
+                grouped_allocs[pos] = (prev_sid, round(prev_amt + amt_r, 2))
+            else:
+                idx_map[item.subcategory_id] = len(grouped_allocs)
+                grouped_allocs.append((item.subcategory_id, amt_r))
+
+        # Ajustar céntimo residual en la última fila para cuadrar exactamente con request.amount
+        target_tot = round(float(request.amount), 2)
+        curr_tot = round(sum(a for _, a in grouped_allocs), 2)
+        if grouped_allocs and abs(target_tot - curr_tot) > 0.0:
+            last_sid, last_amt = grouped_allocs[-1]
+            grouped_allocs[-1] = (last_sid, round(max(0.01, last_amt + (target_tot - curr_tot)), 2))
+
+        for sub_id, amt in grouped_allocs:
+            sub = subs_map[sub_id]
+            blk = classify_category_block(sub.category)
+            if blk == CategoryBlock.SAVINGS and is_emergency_fund_subcategory(sub):
+                updated, bal = _apply_emergency_fund_delta(db, amt)
+                if updated:
+                    ef_updated = True
+                    new_ef_balance = bal
+
+            db.add(
+                tx_models.Transaction(
+                    date=tx_date,
+                    subcategory_id=sub_id,
+                    amount=amt,
+                    description="[Pauta] Barrido Cierre de Mes",
+                    applied_strategy_id=sweep_entry.id,
+                )
+            )
+            if blk == CategoryBlock.SAVINGS:
+                new_savings_items.append((sub_id, amt))
+            elif blk == CategoryBlock.WANTS:
+                new_wants_items.append((sub_id, amt))
+            else:
+                new_needs_items.append((sub_id, amt))
+            created_txs += 1
 
     if mode_applied == "INHERIT_STRATEGY" and inherit_source:
         split_cfg = _extract_split_config(db, inherit_source, include_names=False)
@@ -945,7 +1052,25 @@ def sweep_month_surplus(db: Session, request: SweepRequest) -> SweepResponse:
                 target_sub_id = first_sav.id
 
         sub = db.query(cat_models.Subcategory).filter(cat_models.Subcategory.id == target_sub_id).first()
-        if sub and is_emergency_fund_subcategory(sub):
+        if (
+            not sub
+            or bool(getattr(sub, "is_archived", False))
+            or not sub.category
+            or not is_eligible_personal_fund_subcategory(sub.category, sub)
+        ):
+            sub_lbl = sub.name if sub else f"#{target_sub_id}"
+            raise ValueError(f"La subcategoría '{sub_lbl}' no es una Hucha elegible para el barrido.")
+        blk = classify_category_block(sub.category)
+        if blk == CategoryBlock.WANTS:
+            ef_rec = db.query(ef_models.EmergencyFund).first()
+            if ef_rec is not None:
+                m_n = resolve_monthly_needs(db, request.month_key)
+                if (m_n > 0.0 or (ef_rec.target_amount and ef_rec.target_amount > 0.0)) and not evaluate_safety_status(ef_rec, max(m_n, 0.01)).is_completed:
+                    raise ValueError(
+                        "Por salvaguarda patrimonial (Principio 8), no puedes desviar el barrido a "
+                        "Huchas de Deseos mientras tu Fondo de Emergencia no cubra los 3 meses mínimos."
+                    )
+        if blk == CategoryBlock.SAVINGS and is_emergency_fund_subcategory(sub):
             updated, bal = _apply_emergency_fund_delta(db, request.amount)
             if updated:
                 ef_updated = True
@@ -960,7 +1085,13 @@ def sweep_month_surplus(db: Session, request: SweepRequest) -> SweepResponse:
                 applied_strategy_id=sweep_entry.id,
             )
         )
-        new_savings_items.append((target_sub_id, round(float(request.amount), 2)))
+        rounded_amt = round(float(request.amount), 2)
+        if blk == CategoryBlock.WANTS:
+            new_wants_items.append((target_sub_id, rounded_amt))
+        elif blk == CategoryBlock.NEEDS:
+            new_needs_items.append((target_sub_id, rounded_amt))
+        else:
+            new_savings_items.append((target_sub_id, rounded_amt))
         created_txs += 1
 
     existing_cfg: Dict[str, Any] = {}
@@ -995,14 +1126,16 @@ def sweep_month_surplus(db: Session, request: SweepRequest) -> SweepResponse:
 
     sweep_entry.strategy_type = mode_applied
     sweep_entry.allocated_amount = round(float(sweep_entry.allocated_amount or 0.0) + float(request.amount), 2)
-    sweep_entry.split_config = json.dumps(
-        {
-            "savings": _merge_allocation_items(existing_cfg.get("savings", []), new_savings_items),
-            "wants": _merge_allocation_items(existing_cfg.get("wants", []), new_wants_items),
-            "modes": modes_history,
-            "origin_adjustments": origin_adjustments,
-        }
-    )
+    merged_needs = _merge_allocation_items(existing_cfg.get("needs", []), new_needs_items)
+    new_split_payload: Dict[str, Any] = {
+        "savings": _merge_allocation_items(existing_cfg.get("savings", []), new_savings_items),
+        "wants": _merge_allocation_items(existing_cfg.get("wants", []), new_wants_items),
+        "modes": modes_history,
+        "origin_adjustments": origin_adjustments,
+    }
+    if merged_needs:
+        new_split_payload["needs"] = merged_needs
+    sweep_entry.split_config = json.dumps(new_split_payload)
 
     db.commit()
     logger.info(

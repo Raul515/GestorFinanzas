@@ -37,20 +37,26 @@ export const SwipeableTransactionCard = ({
     item.reimburses_transaction_id != null ||
       (item.reimburses_mobile_event_id && item.reimburses_mobile_event_id.trim())
   );
+  const isGuidelineTx = Boolean(
+    item.applied_strategy_id != null || (item.description || "").trim().startsWith("[Pauta")
+  );
   const reimbursedAmt = Number(item.reimbursed_amount || 0);
   const netAmt =
     typeof item.net_amount === "number"
       ? item.net_amount
       : Math.max(0, (Number(item.amount) || 0) - reimbursedAmt);
-  const canCreatePreset = Boolean(onCreatePreset && !isReimbursement && item.type === "EXPENSE" && item.status !== "SYNC_ERROR");
+  const canCreatePreset = Boolean(
+    onCreatePreset && !isReimbursement && !isGuidelineTx && item.type === "EXPENSE" && item.status !== "SYNC_ERROR"
+  );
   const canToggleShared = Boolean(
     onToggleReimbursable &&
       !isReimbursement &&
+      !isGuidelineTx &&
       item.type === "EXPENSE" &&
       reimbursedAmt <= 0 &&
       item.status !== "SYNC_ERROR"
   );
-  const canEdit = item.status !== "SYNC_ERROR";
+  const canEdit = item.status !== "SYNC_ERROR" && !isGuidelineTx;
 
   const actionCount = (canEdit ? 1 : 0) + (canCreatePreset ? 1 : 0) + 1; // +1 delete
   const trayWidth = actionCount * 54;
@@ -212,6 +218,11 @@ export const SwipeableTransactionCard = ({
               {item.hasPendingEdit && (
                 <span className="px-1 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[8.5px] font-extrabold shrink-0">
                   Edit. offline
+                </span>
+              )}
+              {isGuidelineTx && (
+                <span className="px-1.5 py-0.5 rounded-md bg-indigo-500/15 border border-indigo-500/35 text-indigo-300 text-[8.5px] font-extrabold shrink-0">
+                  🧭 Pauta
                 </span>
               )}
               {isReimbursement ? (

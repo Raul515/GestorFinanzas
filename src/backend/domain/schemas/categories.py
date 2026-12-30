@@ -34,6 +34,8 @@ class Subcategory(SubcategoryBase):
 
     id: int
     category_id: int
+    is_fund: bool = False
+    is_archived: bool = False
 
 
 class CategoryBase(BaseModel):

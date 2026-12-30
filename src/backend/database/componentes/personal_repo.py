@@ -89,6 +89,7 @@ class PersonalFinanceMixin:
             self.db.query(cat_model.Subcategory)
             .filter(
                 cat_model.Subcategory.category_id == cat_id,
+                cat_model.Subcategory.is_archived.is_(False),
                 func.lower(cat_model.Subcategory.name) == cleaned_name.lower(),
             )
             .first()

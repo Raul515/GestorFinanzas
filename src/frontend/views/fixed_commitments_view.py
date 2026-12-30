@@ -71,6 +71,8 @@ def _build_subcategory_catalog(
     by_id: Dict[int, Dict[str, Any]] = {}
 
     for sub in todas_subcats or []:
+        if sub.get("is_archived", False):
+            continue
         sid = sub.get("id")
         if sid is None:
             continue

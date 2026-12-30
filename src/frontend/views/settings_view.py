@@ -175,7 +175,8 @@ def render_base_budget_settings_view(categorias: List[Dict[str, Any]], todas_sub
                             existing_names = [
                                 (s.get("nombre") or s.get("name", "")).strip().lower()
                                 for s in todas_subcats
-                                if (s.get("categoria_id") if s.get("categoria_id") is not None else s.get("category_id")) == selected_cat["id"]
+                                if not s.get("is_archived", False)
+                                and (s.get("categoria_id") if s.get("categoria_id") is not None else s.get("category_id")) == selected_cat["id"]
                             ]
                             if cleaned_name.lower() in existing_names:
                                 st.warning(f"⚠️ Ya existe una subcategoría con el nombre '{cleaned_name}' en {selected_cat.get('nombre') or selected_cat.get('name')}.")
@@ -197,8 +198,9 @@ def render_base_budget_settings_view(categorias: List[Dict[str, Any]], todas_sub
             for cat in cats_disponibles:
                 n_cat = cat.get("nombre") or cat.get("name", "")
                 subcats_c = [
-                    s for s in todas_subcats 
-                    if (s.get("categoria_id") if s.get("categoria_id") is not None else s.get("category_id")) == cat["id"]
+                    s for s in todas_subcats
+                    if not s.get("is_archived", False)
+                    and (s.get("categoria_id") if s.get("categoria_id") is not None else s.get("category_id")) == cat["id"]
                 ]
                 if not subcats_c:
                     continue

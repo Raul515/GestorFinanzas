@@ -1,6 +1,6 @@
 import datetime
 from enum import Enum
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -63,6 +63,16 @@ class PersonalFundConfigUpdate(BaseModel):
     )
 
 
+class PersonalFundCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100, description="Nombre de la nueva hucha personal")
+    block: Literal["SAVINGS", "WANTS", "NEEDS"] = Field(
+        "SAVINGS", description="Bloque contable 50/30/20 al que pertenece la hucha"
+    )
+    target_amount: Optional[float] = Field(
+        default=None, ge=0.0, description="Meta objetivo inicial opcional en euros"
+    )
+
+
 class PersonalFundMovementItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -86,6 +96,7 @@ class PersonalFundSummaryItem(BaseModel):
     category_name: str
     category_block: str
     is_emergency_fund: bool = False
+    is_default_fund: bool = False
     budget_contributed: float = 0.0
     tx_contributed: float = 0.0
     manual_adjustment: float = 0.0
@@ -101,6 +112,7 @@ class PersonalFundsOverviewResponse(BaseModel):
     total_available: float = 0.0
     total_savings_funds: float = 0.0
     total_wants_reserves: float = 0.0
+    total_needs_reserves: float = 0.0
     total_withdrawn: float = 0.0
     funds: List[PersonalFundSummaryItem] = Field(default_factory=list)
     movements: List[PersonalFundMovementItem] = Field(default_factory=list)
@@ -115,3 +127,10 @@ class PersonalFundActionResponse(BaseModel):
     movement_id: Optional[int] = None
     updated_balance: float = 0.0
     emergency_fund_warning: Optional[str] = None
+
+
+class PersonalFundDeleteResponse(BaseModel):
+    success: bool = True
+    subcategory_id: int
+    deleted_mode: Literal["PHYSICAL", "ARCHIVED"]
+    message: str

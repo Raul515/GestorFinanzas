@@ -1,7 +1,7 @@
 {
   "name": "gestor-finanzas-mobile",
   "private": true,
-  "version": "1.10.3",
+  "version": "1.11.4",
   "license": "MIT",
   "type": "module",
   "scripts": {

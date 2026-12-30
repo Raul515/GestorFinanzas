@@ -82,6 +82,7 @@ export interface UnifiedTransactionItem {
   reimbursed_amount?: number;
   net_amount?: number;
   tags?: string[];
+  applied_strategy_id?: number | null;
   origin: "MOBILE" | "PC";
   rawLocal?: MobileTransaction;
   rawServer?: HistoricalTransactionItem;
@@ -128,6 +129,7 @@ export interface PersonalFundItem {
   category_name: string;
   category_block: string;
   is_emergency_fund: boolean;
+  is_default_fund?: boolean;
   budget_contributed: number;
   tx_contributed: number;
   manual_adjustment: number;
@@ -157,6 +159,7 @@ export interface PersonalFundsOverviewData {
   total_available: number;
   total_savings_funds: number;
   total_wants_reserves: number;
+  total_needs_reserves?: number;
   total_withdrawn: number;
   funds: PersonalFundItem[];
   movements: PersonalFundMovementItem[];
@@ -249,6 +252,174 @@ export interface MobileMonthlySummary {
   cycle_end_date?: string | null;
   fixed_commitments?: MonthlyFixedCommitmentItem[];
   is_onboarding_pending?: boolean;
+  guidelines_badge?: MobileGuidelinesBadgeSummary | null;
+}
+
+export type GuidelineSeverity = "info" | "warning" | "alert";
+
+export type MonthlyScenarioType =
+  | "NEEDS_SURPLUS"
+  | "NEEDS_DEFICIT"
+  | "WANTS_DEFICIT"
+  | "INCOME_SHORTFALL"
+  | "EXTRAORDINARY_INCOME"
+  | "HIGH_UNASSIGNED"
+  | "OPTIMAL";
+
+export interface GuidelineActionStrategy {
+  name: string;
+  badge: string;
+  allocation_amount: number;
+  description: string;
+  breakdown_items: string[];
+}
+
+export interface CompensationStep {
+  priority: number;
+  source_block: string;
+  amount: number;
+  action_text: string;
+  can_touch_emergency_fund: boolean;
+}
+
+export interface EligibleBudgetSubcategory {
+  subcategory_id: number;
+  name: string;
+  available_budget: number;
+}
+
+export interface MonthlyGuidelineItem {
+  scenario_type: MonthlyScenarioType;
+  severity: GuidelineSeverity;
+  title: string;
+  summary_headline: string;
+  delta_amount: number;
+  delta_percentage: number;
+  strategies: GuidelineActionStrategy[];
+  compensation_hierarchy: CompensationStep[];
+  emergency_fund_rule: string;
+  key_recommendation: string;
+  available_allocation_amount?: number | null;
+  absorbed_amount: number;
+  wants_excess_amount: number;
+  eligible_compensation_subcategories?: EligibleBudgetSubcategory[] | null;
+}
+
+export interface AppliedStrategySplitEntry {
+  subcategory_id: number;
+  amount: number;
+  name?: string;
+  percentage?: number | null;
+}
+
+export interface AppliedStrategySummary {
+  id?: number;
+  month: string;
+  scenario_type: string;
+  strategy_type: string;
+  is_partial: boolean;
+  allocated_amount: number;
+  cushion_amount: number;
+  split_config?: {
+    savings?: AppliedStrategySplitEntry[];
+    wants?: AppliedStrategySplitEntry[];
+    needs?: AppliedStrategySplitEntry[];
+    modes?: string[];
+    legacy?: boolean;
+  } | null;
+}
+
+export interface MonthlyGuidelineReport {
+  month_key: string;
+  month_name: string;
+  overall_status: string;
+  status_severity: GuidelineSeverity;
+  guidelines: MonthlyGuidelineItem[];
+  real_income: number;
+  real_needs: number;
+  real_wants: number;
+  real_savings: number;
+  unassigned_amount: number;
+  savings_rate: number;
+  emergency_fund_coverage_months: number;
+  emergency_fund_target_months: number;
+  is_emergency_fund_completed: boolean;
+  applied_strategy?: AppliedStrategySummary | null;
+  applied_strategies?: Record<string, AppliedStrategySummary> | null;
+  is_empty_month: boolean;
+  wants_target_adjustment: number;
+  effective_target_wants: number;
+  cycle_start_day: number;
+  cycle_start_date?: string | null;
+  cycle_end_date?: string | null;
+  is_cycle_end_window?: boolean | null;
+}
+
+export interface MonthlyTargetAdjustmentItem {
+  id: number;
+  month: string;
+  block: string;
+  amount: number;
+  source_month?: string | null;
+  description?: string | null;
+}
+
+export interface MonthlyTargetAdjustmentsResponse {
+  month: string;
+  wants_adjustment: number;
+  items: MonthlyTargetAdjustmentItem[];
+}
+
+export interface MobileGuidelinesBadgeSummary {
+  overall_status: string;
+  status_severity: GuidelineSeverity;
+  is_empty_month: boolean;
+  unassigned_amount: number;
+  is_sweep_allowed: boolean;
+  is_sweep_ready: boolean;
+  has_applied_sweep: boolean;
+  applied_sweep_amount: number;
+  has_active_cushion: boolean;
+  active_guidelines_count: number;
+  actionable_guidelines_count: number;
+  primary_scenario_type?: string | null;
+  primary_delta_amount: number;
+  days_until_sweep_window: number;
+  days_until_cycle_end: number;
+  sweep_window_start_date?: string | null;
+}
+
+export interface MobileGuidelineSubcategoryOption {
+  id: number;
+  name: string;
+  category_id: number;
+  category_name: string;
+  block?: string;
+  is_emergency_fund: boolean;
+  is_wants_reserve: boolean;
+  is_eligible_fund?: boolean;
+}
+
+export interface MobileMonthlyGuidelinesResponse {
+  report: MonthlyGuidelineReport;
+  badge: MobileGuidelinesBadgeSummary;
+  is_past_cycle: boolean;
+  is_future_cycle: boolean;
+  is_sweep_allowed: boolean;
+  is_sweep_ready: boolean;
+  unassigned_percentage?: number;
+  has_any_applied_guideline?: boolean;
+  days_until_sweep_window: number;
+  days_until_cycle_end: number;
+  sweep_window_start_date?: string | null;
+  next_month_key: string;
+  savings_subcategories: MobileGuidelineSubcategoryOption[];
+  wants_subcategories: MobileGuidelineSubcategoryOption[];
+  reserve_wants_subcategories: MobileGuidelineSubcategoryOption[];
+  all_fund_subcategories?: MobileGuidelineSubcategoryOption[];
+  emergency_fund_subcategory_id?: number | null;
+  current_month_target_adjustments: MonthlyTargetAdjustmentsResponse;
+  next_month_target_adjustments: MonthlyTargetAdjustmentsResponse;
 }
 
 export type FixedCommitmentBlock = "INCOME" | "NEEDS" | "WANTS" | "SAVINGS";
@@ -383,6 +554,7 @@ export interface HistoricalTransactionItem {
   reimbursed_amount?: number;
   net_amount?: number | null;
   tags?: string[];
+  applied_strategy_id?: number | null;
 }
 
 export interface SearchResponse {

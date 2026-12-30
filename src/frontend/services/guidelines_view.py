@@ -10,7 +10,13 @@ from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple, Union
 import streamlit as st
 
-from backend.domain.constants import is_wants_reserve_subcategory
+from backend.domain.constants import (
+    CategoryBlock,
+    classify_category_block,
+    is_joint_savings_subcategory,
+    is_reserve_fund_subcategory,
+    is_wants_reserve_subcategory,
+)
 
 
 class GuidelineSeverity(str, Enum):
@@ -60,6 +66,11 @@ class _DataNode:
 
     def __bool__(self) -> bool:
         return bool(self._data)
+
+    def keys(self) -> List[Any]:
+        if isinstance(self._data, dict):
+            return list(self._data.keys())
+        return []
 
     def get(self, key: str, default: Any = None) -> Any:
         if isinstance(self._data, dict):
@@ -160,6 +171,198 @@ def _render_sweep_margin_selector(unassigned_cash: float, m_key: str) -> Tuple[f
     return eff_amount, left_margin
 
 
+_SWEEP_SPLIT_PRESETS: Dict[str, str] = {
+    "SINGLE": "💯 100% a una hucha",
+    "SPLIT_50_50": "⚖️ 50% / 50%",
+    "SPLIT_80_20": "✨ 80% / 20%",
+    "CUSTOM": "✏️ Reparto % personalizado",
+}
+
+
+def build_sweep_fund_options(
+    savings_subcats: List[Dict[str, Any]],
+    reserve_wants_subcats: List[Dict[str, Any]],
+    needs_fund_subcats: List[Dict[str, Any]],
+    is_ef_completed: bool,
+) -> Dict[Any, str]:
+    """Construye las huchas destino elegibles del barrido en los 3 bloques (Spec 024, Principio 8)."""
+    options: Dict[Any, str] = {}
+    for s in savings_subcats:
+        if is_joint_savings_subcategory(s):
+            continue
+        options[s["id"]] = f"🔒 {s.get('nombre') or s.get('name')} (Ahorro)"
+    if is_ef_completed:
+        for s in reserve_wants_subcats:
+            options[s["id"]] = f"🎯 {s.get('nombre') or s.get('name')} (Deseos)"
+    for s in needs_fund_subcats:
+        options[s["id"]] = f"🛒 {s.get('nombre') or s.get('name')} (Necesidades)"
+    return options
+
+
+def build_sweep_split_allocations(amount: float, rows: List[Tuple[Any, float]]) -> List[Dict[str, Any]]:
+    """Convierte filas `(hucha, %)` en asignaciones al céntimo; la última fila absorbe el redondeo."""
+    total = round(max(0.0, amount), 2)
+    allocations: List[Dict[str, Any]] = []
+    accumulated = 0.0
+    for idx, (sub_id, pct) in enumerate(rows):
+        if idx == len(rows) - 1:
+            part = round(total - accumulated, 2)
+        else:
+            part = round(total * pct / 100.0, 2)
+            accumulated = round(accumulated + part, 2)
+        allocations.append({"subcategory_id": sub_id, "amount": part, "percentage": round(pct, 2)})
+    return allocations
+
+
+def _handle_sweep_response(res: Any, success_msg: str, success_icon: str) -> None:
+    """Gestiona la respuesta del backend tras ejecutar un barrido (toast + rerun o error legible)."""
+    if res and res.get("success"):
+        st.toast(success_msg, icon=success_icon)
+        st.rerun()
+    else:
+        detail = res.get("detail") if isinstance(res, dict) and res.get("detail") else None
+        st.error(detail or "No se pudo ejecutar el barrido en el backend.")
+
+
+def _render_sweep_destination_and_execute(
+    *,
+    m_key: str,
+    eff_amount: float,
+    fund_options: Dict[Any, str],
+    default_target: Any,
+    select_key: str,
+    button_key: str,
+    button_label: str,
+    api_client: Any,
+    is_confirmed: bool,
+) -> None:
+    """Selector de destino del barrido: 100 % a una hucha o reparto % libre multi-hucha (1..4 filas)."""
+    fund_ids = list(fund_options.keys())
+    if not fund_ids:
+        st.warning("No hay huchas elegibles como destino del barrido. Crea una en **🏦 Estado Fondos / Huchas**.")
+        return
+
+    def _label(x: Any) -> str:
+        return fund_options.get(x, f"Subcat {x}")
+
+    preset = "SINGLE"
+    if len(fund_ids) >= 2:
+        raw_preset = st.radio(
+            "Reparto del barrido entre tus huchas:",
+            options=list(_SWEEP_SPLIT_PRESETS.keys()),
+            index=0,
+            format_func=lambda opt: _SWEEP_SPLIT_PRESETS.get(opt, opt),
+            horizontal=True,
+            key=f"sweep_split_preset_{select_key}",
+        )
+        if isinstance(raw_preset, str) and raw_preset in _SWEEP_SPLIT_PRESETS:
+            preset = raw_preset
+
+    btn_disabled_base = eff_amount <= 0.0 or not is_confirmed
+
+    if preset == "SINGLE":
+        col_sel, col_btn = st.columns([2, 1])
+        with col_sel:
+            target_id = st.selectbox(
+                "Hucha destino del barrido:",
+                options=fund_ids,
+                index=fund_ids.index(default_target) if default_target in fund_ids else 0,
+                format_func=_label,
+                key=select_key,
+            )
+        with col_btn:
+            st.markdown("<div style='margin-top: 26px;'></div>", unsafe_allow_html=True)
+            if st.button(
+                f"{button_label} ({eff_amount:,.2f} €)",
+                disabled=btn_disabled_base,
+                key=button_key,
+                type="primary",
+            ):
+                if api_client and is_confirmed:
+                    res = api_client.sweep_month_surplus(m_key, eff_amount, target_id, mode="DEFAULT_SAVINGS")
+                    _handle_sweep_response(res, f"¡Barrido ejecutado ({eff_amount:,.2f} €)!", "🧹")
+        return
+
+    if preset == "SPLIT_50_50":
+        base_pcts = [50.0, 50.0]
+    elif preset == "SPLIT_80_20":
+        base_pcts = [80.0, 20.0]
+    else:
+        max_rows = min(4, len(fund_ids))
+        raw_rows = st.selectbox(
+            "Número de huchas destino (máximo 4):",
+            options=list(range(2, max_rows + 1)),
+            index=0,
+            key=f"sweep_split_rows_{select_key}",
+        )
+        n_rows = raw_rows if isinstance(raw_rows, int) else 2
+        even = round(100.0 / n_rows, 1)
+        base_pcts = [even] * (n_rows - 1) + [round(100.0 - even * (n_rows - 1), 1)]
+
+    ordered_candidates = [default_target] + [fid for fid in fund_ids if fid != default_target] if default_target in fund_ids else fund_ids
+    rows: List[Tuple[Any, float]] = []
+    sum_pct = 0.0
+    for i, base_pct in enumerate(base_pcts):
+        c_sel, c_pct = st.columns([1.6, 1])
+        with c_sel:
+            default_id = ordered_candidates[i % len(ordered_candidates)]
+            row_sub_id = st.selectbox(
+                f"Hucha {i + 1}:",
+                options=fund_ids,
+                index=fund_ids.index(default_id),
+                format_func=_label,
+                key=f"sweep_split_sub_{preset}_{len(base_pcts)}_{i}_{select_key}",
+            )
+        with c_pct:
+            if preset == "CUSTOM":
+                raw_pct = st.number_input(
+                    f"% Hucha {i + 1}:",
+                    min_value=1.0,
+                    max_value=100.0,
+                    step=5.0,
+                    value=base_pct,
+                    key=f"sweep_split_pct_{len(base_pcts)}_{i}_{select_key}",
+                )
+                row_pct = raw_pct if isinstance(raw_pct, (int, float)) else base_pct
+            else:
+                row_pct = base_pct
+                st.markdown(
+                    f"<div style='margin-top: 30px; font-weight: 600;'>{row_pct:.0f}% · {eff_amount * row_pct / 100.0:,.2f} €</div>",
+                    unsafe_allow_html=True,
+                )
+        sum_pct += row_pct
+        rows.append((row_sub_id, row_pct))
+
+    selected_ids = [r[0] for r in rows]
+    is_sum_valid = abs(sum_pct - 100.0) < 0.01
+    is_unique = len(set(selected_ids)) == len(selected_ids)
+    if not is_unique:
+        st.warning("⚠️ Elige una hucha distinta en cada fila del reparto.")
+    elif is_sum_valid:
+        preview = " · ".join(
+            f"{_label(a['subcategory_id'])}: **{a['amount']:,.2f} €**"
+            for a in build_sweep_split_allocations(eff_amount, rows)
+        )
+        st.caption(f"✅ Reparto completo (100%): {preview}")
+    else:
+        st.warning(f"⚠️ La suma de porcentajes debe ser 100% (actual: {sum_pct:.1f}%).")
+
+    if st.button(
+        f"⚡ Ejecutar Reparto ({eff_amount:,.2f} €)",
+        disabled=btn_disabled_base or not is_sum_valid or not is_unique,
+        key=f"btn_sweep_split_{select_key}",
+        type="primary",
+    ):
+        if api_client and is_confirmed and is_sum_valid and is_unique:
+            res = api_client.sweep_month_surplus(
+                m_key,
+                eff_amount,
+                mode="CUSTOM_SPLIT",
+                allocations=build_sweep_split_allocations(eff_amount, rows),
+            )
+            _handle_sweep_response(res, f"¡Barrido repartido entre {len(rows)} huchas ({eff_amount:,.2f} €)!", "🧹")
+
+
 def render_monthly_guidelines_expander(
     report_data: Any,
     expanded: bool = False,
@@ -215,11 +418,14 @@ def render_monthly_guidelines_expander(
     # Identificar subcategorías de Ahorro y Deseos
     savings_subcats: List[Dict[str, Any]] = []
     wants_subcats: List[Dict[str, Any]] = []
+    needs_fund_subcats: List[Dict[str, Any]] = []
     emergency_subcat_id: Optional[int] = None
 
     if subcategories and categories:
         cat_map = {c.get("id"): c for c in categories}
         for s in subcategories:
+            if s.get("is_archived", False):
+                continue
             c_id = s.get("categoria_id") if s.get("categoria_id") is not None else s.get("category_id")
             cat = cat_map.get(c_id, {})
             cat_type = str(cat.get("tipo") or cat.get("type", "")).lower()
@@ -232,6 +438,8 @@ def render_monthly_guidelines_expander(
                     emergency_subcat_id = s.get("id")
             elif "deseos" in cat_name or (cat_type == "gasto" and "deseos" in cat_name):
                 wants_subcats.append(s)
+            elif classify_category_block(cat) == CategoryBlock.NEEDS and is_reserve_fund_subcategory(s):
+                needs_fund_subcats.append(s)
 
     reserve_wants_subcats: List[Dict[str, Any]] = [
         s for s in wants_subcats if is_wants_reserve_subcategory(s)
@@ -936,7 +1144,13 @@ def render_monthly_guidelines_expander(
                     unsafe_allow_html=True,
                 )
 
-        # 4. Acción de Barrido de Fin de Mes (Cierre Contable a partir del día 26)
+        # 4. Acción de Barrido de Cierre de Ciclo (escoba final tras las pautas, Spec 024 Opción A Evolucionada)
+        applied_map_all = getattr(report, "applied_strategies", None)
+        applied_keys = [k for k in (applied_map_all.keys() if applied_map_all else []) if k != "MONTH_END_SWEEP"]
+        has_any_applied_guideline = bool(applied_keys) or bool(getattr(report, "applied_strategy", None))
+        sweep_fund_options = build_sweep_fund_options(
+            savings_subcats, reserve_wants_subcats, needs_fund_subcats, is_ef_completed
+        )
         if is_sweep_active:
             if visible_guidelines:
                 st.markdown("---")
@@ -963,6 +1177,12 @@ def render_monthly_guidelines_expander(
                     strat_label = strat_name_map.get(raw_type, f"Estrategia {raw_type}")
                     split_cfg = applied.get("split_config")
 
+            default_target = (
+                emergency_subcat_id
+                if (not is_ef_completed and emergency_subcat_id in sweep_fund_options)
+                else (next(iter(sweep_fund_options.keys())) if sweep_fund_options else None)
+            )
+
             if has_active_cushion:
                 st.markdown(
                     f"""<div style="background: rgba(21, 101, 192, 0.08); border: 1px solid #1565c0; border-left: 6px solid #1565c0; border-radius: 8px; padding: 12px 16px; margin-bottom: 12px;">
@@ -971,126 +1191,118 @@ def render_monthly_guidelines_expander(
 </div>""",
                     unsafe_allow_html=True,
                 )
+            else:
+                st.markdown(
+                    f"""<div style="background: rgba(21, 101, 192, 0.08); border: 1px solid #1565c0; border-left: 6px solid #1565c0; border-radius: 8px; padding: 12px 16px; margin-bottom: 12px;">
+<h5 style="margin: 0 0 4px 0; color: inherit; font-size: 15px; font-weight: 700;">🧹 Barrido de Fin de Mes (Cierre Contable)</h5>
+<p style="margin: 0; font-size: 13px; opacity: 0.95;">Has alcanzado el cierre del mes con un remanente no gastado de <strong>{unassigned_cash:,.2f} €</strong>. Repártelo entre tus huchas (Ahorro, Deseos o Necesidades) para cerrar el ciclo sin dinero suelto.</p>
+</div>""",
+                    unsafe_allow_html=True,
+                )
 
-                eff_sweep_amount, _ = _render_sweep_margin_selector(unassigned_cash, m_key)
+            # Aviso preventivo: mucho sin asignar y ninguna pauta aplicada todavía
+            real_income_val = float(report.real_income or 0.0)
+            unassigned_pct = (unassigned_cash / real_income_val * 100.0) if real_income_val > 0 else 0.0
+            has_pending_strategies = any(bool(g.strategies) for g in visible_guidelines)
+            requires_confirmation = (not has_any_applied_guideline) and (
+                unassigned_pct >= 15.0 or has_pending_strategies
+            )
+            is_confirmed = True
+            if requires_confirmation:
+                pending_txt = (
+                    " y tienes pautas recomendadas sin aplicar (FIRE, Sinking o 80/20)" if has_pending_strategies else ""
+                )
+                st.warning(
+                    f"⚠️ **Antes de barrer**: aún tienes un **{unassigned_pct:.1f} %** de tus ingresos sin asignar "
+                    f"(**{unassigned_cash:,.2f} €**){pending_txt} y todavía no has aplicado ninguna pauta 50/30/20 este ciclo. "
+                    "Te recomendamos revisar primero las pautas de arriba: el barrido es la escoba final para lo que quede suelto."
+                )
+                is_confirmed = st.checkbox(
+                    "Entiendo la recomendación y quiero ejecutar el barrido directamente",
+                    value=False,
+                    key=f"chk_confirm_direct_sweep_{m_key}",
+                )
 
+            eff_sweep_amount, _ = _render_sweep_margin_selector(unassigned_cash, m_key)
+
+            if has_active_cushion:
                 sweep_mode = st.radio(
                     "Modalidad de Liquidación del Remanente:",
                     options=["INHERIT_STRATEGY", "DEFAULT_SAVINGS"],
                     format_func=lambda x: (
                         f"✨ Completar estrategia del mes ({strat_label})"
                         if x == "INHERIT_STRATEGY"
-                        else "🏦 Barrer 100% a Ahorro tradicional"
+                        else "🏦 Repartir en mis huchas (% libre)"
                     ),
                     key=f"sweep_mode_{m_key}",
                     horizontal=True,
                 )
 
                 if sweep_mode == "INHERIT_STRATEGY":
-                    # Vista previa proporcional
                     if split_cfg:
-                        orig_s = split_cfg.get("savings", [])
-                        orig_w = split_cfg.get("wants", [])
-                        tot_orig = sum(float(x.get("amount", 0.0)) for x in orig_s + orig_w)
+                        orig_s = split_cfg.get("savings", []) or []
+                        orig_w = split_cfg.get("wants", []) or []
+                        orig_n = split_cfg.get("needs", []) or []
+                        tot_orig = sum(float(x.get("amount", 0.0)) for x in orig_s + orig_w + orig_n)
                         if tot_orig > 0:
-                            sub_names = {s["id"]: s["nombre"] for s in (savings_subcats + (wants_subcats or []))}
+                            sub_names = {
+                                s["id"]: s["nombre"] for s in (savings_subcats + wants_subcats + needs_fund_subcats)
+                            }
                             items_preview = []
-                            for x in orig_s:
-                                sh = float(x.get("amount", 0.0)) / tot_orig
-                                nm = x.get("name") or sub_names.get(x.get("subcategory_id"), f"Subcat {x.get('subcategory_id')}")
-                                items_preview.append(f"🔒 Ahorro ({nm}): **{eff_sweep_amount * sh:,.2f} €** ({sh*100:.0f}%)")
-                            for x in orig_w:
-                                sh = float(x.get("amount", 0.0)) / tot_orig
-                                nm = x.get("name") or sub_names.get(x.get("subcategory_id"), f"Subcat {x.get('subcategory_id')}")
-                                items_preview.append(f"🎯 Deseos ({nm}): **{eff_sweep_amount * sh:,.2f} €** ({sh*100:.0f}%)")
+                            for prefix, group in (("🔒 Ahorro", orig_s), ("🎯 Deseos", orig_w), ("🛒 Necesidades", orig_n)):
+                                for x in group:
+                                    sh = float(x.get("amount", 0.0)) / tot_orig
+                                    nm = x.get("name") or sub_names.get(x.get("subcategory_id"), f"Subcat {x.get('subcategory_id')}")
+                                    items_preview.append(f"{prefix} ({nm}): **{eff_sweep_amount * sh:,.2f} €** ({sh*100:.0f}%)")
                             st.caption("Distribución proporcional según la pauta del mes: " + " · ".join(items_preview))
 
                     if st.button(
                         f"⚡ Liquidar y Completar Estrategia ({eff_sweep_amount:,.2f} €)",
-                        disabled=eff_sweep_amount <= 0.0,
+                        disabled=eff_sweep_amount <= 0.0 or not is_confirmed,
                         key=f"btn_sweep_inherit_{m_key}",
                         type="primary",
                     ):
-                        if api_client:
+                        if api_client and is_confirmed:
                             res = api_client.sweep_month_surplus(
                                 month_key=m_key,
                                 amount=eff_sweep_amount,
                                 mode="INHERIT_STRATEGY",
                             )
-                            if res and res.get("success"):
-                                st.toast(f"¡Estrategia completada! Barrido proporcional de {eff_sweep_amount:,.2f} € ejecutado.", icon="✨")
-                                st.rerun()
-                            else:
-                                st.error("No se pudo ejecutar el barrido proporcional en el backend.")
+                            _handle_sweep_response(
+                                res,
+                                f"¡Estrategia completada! Barrido proporcional de {eff_sweep_amount:,.2f} € ejecutado.",
+                                "✨",
+                            )
                 else:
-                    # Modo DEFAULT_SAVINGS con colchón
-                    sweep_col1, sweep_col2 = st.columns([2, 1])
-                    with sweep_col1:
-                        sub_opts_sav = {s["id"]: s["nombre"] for s in savings_subcats}
-                        default_target = emergency_subcat_id if (not is_ef_completed and emergency_subcat_id) else list(sub_opts_sav.keys())[0]
-                        target_sweep_id = st.selectbox(
-                            "Subcategoría Destino del Barrido:",
-                            options=list(sub_opts_sav.keys()),
-                            index=list(sub_opts_sav.keys()).index(default_target) if default_target in sub_opts_sav else 0,
-                            format_func=lambda x: sub_opts_sav.get(x, f"Subcat {x}"),
-                            key=f"sweep_target_cushion_{m_key}",
-                        )
-                    with sweep_col2:
-                        st.markdown("<div style='margin-top: 26px;'></div>", unsafe_allow_html=True)
-                        if st.button(
-                            f"⚡ Barrer a Ahorro ({eff_sweep_amount:,.2f} €)",
-                            disabled=eff_sweep_amount <= 0.0,
-                            key=f"btn_sweep_def_{m_key}",
-                            type="primary",
-                        ):
-                            if api_client:
-                                res = api_client.sweep_month_surplus(
-                                    month_key=m_key,
-                                    amount=eff_sweep_amount,
-                                    target_subcategory_id=target_sweep_id,
-                                    mode="DEFAULT_SAVINGS",
-                                )
-                                if res and res.get("success"):
-                                    st.toast(f"¡Barrido a ahorro ejecutado ({eff_sweep_amount:,.2f} €)!", icon="🧹")
-                                    st.rerun()
-                                else:
-                                    st.error("No se pudo ejecutar el barrido en el backend.")
-            else:
-                # Comportamiento tradicional sin colchón activo
-                st.markdown(
-                    f"""<div style="background: rgba(21, 101, 192, 0.08); border: 1px solid #1565c0; border-left: 6px solid #1565c0; border-radius: 8px; padding: 12px 16px; margin-bottom: 12px;">
-<h5 style="margin: 0 0 4px 0; color: inherit; font-size: 15px; font-weight: 700;">🧹 Barrido de Fin de Mes (Cierre Contable)</h5>
-<p style="margin: 0; font-size: 13px; opacity: 0.95;">Has alcanzado el cierre del mes con un remanente no gastado de <strong>{unassigned_cash:,.2f} €</strong>. Transfiérelo al ahorro para cerrar el mes con tasa de ahorro maximizada.</p>
-</div>""",
-                    unsafe_allow_html=True,
-                )
-                eff_sweep_amount, _ = _render_sweep_margin_selector(unassigned_cash, m_key)
-                sweep_col1, sweep_col2 = st.columns([2, 1])
-                with sweep_col1:
-                    sub_opts_sav = {s["id"]: s["nombre"] for s in savings_subcats}
-                    default_target = emergency_subcat_id if (not is_ef_completed and emergency_subcat_id) else list(sub_opts_sav.keys())[0]
-                    target_sweep_id = st.selectbox(
-                        "Subcategoría Destino del Barrido:",
-                        options=list(sub_opts_sav.keys()),
-                        index=list(sub_opts_sav.keys()).index(default_target) if default_target in sub_opts_sav else 0,
-                        format_func=lambda x: sub_opts_sav.get(x, f"Subcat {x}"),
-                        key=f"sweep_target_trad_{m_key}",
+                    _render_sweep_destination_and_execute(
+                        m_key=m_key,
+                        eff_amount=eff_sweep_amount,
+                        fund_options=sweep_fund_options,
+                        default_target=default_target,
+                        select_key=f"sweep_target_cushion_{m_key}",
+                        button_key=f"btn_sweep_def_{m_key}",
+                        button_label="⚡ Barrer a Hucha",
+                        api_client=api_client,
+                        is_confirmed=is_confirmed,
                     )
-                with sweep_col2:
-                    st.markdown("<div style='margin-top: 26px;'></div>", unsafe_allow_html=True)
-                    if st.button(
-                        f"⚡ Ejecutar Barrido ({eff_sweep_amount:,.2f} €)",
-                        disabled=eff_sweep_amount <= 0.0,
-                        key=f"btn_sweep_{m_key}",
-                        type="primary",
-                    ):
-                        if api_client:
-                            res = api_client.sweep_month_surplus(m_key, eff_sweep_amount, target_sweep_id, mode="DEFAULT_SAVINGS")
-                            if res and res.get("success"):
-                                st.toast(f"¡Barrido de fin de mes ejecutado ({eff_sweep_amount:,.2f} €)!", icon="🧹")
-                                st.rerun()
-                            else:
-                                st.error("No se pudo ejecutar el barrido en el backend.")
+            else:
+                _render_sweep_destination_and_execute(
+                    m_key=m_key,
+                    eff_amount=eff_sweep_amount,
+                    fund_options=sweep_fund_options,
+                    default_target=default_target,
+                    select_key=f"sweep_target_trad_{m_key}",
+                    button_key=f"btn_sweep_{m_key}",
+                    button_label="⚡ Ejecutar Barrido",
+                    api_client=api_client,
+                    is_confirmed=is_confirmed,
+                )
+
+            if not is_ef_completed and reserve_wants_subcats:
+                st.caption(
+                    "🛡️ Fondo de Emergencia en construcción: las huchas de Deseos no aparecen como destino "
+                    "hasta completar los 3 meses de cobertura (Principio 8)."
+                )
 
         # 5. Estado de Barrido de Fin de Mes Ejecutado y Opción Atómica de Deshacer
         applied_strategies_map = getattr(report, "applied_strategies", None)
@@ -1100,19 +1312,23 @@ def render_monthly_guidelines_expander(
                 st.markdown("---")
             swept_amt = float(sweep_data.get("allocated_amount", 0.0) or 0.0)
             sweep_mode = str(sweep_data.get("strategy_type", "DEFAULT_SAVINGS"))
-            mode_label = "Continuidad de Estrategia" if sweep_mode == "INHERIT_STRATEGY" else "100% a Ahorro"
+            mode_labels = {
+                "INHERIT_STRATEGY": "Continuidad de Estrategia",
+                "CUSTOM_SPLIT": "Reparto % entre varias huchas",
+                "DEFAULT_SAVINGS": "100% a una hucha",
+            }
+            mode_label = mode_labels.get(sweep_mode, "100% a una hucha")
             sweep_cfg = sweep_data.get("split_config")
             dest_parts: List[str] = []
             if sweep_cfg:
-                sub_name_lookup = {s["id"]: s["nombre"] for s in (savings_subcats + (wants_subcats or []))}
-                for item in sweep_cfg.get("savings", []) or []:
-                    s_id = item.get("subcategory_id")
-                    nm = item.get("name") or sub_name_lookup.get(s_id, f"Subcat {s_id}")
-                    dest_parts.append(f"🔒 {nm}: <strong>{float(item.get('amount', 0.0)):,.2f} €</strong>")
-                for item in sweep_cfg.get("wants", []) or []:
-                    s_id = item.get("subcategory_id")
-                    nm = item.get("name") or sub_name_lookup.get(s_id, f"Subcat {s_id}")
-                    dest_parts.append(f"🎯 {nm}: <strong>{float(item.get('amount', 0.0)):,.2f} €</strong>")
+                sub_name_lookup = {
+                    s["id"]: s["nombre"] for s in (savings_subcats + wants_subcats + needs_fund_subcats)
+                }
+                for icon_dest, cfg_key in (("🔒", "savings"), ("🎯", "wants"), ("🛒", "needs")):
+                    for item in sweep_cfg.get(cfg_key, []) or []:
+                        s_id = item.get("subcategory_id")
+                        nm = item.get("name") or sub_name_lookup.get(s_id, f"Subcat {s_id}")
+                        dest_parts.append(f"{icon_dest} {nm}: <strong>{float(item.get('amount', 0.0)):,.2f} €</strong>")
 
             dest_html = f"<p style='margin: 6px 0 0 0; font-size: 12.5px; opacity: 0.9;'>Destino: {' · '.join(dest_parts)}</p>" if dest_parts else ""
             st.markdown(

@@ -125,6 +125,15 @@ def init_db():
                 conn.exec_driver_sql("ALTER TABLE joint_monthly_contributions ADD COLUMN sinking_fund_allocations TEXT")
                 conn.commit()
 
+            cursor_sub = conn.exec_driver_sql("PRAGMA table_info(subcategories)")
+            sub_cols = [row[1] for row in cursor_sub.fetchall()]
+            if sub_cols and "is_fund" not in sub_cols:
+                conn.exec_driver_sql("ALTER TABLE subcategories ADD COLUMN is_fund BOOLEAN NOT NULL DEFAULT 0")
+                conn.commit()
+            if sub_cols and "is_archived" not in sub_cols:
+                conn.exec_driver_sql("ALTER TABLE subcategories ADD COLUMN is_archived BOOLEAN NOT NULL DEFAULT 0")
+                conn.commit()
+
             cursor_pf = conn.exec_driver_sql("PRAGMA table_info(personal_fund_movements)")
             pf_cols = [row[1] for row in cursor_pf.fetchall()]
             if pf_cols and "mobile_event_id" not in pf_cols:
@@ -185,6 +194,42 @@ def init_db():
                         "INSERT INTO subcategories (name, category_id) VALUES ('Reintegros por Cierres de Huchas Conjuntas', ?)",
                         (income_cat_id,)
                     )
+                conn.commit()
+
+            # Asegurar huchas base de fábrica si las categorías ya están sembradas (Spec 024)
+            cur_needs = conn.exec_driver_sql(
+                "SELECT id FROM categories WHERE name LIKE '%Necesidades%' LIMIT 1"
+            )
+            row_needs = cur_needs.fetchone()
+            if row_needs:
+                needs_cat_id = row_needs[0]
+                cur_hn = conn.exec_driver_sql(
+                    "SELECT id FROM subcategories WHERE name = 'Hucha de Necesidades e Imprevistos' AND category_id = ?",
+                    (needs_cat_id,),
+                )
+                if not cur_hn.fetchone():
+                    conn.exec_driver_sql(
+                        "INSERT INTO subcategories (name, category_id, is_fund) VALUES ('Hucha de Necesidades e Imprevistos', ?, 1)",
+                        (needs_cat_id,),
+                    )
+                    conn.commit()
+
+            cur_wants = conn.exec_driver_sql(
+                "SELECT id FROM categories WHERE name LIKE '%Deseos%' LIMIT 1"
+            )
+            row_wants = cur_wants.fetchone()
+            if row_wants:
+                wants_cat_id = row_wants[0]
+                for base_w_fund in ("Fondo para Viajes y Vacaciones", "Hucha de Ocio"):
+                    cur_hw = conn.exec_driver_sql(
+                        "SELECT id FROM subcategories WHERE name = ? AND category_id = ?",
+                        (base_w_fund, wants_cat_id),
+                    )
+                    if not cur_hw.fetchone():
+                        conn.exec_driver_sql(
+                            "INSERT INTO subcategories (name, category_id, is_fund) VALUES (?, ?, 1)",
+                            (base_w_fund, wants_cat_id),
+                        )
                 conn.commit()
     except Exception as exc:
         logger.warning("Error comprobando/migrando columnas en SQLite: %s", exc)

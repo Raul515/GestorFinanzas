@@ -193,7 +193,14 @@ class SweepRequest(BaseModel):
     )
     mode: str = Field(
         "DEFAULT_SAVINGS",
-        description="Modo de barrido: 'DEFAULT_SAVINGS' (100% a ahorro) o 'INHERIT_STRATEGY' (proporcional según estrategia del mes)",
+        description=(
+            "Modo de barrido: 'DEFAULT_SAVINGS' (100% a una hucha), "
+            "'INHERIT_STRATEGY' (proporcional según estrategia del mes) o "
+            "'CUSTOM_SPLIT' (reparto libre % multi-hucha)"
+        ),
+    )
+    allocations: Optional[List[AllocationItem]] = Field(
+        None, description="Reparto libre multi-hucha (Ahorro, Deseos o Necesidades) en modo CUSTOM_SPLIT"
     )
     savings_allocations: Optional[List[AllocationItem]] = Field(
         None, description="Asignaciones específicas a Ahorro si se envían desde frontend"

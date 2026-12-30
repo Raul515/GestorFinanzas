@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session, aliased, selectinload
 from backend.domain.constants import (
     CategoryBlock,
     classify_category_block,
+    is_default_personal_subcategory,
     is_eligible_personal_fund_subcategory,
     is_emergency_fund_subcategory,
 )
@@ -22,12 +23,15 @@ from backend.domain.models import (
     budgets as pres_models,
     categories as cat_models,
     emergency_fund as ef_models,
+    fixed_commitments as fc_models,
     personal_funds as pf_models,
     transactions as tx_models,
 )
 from backend.domain.schemas.personal_funds import (
     PersonalFundActionResponse,
     PersonalFundConfigUpdate,
+    PersonalFundCreateRequest,
+    PersonalFundDeleteResponse,
     PersonalFundLedgerEvent,
     PersonalFundLedgerEventType,
     PersonalFundMovementItem,
@@ -64,6 +68,8 @@ def _get_eligible_subcategories(
     )
     eligible: List[Tuple[cat_models.Category, cat_models.Subcategory]] = []
     for sub in subcats:
+        if getattr(sub, "is_archived", False):
+            continue
         cat = categories.get(sub.category_id)
         if cat and is_eligible_personal_fund_subcategory(cat, sub):
             eligible.append((cat, sub))
@@ -203,6 +209,7 @@ def _build_fund_summaries(
             category_name=cat.name,
             category_block=block.value,
             is_emergency_fund=is_ef,
+            is_default_fund=is_default_personal_subcategory(sub.name) or is_ef,
             budget_contributed=b_contrib,
             tx_contributed=t_contrib,
             manual_adjustment=manual_adj,
@@ -471,6 +478,10 @@ def get_personal_funds_overview(
         sum(i.available_balance for i in items if i.category_block == CategoryBlock.WANTS.value),
         2,
     )
+    total_needs = round(
+        sum(i.available_balance for i in items if i.category_block == CategoryBlock.NEEDS.value),
+        2,
+    )
     total_withdrawn = round(sum(i.withdrawn_total for i in items), 2)
 
     movs = (
@@ -481,12 +492,14 @@ def get_personal_funds_overview(
     movement_items: List[PersonalFundMovementItem] = []
     for m in movs:
         fund_info = by_id.get(m.subcategory_id)
+        if not fund_info:
+            continue
         movement_items.append(
             PersonalFundMovementItem(
                 id=m.id,
                 subcategory_id=m.subcategory_id,
-                subcategory_name=fund_info.subcategory_name if fund_info else f"Subcategoría #{m.subcategory_id}",
-                category_block=fund_info.category_block if fund_info else CategoryBlock.SAVINGS.value,
+                subcategory_name=fund_info.subcategory_name,
+                category_block=fund_info.category_block,
                 movement_type=PersonalFundMovementType(m.movement_type),
                 amount=round(float(m.amount or 0.0), 2),
                 movement_date=m.movement_date,
@@ -511,6 +524,7 @@ def get_personal_funds_overview(
         total_available=total_available,
         total_savings_funds=total_savings,
         total_wants_reserves=total_wants,
+        total_needs_reserves=total_needs,
         total_withdrawn=total_withdrawn,
         funds=items,
         movements=movement_items,
@@ -783,6 +797,20 @@ def delete_fund_movement(
             .filter(pf_models.PersonalFundMovement.transfer_group_id == mov.transfer_group_id)
             .all()
         )
+        sibling_sub_ids = {s.subcategory_id for s in siblings}
+        archived_sibling = (
+            db.query(cat_models.Subcategory)
+            .filter(
+                cat_models.Subcategory.id.in_(sibling_sub_ids),
+                cat_models.Subcategory.is_archived.is_(True),
+            )
+            .first()
+        )
+        if archived_sibling is not None:
+            raise ValueError(
+                f"No se puede deshacer este traspaso porque la hucha '{archived_sibling.name}' "
+                "ya fue eliminada."
+            )
         in_mov = next(
             (s for s in siblings if s.movement_type == PersonalFundMovementType.TRANSFER_IN.value),
             None,
@@ -802,6 +830,16 @@ def delete_fund_movement(
             db.delete(s)
         db.commit()
         return True
+
+    mov_sub = (
+        db.query(cat_models.Subcategory)
+        .filter(cat_models.Subcategory.id == mov.subcategory_id)
+        .first()
+    )
+    if mov_sub is not None and getattr(mov_sub, "is_archived", False):
+        raise ValueError(
+            f"No se puede deshacer este movimiento porque la hucha '{mov_sub.name}' ya fue eliminada."
+        )
 
     fund_info = by_id.get(mov.subcategory_id)
     if fund_info and fund_info.is_emergency_fund:
@@ -839,6 +877,201 @@ def delete_fund_movement_by_identifier(
     if delete_fund_movement(db, mov_id, target_date=target_date):
         return mov_id
     return None
+
+
+def create_personal_fund(
+    db: Session,
+    request: PersonalFundCreateRequest,
+    target_date: Optional[datetime.date] = None,
+) -> PersonalFundSummaryItem:
+    """Crea una nueva hucha personal en el bloque indicado (`SAVINGS`, `WANTS` o `NEEDS`) con meta opcional."""
+    clean_name = (request.name or "").strip()
+    if not clean_name:
+        raise ValueError("El nombre de la nueva hucha no puede estar vacío.")
+
+    target_block = CategoryBlock(request.block)
+    categories = db.query(cat_models.Category).order_by(cat_models.Category.id).all()
+    parent_cat = next(
+        (c for c in categories if classify_category_block(c) == target_block),
+        None,
+    )
+    if not parent_cat:
+        raise ValueError(f"No se encontró la categoría principal para el bloque {request.block}.")
+
+    existing = (
+        db.query(cat_models.Subcategory)
+        .filter(
+            cat_models.Subcategory.category_id == parent_cat.id,
+            cat_models.Subcategory.is_archived.is_(False),
+            func.lower(cat_models.Subcategory.name) == clean_name.lower(),
+        )
+        .first()
+    )
+    if existing:
+        if is_eligible_personal_fund_subcategory(parent_cat, existing):
+            raise ValueError(f"Ya existe una hucha llamada '{existing.name}' en {parent_cat.name}.")
+        existing.is_fund = True
+        sub = existing
+    else:
+        sub = cat_models.Subcategory(
+            name=clean_name,
+            category_id=parent_cat.id,
+            is_fund=True,
+        )
+        db.add(sub)
+        db.flush()
+
+    if request.target_amount is not None and request.target_amount > 0.0:
+        rounded_goal = round(float(request.target_amount), 2)
+        cfg = (
+            db.query(pf_models.PersonalFundConfig)
+            .filter(pf_models.PersonalFundConfig.subcategory_id == sub.id)
+            .first()
+        )
+        if cfg:
+            cfg.target_amount = rounded_goal
+        else:
+            db.add(
+                pf_models.PersonalFundConfig(
+                    subcategory_id=sub.id,
+                    target_amount=rounded_goal,
+                )
+            )
+
+    db.commit()
+    _, by_id = _build_fund_summaries(db, target_date=target_date)
+    created_summary = by_id.get(sub.id)
+    if not created_summary:
+        raise ValueError("No se pudo construir el resumen de la hucha recién creada.")
+    return created_summary
+
+
+def delete_personal_fund(
+    db: Session,
+    subcategory_id: int,
+    target_date: Optional[datetime.date] = None,
+) -> PersonalFundDeleteResponse:
+    """
+    Elimina de forma segura e híbrida una hucha personal creada por el usuario (Spec 024):
+    - Blinda las huchas base de fábrica (HTTP 400).
+    - Exige saldo disponible == 0,00 € y ninguna partida fija activa en Nómina y Fijos (HTTP 400).
+    - Sin historial contable: borrado físico total (`PHYSICAL`).
+    - Con historial pasado y ya vaciada: archivo lógico (`ARCHIVED`) conservando intacto el histórico.
+    """
+    sub = (
+        db.query(cat_models.Subcategory)
+        .filter(cat_models.Subcategory.id == subcategory_id)
+        .first()
+    )
+    if not sub or getattr(sub, "is_archived", False):
+        raise ValueError("Hucha personal no encontrada.")
+
+    cat = (
+        db.query(cat_models.Category)
+        .filter(cat_models.Category.id == sub.category_id)
+        .first()
+    )
+    if not cat or not is_eligible_personal_fund_subcategory(cat, sub):
+        raise ValueError("Hucha personal no encontrada.")
+
+    if is_default_personal_subcategory(sub.name) or is_emergency_fund_subcategory(sub):
+        raise ValueError(
+            f"La hucha '{sub.name}' es una hucha base del sistema y no se puede eliminar."
+        )
+
+    ref_date = target_date or datetime.date.today()
+    current_ym = resolve_current_cycle_key(db, ref_date)
+    _, by_id = _build_fund_summaries(db, target_date=ref_date)
+    summary = by_id.get(sub.id)
+    available = round(float(summary.available_balance or 0.0), 2) if summary else 0.0
+    if available > 0.0:
+        raise ValueError(
+            f"No puedes eliminar '{sub.name}' mientras tenga saldo disponible "
+            f"({available:,.2f} €). Traspasa o retira su saldo hasta dejarla a 0,00 €."
+        )
+
+    active_tpl = (
+        db.query(fc_models.FixedCommitmentTemplate)
+        .filter(
+            fc_models.FixedCommitmentTemplate.subcategory_id == sub.id,
+            fc_models.FixedCommitmentTemplate.is_active.is_(True),
+        )
+        .first()
+    )
+    if active_tpl:
+        raise ValueError(
+            f"No puedes eliminar '{sub.name}' porque tiene una partida fija activa en "
+            f"Nómina y Fijos ('{active_tpl.name}'). Páusala o elimínala primero."
+        )
+
+    tx_count = (
+        db.query(tx_models.Transaction)
+        .filter(tx_models.Transaction.subcategory_id == sub.id)
+        .count()
+    )
+    mov_count = (
+        db.query(pf_models.PersonalFundMovement)
+        .filter(pf_models.PersonalFundMovement.subcategory_id == sub.id)
+        .count()
+    )
+    fc_tpl_count = (
+        db.query(fc_models.FixedCommitmentTemplate)
+        .filter(fc_models.FixedCommitmentTemplate.subcategory_id == sub.id)
+        .count()
+    )
+    fc_mon_count = (
+        db.query(fc_models.MonthlyFixedCommitment)
+        .filter(fc_models.MonthlyFixedCommitment.subcategory_id == sub.id)
+        .count()
+    )
+    nonzero_budget_count = (
+        db.query(pres_models.MonthlyBudget)
+        .filter(
+            pres_models.MonthlyBudget.subcategory_id == sub.id,
+            func.abs(pres_models.MonthlyBudget.amount) > 0.001,
+        )
+        .count()
+    )
+
+    sub_name = sub.name
+    has_history = (
+        tx_count > 0
+        or mov_count > 0
+        or fc_tpl_count > 0
+        or fc_mon_count > 0
+        or nonzero_budget_count > 0
+    )
+
+    db.query(pf_models.PersonalFundConfig).filter(
+        pf_models.PersonalFundConfig.subcategory_id == sub.id
+    ).delete()
+
+    if not has_history:
+        db.query(pres_models.MonthlyBudget).filter(
+            pres_models.MonthlyBudget.subcategory_id == sub.id
+        ).delete()
+        db.delete(sub)
+        db.commit()
+        return PersonalFundDeleteResponse(
+            success=True,
+            subcategory_id=subcategory_id,
+            deleted_mode="PHYSICAL",
+            message=f"Hucha '{sub_name}' eliminada permanentemente.",
+        )
+
+    sub.is_archived = True
+    db.query(pres_models.MonthlyBudget).filter(
+        pres_models.MonthlyBudget.subcategory_id == sub.id,
+        (pres_models.MonthlyBudget.month == "BASE")
+        | (pres_models.MonthlyBudget.month > current_ym),
+    ).delete(synchronize_session=False)
+    db.commit()
+    return PersonalFundDeleteResponse(
+        success=True,
+        subcategory_id=subcategory_id,
+        deleted_mode="ARCHIVED",
+        message=f"Hucha '{sub_name}' eliminada de tus huchas activas (histórico pasado conservado).",
+    )
 
 
 def validate_no_negative_fund_impact(

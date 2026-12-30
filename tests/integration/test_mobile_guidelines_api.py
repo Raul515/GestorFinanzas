@@ -296,3 +296,152 @@ def test_mobile_apply_80_20_multi_reserve_and_deficit_compensation(
 
     g_cleaned = client.get("/api/mobile/guidelines", params={"month": "2025-11"}, headers=headers).json()
     assert g_cleaned["next_month_target_adjustments"]["wants_adjustment"] == 0.0
+
+
+def test_mobile_create_funds_custom_split_sweep_and_principle_8(
+    client: TestClient,
+    db_session: Session,
+    seed_data: dict[str, int],
+):
+    """Spec 024 Fase 3: alta de huchas móvil en 3 bloques, reparto CUSTOM_SPLIT, Principio 8 y reversión atómica."""
+    _seed_past_month_surplus(db_session, seed_data, month_key="2025-10")
+    headers = _mobile_headers()
+
+    # 1. Crear huchas sin keyword en NEEDS y WANTS desde el endpoint móvil
+    r_needs = client.post(
+        "/api/mobile/personal-funds",
+        json={"name": "Taller y Revisión", "block": "NEEDS", "target_amount": 500.0},
+        headers=headers,
+    )
+    assert r_needs.status_code == 200
+    needs_fund = r_needs.json()
+    assert needs_fund["category_block"] == "NEEDS"
+
+    r_wants = client.post(
+        "/api/mobile/personal-funds",
+        json={"name": "Escapada 2027", "block": "WANTS", "target_amount": 800.0},
+        headers=headers,
+    )
+    assert r_wants.status_code == 200
+    wants_fund = r_wants.json()
+    assert wants_fund["category_block"] == "WANTS"
+
+    # 2. Comprobar presencia en all_fund_subcategories y campos nuevos de aviso preventivo
+    g_data = client.get("/api/mobile/guidelines", params={"month": "2025-10"}, headers=headers).json()
+    assert g_data["unassigned_percentage"] == 50.0
+    assert g_data["has_any_applied_guideline"] is False
+    all_funds = {f["id"]: f for f in g_data["all_fund_subcategories"]}
+    assert all_funds[needs_fund["subcategory_id"]]["block"] == "NEEDS"
+    assert all_funds[needs_fund["subcategory_id"]]["is_eligible_fund"] is True
+    assert all_funds[wants_fund["subcategory_id"]]["block"] == "WANTS"
+    assert all_funds[wants_fund["subcategory_id"]]["is_eligible_fund"] is True
+
+    # 3. Principio 8: con FE incompleto (< 3 meses), no permite repartir barrido hacia WANTS
+    ef_row = db_session.query(ef_models.EmergencyFund).first()
+    if ef_row:
+        ef_row.current_balance = 0.0
+        ef_row.is_completed = False
+    db_session.commit()
+
+    blocked = client.post(
+        "/api/mobile/guidelines/sweep",
+        json={
+            "month_key": "2025-10",
+            "amount": 200.0,
+            "mode": "CUSTOM_SPLIT",
+            "allocations": [
+                {"subcategory_id": seed_data["sub_emergencia_id"], "amount": 100.0, "percentage": 50.0},
+                {"subcategory_id": wants_fund["subcategory_id"], "amount": 100.0, "percentage": 50.0},
+            ],
+        },
+        headers=headers,
+    )
+    assert blocked.status_code == 400
+
+    # 4. CUSTOM_SPLIT 50/50 entre Ahorro (FE) y Necesidades (Taller y Revisión) SÍ permitido
+    ok_sweep = client.post(
+        "/api/mobile/guidelines/sweep",
+        json={
+            "month_key": "2025-10",
+            "amount": 200.0,
+            "mode": "CUSTOM_SPLIT",
+            "allocations": [
+                {"subcategory_id": seed_data["sub_emergencia_id"], "amount": 100.0, "percentage": 50.0},
+                {"subcategory_id": needs_fund["subcategory_id"], "amount": 100.0, "percentage": 50.0},
+            ],
+        },
+        headers=headers,
+    )
+    assert ok_sweep.status_code == 200
+
+    g_after = client.get("/api/mobile/guidelines", params={"month": "2025-10"}, headers=headers).json()
+    sw_applied = g_after["report"]["applied_strategies"]["MONTH_END_SWEEP"]
+    assert sw_applied["strategy_type"] == "CUSTOM_SPLIT"
+    assert sw_applied["split_config"]["savings"][0]["amount"] == 100.0
+    assert sw_applied["split_config"]["needs"][0]["subcategory_id"] == needs_fund["subcategory_id"]
+    assert sw_applied["split_config"]["needs"][0]["amount"] == 100.0
+
+    # Verificar sync de EmergencyFund y saldo de Hucha NEEDS
+    db_session.expire_all()
+    ef_after = db_session.query(ef_models.EmergencyFund).first()
+    assert ef_after is not None and ef_after.current_balance == 100.0
+    pf_overview = client.get("/api/mobile/personal-funds", headers=headers).json()
+    assert pf_overview["total_needs_reserves"] == 100.0
+
+    # 5. Reversión atómica completa de MONTH_END_SWEEP
+    rev = client.post(
+        "/api/mobile/guidelines/revert-strategy",
+        json={"month_key": "2025-10", "scenario_type": "MONTH_END_SWEEP"},
+        headers=headers,
+    )
+    assert rev.status_code == 200
+    db_session.expire_all()
+    ef_reverted = db_session.query(ef_models.EmergencyFund).first()
+    assert ef_reverted is not None and ef_reverted.current_balance == 0.0
+    pf_reverted = client.get("/api/mobile/personal-funds", headers=headers).json()
+    assert pf_reverted["total_needs_reserves"] == 0.0
+
+
+def test_mobile_delete_personal_fund_hides_from_catalog_and_guidelines(
+    client: TestClient,
+    db_session: Session,
+    seed_data: dict[str, int],
+):
+    """Spec 024 RF-7: DELETE /api/mobile/personal-funds/{id} requiere token y oculta huchas archivadas en catálogo y pautas."""
+    _seed_past_month_surplus(db_session, seed_data, month_key="2025-10")
+    headers = _mobile_headers()
+
+    assert client.delete("/api/mobile/personal-funds/999").status_code == 403
+
+    created = client.post(
+        "/api/mobile/personal-funds",
+        json={"name": "Escapada Temp", "block": "NEEDS"},
+        headers=headers,
+    ).json()
+    fid = created["subcategory_id"]
+    today_iso = datetime.date.today().isoformat()
+
+    # Con movimiento + retirada a 0 € -> archivo lógico desde móvil
+    assert client.post(
+        "/transactions/",
+        json={"date": today_iso, "amount": 50.0, "description": "Aporte temp", "subcategory_id": fid},
+    ).status_code in (200, 201)
+    assert client.post(
+        f"/personal-funds/{fid}/withdraw",
+        json={"amount": 50.0, "movement_date": today_iso, "description": "Vaciar temp"},
+    ).status_code == 200
+
+    del_res = client.delete(f"/api/mobile/personal-funds/{fid}", headers=headers)
+    assert del_res.status_code == 200
+    assert del_res.json()["deleted_mode"] == "ARCHIVED"
+
+    # Desaparece de catálogo móvil y de all_fund_subcategories en guidelines
+    cat_ids = {s["id"] for s in client.get("/api/mobile/catalog", headers=headers).json()["personal_subcategories"]}
+    assert fid not in cat_ids
+    g_ids = {
+        s["id"]
+        for s in client.get("/api/mobile/guidelines", params={"month": "2025-10"}, headers=headers).json()["all_fund_subcategories"]
+    }
+    assert fid not in g_ids
+    pf_ids = {f["subcategory_id"] for f in client.get("/api/mobile/personal-funds", headers=headers).json()["funds"]}
+    assert fid not in pf_ids

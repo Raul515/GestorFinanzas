@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, ChangeEvent } from "react";
-import { RefreshCw, ShieldCheck, AlertTriangle, TrendingUp, PieChart, Briefcase, ChevronRight } from "lucide-react";
+import { RefreshCw, ShieldCheck, AlertTriangle, TrendingUp, PieChart, Briefcase, ChevronRight, Compass } from "lucide-react";
 import {
   HistoricalTransactionItem,
   MobileCycleRuleItem,
@@ -39,6 +39,7 @@ interface MonthlySummaryViewProps {
   onSummaryLoaded: (summary: MobileMonthlySummary) => void;
   onRequestReconnect: () => Promise<boolean> | void;
   onOpenFixedCommitments: (monthStr: string, monthLabel: string) => void;
+  onOpenGuidelines: (monthStr: string, monthLabel: string) => void;
 }
 
 const MONTH_NAMES_ES = [
@@ -63,6 +64,7 @@ export const MonthlySummaryView = ({
   onSummaryLoaded,
   onRequestReconnect,
   onOpenFixedCommitments,
+  onOpenGuidelines,
 }: MonthlySummaryViewProps) => {
   usePrivacyMode();
   const initialCycleMonth = getCurrentFinancialMonthString(cycleRules);
@@ -337,6 +339,101 @@ export const MonthlySummaryView = ({
             </div>
             <ChevronRight className="w-5 h-5 text-slate-400 shrink-0" />
           </button>
+
+          {/* Tarjeta siempre visible de 🧭 Pautas y Cierre de Ciclo (Spec 024 — Opción 1A) */}
+          {(() => {
+            const gBadge = effectiveSummary.guidelines_badge;
+            const isSweepReady = Boolean(gBadge?.is_sweep_ready);
+            const hasAppliedSweep = Boolean(gBadge?.has_applied_sweep);
+            const sev = gBadge?.status_severity || "info";
+            const actionableCount = gBadge?.actionable_guidelines_count || 0;
+
+            let cardBorder = "border-white/[0.08]";
+            let iconBox = "bg-indigo-500/10 text-indigo-400 border-indigo-500/20";
+            let eyebrowText = "text-indigo-400/90";
+            let eyebrow = "Pautas y Cierre de Ciclo";
+            let title = "Pautas 50/30/20 y Barrido";
+            let subtitle = "Consulta el diagnóstico y cierre del ciclo";
+
+            if (gBadge?.is_empty_month) {
+              subtitle = "Sin movimientos ni fijos en este ciclo";
+            } else if (isSweepReady) {
+              cardBorder = "border-emerald-500/40 shadow-[0_0_12px_rgba(16,185,129,0.12)]";
+              iconBox = "bg-emerald-500/15 text-emerald-300 border-emerald-500/35";
+              eyebrowText = "text-emerald-400";
+              eyebrow = "🧹 Cierre de Ciclo Activo";
+              title = "Barrido disponible";
+              subtitle = `${formatEuro(gBadge?.unassigned_amount || 0)} sin asignar listos para tus huchas`;
+            } else if (actionableCount > 0 && sev === "alert") {
+              cardBorder = "border-rose-500/35";
+              iconBox = "bg-rose-500/15 text-rose-300 border-rose-500/30";
+              eyebrowText = "text-rose-400";
+              eyebrow = "🚨 Desviación Detectada";
+              title = `${actionableCount} pauta${actionableCount === 1 ? "" : "s"} recomendada${actionableCount === 1 ? "" : "s"}`;
+              subtitle = "Ver opciones de compensación y ajuste";
+            } else if (actionableCount > 0 && sev === "warning") {
+              cardBorder = "border-amber-500/35";
+              iconBox = "bg-amber-500/15 text-amber-300 border-amber-500/30";
+              eyebrowText = "text-amber-400";
+              eyebrow = "⚠️ Atención en el Ciclo";
+              title = `${actionableCount} pauta${actionableCount === 1 ? "" : "s"} activa${actionableCount === 1 ? "" : "s"}`;
+              subtitle =
+                gBadge?.primary_delta_amount && gBadge.primary_delta_amount > 0
+                  ? `Diferencia de ${formatEuro(gBadge.primary_delta_amount)} · Ver opciones`
+                  : "Revisa las recomendaciones 50/30/20";
+            } else if (actionableCount > 0) {
+              cardBorder = "border-indigo-500/35";
+              iconBox = "bg-indigo-500/15 text-indigo-300 border-indigo-500/30";
+              eyebrowText = "text-indigo-400";
+              eyebrow = "💡 Excedente Operable";
+              title = `${actionableCount} estrategia${actionableCount === 1 ? "" : "s"} disponible${actionableCount === 1 ? "" : "s"}`;
+              subtitle =
+                gBadge?.primary_delta_amount && gBadge.primary_delta_amount > 0
+                  ? `+${formatEuro(gBadge.primary_delta_amount)} disponibles para FIRE / Sinking / 80-20`
+                  : "Optimiza tu excedente del ciclo";
+            } else if (hasAppliedSweep) {
+              cardBorder = "border-emerald-500/25";
+              iconBox = "bg-emerald-500/10 text-emerald-400 border-emerald-500/25";
+              eyebrowText = "text-emerald-400/90";
+              eyebrow = "✅ Cierre Completado";
+              title = "Barrido ejecutado";
+              subtitle = `${formatEuro(gBadge?.applied_sweep_amount || 0)} transferidos · Ver o deshacer`;
+            } else if (gBadge && !gBadge.is_sweep_allowed && gBadge.sweep_window_start_date) {
+              const daysTxt =
+                gBadge.days_until_sweep_window === 1
+                  ? "mañana"
+                  : `en ${gBadge.days_until_sweep_window} días`;
+              subtitle = `En orden · Barrido desde ${formatDateDisplay(gBadge.sweep_window_start_date)} (${daysTxt})`;
+            } else if (gBadge) {
+              subtitle = "Cumplimiento 50/30/20 en orden · Ver detalle";
+            }
+
+            return (
+              <button
+                type="button"
+                onClick={() => onOpenGuidelines(currentMonth, formatMonthLabelEs(currentMonth))}
+                className={`w-full min-h-[80px] bg-[#0F172A] hover:bg-[#141E33] border ${cardBorder} rounded-2xl p-3.5 flex items-center justify-between gap-3 active:scale-[0.99] transition-all shadow-sm`}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${iconBox}`}>
+                    <Compass className="w-5 h-5" />
+                  </div>
+                  <div className="text-left min-w-0 flex flex-col justify-center">
+                    <span className={`text-[9.5px] font-bold uppercase tracking-wider ${eyebrowText}`}>
+                      {eyebrow}
+                    </span>
+                    <div className="text-sm font-black text-slate-100 truncate mt-0.5">
+                      {title}
+                    </div>
+                    <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                      {subtitle}
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight className="w-5 h-5 text-slate-400 shrink-0" />
+              </button>
+            );
+          })()}
 
           {/* 2. Tarjetas Gemelas de Balance Financiero */}
           <div className="grid grid-cols-2 gap-2">

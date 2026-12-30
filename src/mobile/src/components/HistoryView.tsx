@@ -8,6 +8,7 @@ import {
   Camera,
   Users,
   CalendarRange,
+  Compass,
 } from "lucide-react";
 import {
   HistoricalTransactionItem,
@@ -70,6 +71,7 @@ export const HistoryView = ({
   const [onlyWithReceipt, setOnlyWithReceipt] = useState(false);
   const [onlyIncome, setOnlyIncome] = useState(false);
   const [onlyShared, setOnlyShared] = useState(false);
+  const [onlyGuidelines, setOnlyGuidelines] = useState(false);
   const [blockFilter, setBlockFilter] = useState<ExpenseBudgetBlock | null>(null);
 
   const todayIso = useMemo(() => getLocalDateString(), []);
@@ -170,6 +172,7 @@ export const HistoryView = ({
       reimbursed_amount: effReimb,
       net_amount: isReimb ? effAmount : Math.round(Math.max(0, effAmount - effReimb) * 100) / 100,
       tags: pendingEdit?.tags ?? tx.tags ?? srv?.tags ?? [],
+      applied_strategy_id: srv?.applied_strategy_id ?? null,
       origin: "MOBILE",
       rawLocal: tx,
       rawServer: srv,
@@ -234,6 +237,7 @@ export const HistoryView = ({
         reimbursed_amount: effReimb,
         net_amount: isReimb ? effAmount : Math.round(Math.max(0, effAmount - effReimb) * 100) / 100,
         tags: pendingEdit?.tags ?? h.tags ?? [],
+        applied_strategy_id: h.applied_strategy_id ?? null,
         origin: h.mobile_event_id ? "MOBILE" : "PC",
         rawServer: h,
       });
@@ -270,6 +274,11 @@ export const HistoryView = ({
       if (onlyShared && !item.is_reimbursable) {
         return false;
       }
+      if (onlyGuidelines) {
+        const isGuideline =
+          item.applied_strategy_id != null || (item.description || "").trim().startsWith("[Pauta");
+        if (!isGuideline) return false;
+      }
       if (blockFilter) {
         if (item.type === "INCOME") return false;
         const subObj = subcatById.get(item.subcategory_id);
@@ -280,7 +289,7 @@ export const HistoryView = ({
       }
       return true;
     });
-  }, [unifiedFeed, scopeFilter, activeCycleRange, onlyWithReceipt, onlyIncome, onlyShared, blockFilter, subcatById]);
+  }, [unifiedFeed, scopeFilter, activeCycleRange, onlyWithReceipt, onlyIncome, onlyShared, onlyGuidelines, blockFilter, subcatById]);
 
   // Agrupación por día con cálculo neto diario
   const groupedByDay = useMemo(() => {
@@ -533,6 +542,19 @@ export const HistoryView = ({
             <span>Compartidos</span>
           </button>
 
+          <button
+            type="button"
+            onClick={() => setOnlyGuidelines((v) => !v)}
+            className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border whitespace-nowrap shrink-0 flex items-center gap-1 active:scale-95 transition-all ${
+              onlyGuidelines
+                ? "bg-indigo-500/20 border-indigo-400/50 text-indigo-200"
+                : "bg-[#0F172A] border-white/[0.08] text-slate-400"
+            }`}
+          >
+            <Compass className="w-3 h-3" />
+            <span>Pautas</span>
+          </button>
+
           {(
             [
               { key: "NEEDS", label: "Necesidad", activeCls: "bg-emerald-500/20 border-emerald-400/50 text-emerald-200" },
@@ -650,6 +672,16 @@ export const HistoryView = ({
                 distorsionar tus Ingresos Netos.
               </div>
             )}
+
+            {!isDeleteBlocked &&
+              (itemToDelete.applied_strategy_id != null ||
+                (itemToDelete.description || "").trim().startsWith("[Pauta")) && (
+                <div className="p-2.5 rounded-xl bg-indigo-500/15 border border-indigo-500/35 text-indigo-200 text-[11px] leading-snug">
+                  🧭 <strong>Movimiento de Pauta / Barrido:</strong> al borrarlo se revertirá de forma
+                  atómica toda la estrategia o barrido vinculado y se restaurará el saldo del Fondo de
+                  Emergencia.
+                </div>
+              )}
 
             <div className="flex gap-2">
               <button

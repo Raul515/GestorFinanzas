@@ -10,6 +10,8 @@ from backend.database.componentes.sqlite_db import get_db
 from backend.domain.schemas.personal_funds import (
     PersonalFundActionResponse,
     PersonalFundConfigUpdate,
+    PersonalFundCreateRequest,
+    PersonalFundDeleteResponse,
     PersonalFundResetRequest,
     PersonalFundsOverviewResponse,
     PersonalFundSummaryItem,
@@ -17,7 +19,9 @@ from backend.domain.schemas.personal_funds import (
     PersonalFundWithdrawRequest,
 )
 from backend.services.personal_funds_service import (
+    create_personal_fund,
     delete_fund_movement,
+    delete_personal_fund,
     get_personal_funds_overview,
     reset_fund_to_zero,
     transfer_between_funds,
@@ -34,6 +38,40 @@ router = APIRouter(prefix="/personal-funds", tags=["personal-funds"])
 def read_personal_funds(db: Session = Depends(get_db)) -> PersonalFundsOverviewResponse:
     """Devuelve el estado acumulado de todos los fondos/huchas personales y su historial."""
     return get_personal_funds_overview(db)
+
+
+@router.post("/", response_model=PersonalFundSummaryItem)
+def create_personal_fund_endpoint(
+    request: PersonalFundCreateRequest,
+    db: Session = Depends(get_db),
+) -> PersonalFundSummaryItem:
+    """Crea una nueva hucha personal en el bloque indicado (SAVINGS, WANTS o NEEDS) con meta opcional."""
+    try:
+        return create_personal_fund(db, request)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        db.rollback()
+        logger.error("Error creando nueva hucha personal: %s", exc, exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Error interno creando la hucha: {exc}") from exc
+
+
+@router.delete("/{subcategory_id}", response_model=PersonalFundDeleteResponse)
+def delete_personal_fund_endpoint(
+    subcategory_id: int,
+    db: Session = Depends(get_db),
+) -> PersonalFundDeleteResponse:
+    """Elimina (o archiva si tuvo histórico y ya está a 0 €) una hucha personal creada por el usuario."""
+    try:
+        return delete_personal_fund(db, subcategory_id)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        db.rollback()
+        logger.error("Error eliminando hucha personal %s: %s", subcategory_id, exc, exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Error interno eliminando la hucha: {exc}") from exc
 
 
 @router.post("/{subcategory_id}/withdraw", response_model=PersonalFundActionResponse)

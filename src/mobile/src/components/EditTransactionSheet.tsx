@@ -79,11 +79,22 @@ export const EditTransactionSheet = ({
       return true;
     });
     const groups: Record<string, SubcategoryItem[]> = {
+      "Hucha / Subcategoría eliminada": [],
       "Necesidades (50%)": [],
       "Deseos (30%)": [],
       "Ahorro e Inversión (20%)": [],
       "Ingresos Netos": [],
     };
+    if (item && item.subcategory_id && !allowed.some((s) => s.id === item.subcategory_id)) {
+      groups["Hucha / Subcategoría eliminada"].push({
+        id: item.subcategory_id,
+        name: `${item.subcategory_name || `Subcategoría #${item.subcategory_id}`} (eliminada)`,
+        category_id: 0,
+        category_name: item.category_name || "Eliminada",
+        category_type: item.type === "INCOME" ? "income" : "expense",
+        is_frequent: false,
+      });
+    }
     allowed.forEach((s) => {
       const blk = classifyBudgetBlock(s);
       if (blk === "INCOME") groups["Ingresos Netos"].push(s);
@@ -92,7 +103,7 @@ export const EditTransactionSheet = ({
       else groups["Deseos (30%)"].push(s);
     });
     return Object.entries(groups).filter(([, list]) => list.length > 0);
-  }, [subcategories, isReimbursement, reimbursedAmt]);
+  }, [item, subcategories, isReimbursement, reimbursedAmt]);
 
   if (!item) return null;
 

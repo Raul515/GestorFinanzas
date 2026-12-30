@@ -476,6 +476,7 @@ export const projectOfflinePersonalFundsOverview = (
   // 3. Recalcular porcentajes y totales globales
   let totalSavings = 0;
   let totalWants = 0;
+  let totalNeeds = 0;
   baseFunds.forEach((f) => {
     if (f.target_amount && f.target_amount > 0) {
       f.progress_percentage = Math.min(100, Math.round((f.available_balance / f.target_amount) * 1000) / 10);
@@ -484,15 +485,18 @@ export const projectOfflinePersonalFundsOverview = (
     }
     if (f.category_block === "SAVINGS") {
       totalSavings = round2(totalSavings + f.available_balance);
-    } else {
+    } else if (f.category_block === "WANTS") {
       totalWants = round2(totalWants + f.available_balance);
+    } else if (f.category_block === "NEEDS") {
+      totalNeeds = round2(totalNeeds + f.available_balance);
     }
   });
 
   return {
-    total_available: round2(totalSavings + totalWants),
+    total_available: round2(totalSavings + totalWants + totalNeeds),
     total_savings_funds: totalSavings,
     total_wants_reserves: totalWants,
+    total_needs_reserves: totalNeeds,
     total_withdrawn: round2((cachedOverview?.total_withdrawn || 0) + extraWithdrawn),
     funds: baseFunds,
     movements: cachedOverview?.movements || [],
